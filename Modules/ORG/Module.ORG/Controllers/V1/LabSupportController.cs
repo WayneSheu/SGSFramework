@@ -48,6 +48,15 @@ public class LabSupportController : ApiControllerBase
         return HandleResult(result);
     }
 
+    /// <summary>取得實驗室支援狀態清單（代碼、顯示名稱、說明）</summary>
+    [HttpGet("statuses")]
+    [Function("GetLabSupportStatuses", "查詢實驗室支援狀態", Icon = "fa-solid fa-list-check", Order = 6, Description = "取得實驗室支援狀態清單（支援中、尚未開始、已到期、已撤銷），供篩選下拉與標籤顯示")]
+    [RequiresPermission("ORG.LABSUPPORT.READ", "查詢實驗室支援")]
+    [EndpointSummary("查詢實驗室支援狀態")]
+    [EndpointDescription("回傳狀態代碼（Active / Upcoming / Expired / Revoked）、顯示名稱與說明。代碼即「分頁查詢實驗室支援」搜尋條件 Status 的值；狀態由後端依現在時間與有效期間計算。")]
+    [ProducesResponseType(typeof(Result<IReadOnlyList<LabSupportStatusOption>>), StatusCodes.Status200OK)]
+    public IActionResult Statuses() => HandleResult(Result.Success(LabSupportStatus.All));
+
     /// <summary>搜尋可指派支援的人員（姓名或員工編號關鍵字）</summary>
     [HttpGet("candidates")]
     [Function("SearchLabSupportCandidates", "查詢可支援人員", Icon = "fa-solid fa-user-magnifying-glass", Order = 4, Description = "以姓名或員工編號搜尋可指派支援的人員")]
@@ -55,9 +64,9 @@ public class LabSupportController : ApiControllerBase
     [EndpointSummary("查詢可支援人員")]
     [EndpointDescription("labCategoryId：限定人員主要實驗室所屬的實驗室別（支援實驗室所屬的實驗室別），儲存時後端亦檢核同一規則。")]
     [ProducesResponseType(typeof(Result<List<LabSupportCandidateDto>>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> Candidates([FromQuery] string? keyword, [FromQuery] int? labCategoryId, [FromQuery] int take = 50, CancellationToken cancellationToken = default)
+    public async Task<IActionResult> Candidates([FromQuery] string? keyword, [FromQuery] int? labCategoryId, [FromQuery] int take = 50, [FromQuery] string? employeeNo = null, [FromQuery] string? userName = null, CancellationToken cancellationToken = default)
     {
-        var result = await _mediator.Send(new SearchLabSupportCandidatesQuery(keyword, labCategoryId, take), cancellationToken);
+        var result = await _mediator.Send(new SearchLabSupportCandidatesQuery(keyword, labCategoryId, take, employeeNo, userName), cancellationToken);
         return HandleResult(result);
     }
 

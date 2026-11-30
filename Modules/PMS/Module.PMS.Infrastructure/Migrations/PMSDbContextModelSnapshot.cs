@@ -757,6 +757,14 @@ namespace SGS.Modules.PMS.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("ClientContactEmail")
+                        .HasColumnType("nvarchar(max)")
+                        .HasComment("甲方窗口 Email");
+
+                    b.Property<string>("ClientContactName")
+                        .HasColumnType("nvarchar(max)")
+                        .HasComment("甲方窗口姓名");
+
                     b.Property<DateOnly?>("CompletedDate")
                         .HasColumnType("date")
                         .HasComment("甲方實際完成日");
@@ -794,6 +802,10 @@ namespace SGS.Modules.PMS.Infrastructure.Migrations
                     b.Property<int?>("NoticeWorkdays")
                         .HasColumnType("int")
                         .HasComment("此事項的書面通知期限（遲延後幾個工作日內）；null＝沿用合約約定");
+
+                    b.Property<string>("OwnerName")
+                        .HasColumnType("nvarchar(max)")
+                        .HasComment("乙方負責人（姓名，自由文字）");
 
                     b.Property<byte[]>("RowVersion")
                         .IsConcurrencyToken()

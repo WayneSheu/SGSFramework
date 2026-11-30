@@ -128,6 +128,15 @@ public class ContractCoopItem : IAuditable
 
     public CoopStatus Status { get; set; } = CoopStatus.Pending;
 
+    [Comment("乙方負責人（姓名，自由文字）")]
+    public string? OwnerName { get; set; }
+
+    [Comment("甲方窗口姓名")]
+    public string? ClientContactName { get; set; }
+
+    [Comment("甲方窗口 Email")]
+    public string? ClientContactEmail { get; set; }
+
     [Comment("最近一次內部提醒時間（每個台灣日最多一次）")]
     public DateTimeOffset? LastReminderAt { get; set; }
 

@@ -18,6 +18,7 @@ namespace SGS.Modules.MTG.Controllers.V1;
 [ApiVersion("1")]
 [ControllerTitle("待辦事項", Icon = "fa-solid fa-list-check", Order = 2, Description = "會議待辦事項追蹤與通知")]
 [Produces(MediaTypeNames.Application.Json)]
+[TypeFilter(typeof(MeetingAccessFilter))]
 public sealed class ActionItemsController(ActionItemService actionItems) : MtgControllerBase
 {
     /// <summary>跨會議分頁查詢待辦（可只看逾期未完成者）</summary>
@@ -26,7 +27,7 @@ public sealed class ActionItemsController(ActionItemService actionItems) : MtgCo
     [RequiresPermission("MTG.ACTION.READ", "檢視待辦事項")]
     [ProducesResponseType(typeof(PagedResult<ActionItemListDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<PagedResult<ActionItemListDto>>> Search([FromBody] ActionItemQueryRequest request, CancellationToken ct = default) =>
-        Ok(await actionItems.SearchAsync(request ?? new ActionItemQueryRequest(), ct).ConfigureAwait(false));
+        Ok(await actionItems.SearchAsync(request ?? new ActionItemQueryRequest(), ct, await ProjectScopeAsync(ct).ConfigureAwait(false)).ConfigureAwait(false));
 
     /// <summary>某場會議的待辦清單</summary>
     [HttpGet("api/v{version:apiVersion}/mtg/meetings/{meetingId:guid}/action-items")]

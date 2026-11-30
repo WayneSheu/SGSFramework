@@ -17,7 +17,10 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
     /// <param name="LabCategoryId">限定人員主要實驗室所屬的實驗室別（區域實驗室的上層組織 Id）；null＝不限。
     /// 新增支援時帶入支援實驗室所屬的實驗室別（與儲存時的後端檢核同一規則）</param>
     /// <param name="Take">最多回傳筆數；預設 50，上限 300（批次支援使用較大值）</param>
-    public sealed record SearchLabSupportCandidatesQuery(string? Keyword, int? LabCategoryId = null, int Take = 50)
+    /// <param name="EmployeeNo">員工編號（獨立條件，部分比對）；空白＝不篩選</param>
+    /// <param name="UserName">姓名（獨立條件，部分比對）；空白＝不篩選</param>
+    public sealed record SearchLabSupportCandidatesQuery(
+        string? Keyword, int? LabCategoryId = null, int Take = 50, string? EmployeeNo = null, string? UserName = null)
         : IRequest<Result<List<LabSupportCandidateDto>>>;
 
     public sealed class SearchLabSupportCandidatesQueryHandler
@@ -50,6 +53,19 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
                     .Select(o => o.Id)
                     .ToListAsync(cancellationToken);
                 primaries = primaries.Where(m => labIdsInCategory.Contains(m.LabId));
+            }
+
+            // 員工編號、姓名為各自獨立的條件（彼此與綜合關鍵字皆為 AND），空白視為不篩選
+            var employeeNo = query.EmployeeNo?.Trim();
+            if (!string.IsNullOrEmpty(employeeNo))
+            {
+                primaries = primaries.Where(m => m.User.EmployeeNo != null && m.User.EmployeeNo.Contains(employeeNo));
+            }
+
+            var userName = query.UserName?.Trim();
+            if (!string.IsNullOrEmpty(userName))
+            {
+                primaries = primaries.Where(m => m.User.FullName.Contains(userName));
             }
 
             if (!string.IsNullOrEmpty(keyword))

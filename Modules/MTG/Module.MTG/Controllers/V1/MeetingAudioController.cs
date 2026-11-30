@@ -22,6 +22,7 @@ namespace SGS.Modules.MTG.Controllers.V1;
 [Route("api/v{version:apiVersion}/mtg/meetings/{meetingId:guid}/audio")]
 [ControllerTitle("會議音檔", Icon = "fa-solid fa-file-audio", Order = 4, Description = "會議錄音上傳、轉錄與管理")]
 [Produces(MediaTypeNames.Application.Json)]
+[TypeFilter(typeof(MeetingAccessFilter))]
 public sealed class MeetingAudioController(MeetingAudioService audios) : MtgControllerBase
 {
     public const string ContentSha256Header = "X-Content-SHA256";

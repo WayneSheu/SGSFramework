@@ -57,7 +57,8 @@ public sealed record MeetingDto(
     int MinutesVersionCount,
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset? UpdatedAtUtc,
-    string? ProjectName = null);
+    string? ProjectName = null,
+    int OpenActionItemCount = 0);
 
 // ---- 逐字稿 ----
 
@@ -196,7 +197,8 @@ public sealed record ActionItemQueryRequest(
     DateOnly? DueFrom = null,
     DateOnly? DueTo = null,
     int PageIndex = 1,
-    int PageSize = 20);
+    int PageSize = 20,
+    Guid? ProjectId = null);
 
 public sealed record ExtractActionItemsResult(int Added, int Replaced, int Kept, int Total, string Method);
 

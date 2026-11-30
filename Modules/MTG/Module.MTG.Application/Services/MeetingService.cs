@@ -47,6 +47,17 @@ public sealed class MeetingService(
         if (!string.IsNullOrWhiteSpace(request.ScenarioCode)) query = query.Where(m => m.ScenarioCode == request.ScenarioCode);
         if (request.ProjectId is { } projectId) query = query.Where(m => m.ProjectId == projectId);
 
+        // 專案可見性：關聯了專案、而目前使用者看不到該專案的會議不列出（沒有關聯專案的會議不受影響）
+        if (scope is not null && projects.IsAvailable)
+        {
+            var linked = await query.Where(m => m.ProjectId != null).Select(m => m.ProjectId!.Value).Distinct().ToListAsync(ct).ConfigureAwait(false);
+            if (linked.Count > 0)
+            {
+                var visible = (await projects.GetManyAsync(scope.UserId, scope.ViewAll, linked, ct).ConfigureAwait(false)).Keys.ToList();
+                query = query.Where(m => m.ProjectId == null || visible.Contains(m.ProjectId.Value));
+            }
+        }
+
         var total = await query.CountAsync(ct).ConfigureAwait(false);
         var items = await query
             .OrderByDescending(m => m.MeetingTimeUtc).ThenBy(m => m.Id)
@@ -55,6 +66,7 @@ public sealed class MeetingService(
                 m.Organizer, m.Segments.Count, m.MinutesVersions.Count, m.CreatedAtUtc, m.UpdatedAtUtc))
             .ToListAsync(ct).ConfigureAwait(false);
 
+        items = await WithOpenActionCountsAsync(items, ct).ConfigureAwait(false);
         return new PagedResult<MeetingDto>(await WithProjectNamesAsync(items, scope, ct).ConfigureAwait(false), total, pageIndex, pageSize);
     }
 
@@ -65,7 +77,8 @@ public sealed class MeetingService(
                 m.Organizer, m.Segments.Count, m.MinutesVersions.Count, m.CreatedAtUtc, m.UpdatedAtUtc))
             .FirstOrDefaultAsync(ct).ConfigureAwait(false);
         if (dto is null) return MtgResult<MeetingDto>.Fail(MtgErrors.NotFound("會議"));
-        return MtgResult<MeetingDto>.Ok((await WithProjectNamesAsync([dto], scope, ct).ConfigureAwait(false))[0]);
+        var counted = await WithOpenActionCountsAsync([dto], ct).ConfigureAwait(false);
+        return MtgResult<MeetingDto>.Ok((await WithProjectNamesAsync(counted, scope, ct).ConfigureAwait(false))[0]);
     }
 
     public async Task<MtgResult<MeetingDto>> CreateAsync(string actor, SaveMeetingRequest request, CancellationToken ct, ProjectScope? scope = null)
@@ -344,6 +357,18 @@ public sealed class MeetingService(
 
         var visible = await projects.GetManyAsync(scope.UserId, scope.ViewAll, [id], ct).ConfigureAwait(false);
         return visible.ContainsKey(id) ? null : MtgErrors.Validation("找不到可關聯的專案（專案不存在，或你不是該專案的成員）。");
+    }
+
+    /// <summary>補上每場會議「未結待辦數」（Open／InProgress），供專案會議時間軸顯示。</summary>
+    private async Task<List<MeetingDto>> WithOpenActionCountsAsync(List<MeetingDto> items, CancellationToken ct)
+    {
+        if (items.Count == 0) return items;
+        var ids = items.Select(m => m.Id).ToList();
+        var counts = await db.ActionItems.AsNoTracking()
+            .Where(a => ids.Contains(a.MeetingId) && (a.Status == ActionItemStatus.Open || a.Status == ActionItemStatus.InProgress))
+            .GroupBy(a => a.MeetingId).Select(g => new { g.Key, Count = g.Count() })
+            .ToDictionaryAsync(x => x.Key, x => x.Count, ct).ConfigureAwait(false);
+        return items.Select(m => counts.TryGetValue(m.Id, out var c) ? m with { OpenActionItemCount = c } : m).ToList();
     }
 
     /// <summary>補上專案名稱；看不到的專案只回識別碼，不洩漏名稱。</summary>

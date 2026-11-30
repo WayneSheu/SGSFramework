@@ -17,7 +17,27 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
         public const string Upcoming = "Upcoming";
         public const string Expired = "Expired";
         public const string Revoked = "Revoked";
+
+        /// <summary>全部狀態（固定順序：支援中、尚未開始、已到期、已撤銷）</summary>
+        public static IReadOnlyList<LabSupportStatusOption> All { get; } =
+        [
+            new(Active, "支援中", "已生效且尚未到期，人員可切換進入支援實驗室。", true),
+            new(Upcoming, "尚未開始", "已建立，但支援起日尚未到，目前還不能進入支援實驗室。", false),
+            new(Expired, "已到期", "支援迄日已過，已自動失效。", false),
+            new(Revoked, "已撤銷", "已由管理者撤銷，立即失效。", false)
+        ];
+
+        /// <summary>代碼對應的顯示名稱；未知代碼原樣回傳</summary>
+        public static string Label(string status) =>
+            All.FirstOrDefault(o => string.Equals(o.Value, status, StringComparison.OrdinalIgnoreCase))?.Label ?? status;
     }
+
+    /// <summary>實驗室支援狀態選項（供下拉與標籤顯示）</summary>
+    /// <param name="Value">狀態代碼，亦為搜尋條件 Status 的值</param>
+    /// <param name="Label">顯示名稱</param>
+    /// <param name="Description">狀態說明</param>
+    /// <param name="GrantsAccess">此狀態下人員目前是否可進入支援實驗室</param>
+    public sealed record LabSupportStatusOption(string Value, string Label, string Description, bool GrantsAccess);
 
     /// <summary>
     /// 實驗室支援查詢條件（POST search，Request Body 傳遞）

@@ -51,6 +51,7 @@ public static class ServiceCollectionExtensions
             : ActivatorUtilities.CreateInstance<OllamaClient>(sp));
         services.AddScoped<MapReduceSummarizer>();
         services.AddScoped<MeetingService>();
+        services.AddScoped<MeetingAccessService>();
         services.AddScoped<ActionItemService>();
         services.AddScoped<AudioRetentionService>();
         services.AddScoped<PromptTemplateService>();

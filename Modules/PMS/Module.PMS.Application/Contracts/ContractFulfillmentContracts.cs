@@ -7,7 +7,39 @@ namespace SGS.Modules.PMS.Application.Contracts;
 public sealed record CoopItemDto(
     Guid Id, string Title, CoopKind Kind, string? Description, DateOnly DueDate, DateOnly? CompletedDate, CoopStatus Status,
     CoopState State, int DelayWorkdays, DateOnly NoticeDeadline, int NoticeCount, int LatestExtensionWorkdays, bool NeedsNotice, string RowVersion,
-    int NoticeWorkdays = 3, int? NoticeWorkdaysOverride = null);
+    int NoticeWorkdays = 3, int? NoticeWorkdaysOverride = null,
+    string? OwnerName = null, string? ClientContactName = null, string? ClientContactEmail = null);
+
+/// <summary>跨合約協力事項查詢條件（燈號：Overdue＝已逾期；NoticeDue＝通知期限內未寄；NoticeOverdue＝通知期限已過；OnTrack＝未逾期）。</summary>
+public sealed record CoopSearchFilter
+{
+    public IReadOnlyList<CoopStatus>? Status { get; init; }
+    public IReadOnlyList<CoopKind>? Kind { get; init; }
+    public IReadOnlyList<CoopState>? State { get; init; }
+    public Guid? ContractId { get; init; }
+    public DateOnly? DueFrom { get; init; }
+    public DateOnly? DueTo { get; init; }
+
+    /// <summary>只看我負責維護的合約（業務／合約 PM）。</summary>
+    public bool ManageableOnly { get; init; }
+}
+
+public sealed record CoopSearchRequest : SGSFramework.Core.Paginations.PagedQueryParameters<CoopSearchFilter>;
+
+/// <summary>跨合約協力事項列。</summary>
+public sealed record CoopItemRowDto(
+    Guid Id, Guid ContractId, string ContractNo, string ContractTitle, string CustomerName, string Title, CoopKind Kind, string? Description,
+    DateOnly DueDate, DateOnly? CompletedDate, CoopStatus Status, CoopState State, int DelayWorkdays, DateOnly NoticeDeadline, int NoticeCount,
+    bool NeedsNotice, string? OwnerName, string? ClientContactName, string? ClientContactEmail, bool CanManage, string RowVersion);
+
+public sealed record CoopBatchItem(Guid ContractId, Guid ItemId, string RowVersion);
+
+/// <summary>批次標記完成（逐筆處理，單筆失敗不影響其他筆）。</summary>
+public sealed record CoopBatchCompleteRequest(IReadOnlyList<CoopBatchItem> Items, DateOnly CompletedDate);
+
+public sealed record CoopBatchFailure(Guid ItemId, string Title, string Reason);
+
+public sealed record CoopBatchResult(int Succeeded, IReadOnlyList<CoopBatchFailure> Failures);
 
 public sealed record ExtensionNoticeDto(
     Guid Id, int Number, Guid CoopItemId, string CoopTitle, int DelayWorkdays, int ExtensionWorkdays, DateOnly RequestedBy, NoticeMode Mode,
@@ -48,7 +80,9 @@ public sealed record FulfillmentDto(
     IReadOnlyList<AmendmentDto> Amendments, IReadOnlyList<PaymentTermDto> Payments, FulfillmentActionsDto Actions);
 
 /// <param name="NoticeWorkdays">此事項的書面通知期限（遲延後幾個工作日內，1~30）；null＝沿用合約約定。</param>
-public sealed record CoopItemRequest(string Title, CoopKind Kind, string? Description, DateOnly DueDate, string? RowVersion = null, int? NoticeWorkdays = null);
+public sealed record CoopItemRequest(
+    string Title, CoopKind Kind, string? Description, DateOnly DueDate, string? RowVersion = null, int? NoticeWorkdays = null,
+    string? OwnerName = null, string? ClientContactName = null, string? ClientContactEmail = null);
 
 public sealed record CompleteCoopRequest(DateOnly CompletedDate, string RowVersion);
 

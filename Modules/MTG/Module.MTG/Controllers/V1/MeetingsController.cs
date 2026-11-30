@@ -19,6 +19,7 @@ namespace SGS.Modules.MTG.Controllers.V1;
 [Route("api/v{version:apiVersion}/mtg/meetings")]
 [ControllerTitle("會議管理", Icon = "fa-solid fa-microphone-lines", Order = 1, Description = "會議、逐字稿與 AI 會議紀要")]
 [Produces(MediaTypeNames.Application.Json)]
+[TypeFilter(typeof(MeetingAccessFilter))]
 public sealed class MeetingsController(MeetingService meetings) : MtgControllerBase
 {
     /// <summary>分頁查詢會議</summary>

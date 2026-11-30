@@ -24,6 +24,7 @@ public sealed class ActionItemService(
     ITextGenerator generator,
     ILogger<ActionItemService> logger,
     IMeetingTaskWriteback writeback,
+    IMeetingProjectLookup projects,
     IMailSender? mailSender = null)
 {
     public const int MaxItemsPerMeeting = 100;
@@ -41,7 +42,7 @@ public sealed class ActionItemService(
         return MtgResult<IReadOnlyList<ActionItemDto>>.Ok(items.Select(ToDto).ToList());
     }
 
-    public async Task<PagedResult<ActionItemListDto>> SearchAsync(ActionItemQueryRequest request, CancellationToken ct)
+    public async Task<PagedResult<ActionItemListDto>> SearchAsync(ActionItemQueryRequest request, CancellationToken ct, ProjectScope? scope = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         var pageIndex = Math.Max(1, request.PageIndex);
@@ -50,6 +51,19 @@ public sealed class ActionItemService(
 
         var query = db.ActionItems.AsNoTracking().AsQueryable();
         if (request.MeetingId is { } meetingId) query = query.Where(a => a.MeetingId == meetingId);
+        if (request.ProjectId is { } projectId) query = query.Where(a => a.Meeting!.ProjectId == projectId);
+
+        // 專案可見性：關聯了專案、而目前使用者看不到該專案的會議，其待辦不列出
+        if (scope is not null && projects.IsAvailable)
+        {
+            var linked = await db.Meetings.AsNoTracking().Where(m => m.ProjectId != null).Select(m => m.ProjectId!.Value).Distinct().ToListAsync(ct).ConfigureAwait(false);
+            if (linked.Count > 0)
+            {
+                var visible = (await projects.GetManyAsync(scope.UserId, scope.ViewAll, linked, ct).ConfigureAwait(false)).Keys.ToList();
+                query = query.Where(a => a.Meeting!.ProjectId == null || visible.Contains(a.Meeting.ProjectId.Value));
+            }
+        }
+
         if (request.Status is { } status) query = query.Where(a => a.Status == status);
         if (request.OverdueOnly)
             query = query.Where(a => a.DueDate != null && a.DueDate < today && (a.Status == ActionItemStatus.Open || a.Status == ActionItemStatus.InProgress));
