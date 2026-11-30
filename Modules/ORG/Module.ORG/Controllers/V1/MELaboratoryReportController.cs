@@ -101,7 +101,7 @@ public class MELaboratoryReportController : ReportDownloadControllerBase<Laborat
     /// <param name="categoryCode">報表類別代碼</param>
     /// <param name="cancellationToken">取消權牌</param>
     [HttpGet("category/{categoryCode}")]
-    [Function("GetReportsByCategory", "取得指定報表類別清單", Icon = "fa-solid fa-folder-open", Order = 2, Description = "透過動態規則引擎驗證報表類別權限後取得清單")]
+    [Function("GetReportsByCategory", "ME實驗室報表", Icon = "fa-solid fa-folder-open", Order = 2, Description = "透過動態規則引擎驗證報表類別權限後取得清單", IsMenu = true, Path = "/sgs.modules.org/melaboratoryreport")]
     [RequireReportCategory("ENV", "ISO14064", "CARBON")]
     [RequiresPermission("ORG.MELABORATORYREPORT.READ")]
     [EndpointSummary("取得指定報表類別清單")]

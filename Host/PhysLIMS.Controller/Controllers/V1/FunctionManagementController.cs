@@ -328,7 +328,7 @@ public sealed class FunctionManagementController : ApiControllerBase
             _controllerMetadataService.UpdateControllerGroupAsync(
                 moduleName,
                 controllerName,
-                new ControllerGroupChange(request.Title, request.Icon, request.DisplayOrder, request.TargetModuleName, HttpContext.Connection.RemoteIpAddress?.ToString()),
+                new ControllerGroupChange(request.Title, request.Icon, request.DisplayOrder, request.TargetModuleName, request.IsMenu, HttpContext.Connection.RemoteIpAddress?.ToString()),
                 cancellationToken));
     }
 

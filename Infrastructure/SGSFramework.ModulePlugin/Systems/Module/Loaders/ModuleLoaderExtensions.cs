@@ -367,7 +367,9 @@ public static class ModuleLoaderExtensions
             AssemblyPath = string.IsNullOrEmpty(targetPath) ? primaryAssembly.Location : targetPath,
             IsActive = isActive,
             LastLoadedAt = DateTime.UtcNow,
-            Checksum = checksum
+            Checksum = checksum,
+            Domain = string.IsNullOrWhiteSpace(moduleAttr?.Domain) ? null : moduleAttr.Domain.Trim(),
+            Description = string.IsNullOrWhiteSpace(moduleAttr?.Description) ? null : moduleAttr.Description.Trim()
         };
         await moduleRepo.UpsertAsync(moduleMeta);
 

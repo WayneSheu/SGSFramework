@@ -68,8 +68,10 @@ public sealed class RuleUserContext
     public string DepartmentPath { get; init; } = string.Empty;
     public int Level { get; init; }
     public IReadOnlyList<string> Roles { get; init; } = [];
-    /// <summary>「我的成員」使用者 Id（含自己）。由成員提供者計算，供 Row 規則以 user.MemberUserIds.Contains(row.Id) 過濾。</summary>
+    /// <summary>「全區成員」使用者 Id（含自己）：與自己歸屬同一上層類別底下任一區域實驗室的使用者。供 Row 規則以 user.MemberUserIds.Contains(row.Id) 過濾。</summary>
     public IReadOnlyList<Guid> MemberUserIds { get; init; } = [];
+    /// <summary>「同一區域實驗室的成員」使用者 Id（含自己）：與自己歸屬同一區域實驗室（TenantLabId）的所有使用者。</summary>
+    public IReadOnlyList<Guid> RegionMemberUserIds { get; init; } = [];
 }
 
 /// <summary>引擎使用的不可變規則快照（由規則儲存庫在核准生效後提供）。</summary>

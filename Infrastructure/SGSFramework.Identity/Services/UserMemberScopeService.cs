@@ -26,7 +26,8 @@ public sealed class UserMemberScopeService(
         if (!engine.HasRowRules<T>(probe)) return query;
 
         var members = await org.GetMemberUserIdsAsync(probe.UserId, cancellationToken).ConfigureAwait(false);
-        var ctx = new RuleUserContext { UserId = probe.UserId, Roles = probe.Roles, MemberUserIds = members };
+        var regionMembers = await org.GetRegionMemberUserIdsAsync(probe.UserId, cancellationToken).ConfigureAwait(false);
+        var ctx = new RuleUserContext { UserId = probe.UserId, Roles = probe.Roles, MemberUserIds = members, RegionMemberUserIds = regionMembers };
         return engine.ApplyRowSecurity(query, ctx);
     }
 

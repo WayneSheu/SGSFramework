@@ -140,19 +140,47 @@ public class OrganizationIntegrationService(ORGDbContext orgDbContext) : IOrgani
     {
         if (!Guid.TryParse(userId, out var self)) return [];
 
-        var labIds = await _orgDbContext.UserAccessibleLabReadModels
+        // 全區：自己所屬區域實驗室的「上層類別」（例：ME、SL），同一上層類別底下所有區域實驗室的使用者皆為成員
+        var parentIds = await _orgDbContext.UserAccessibleLabReadModels
             .AsNoTracking()
             .Where(x => x.UserId == self)
-            .Select(x => x.LabId)
+            .Select(x => x.ParentLabId)
             .Distinct()
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        var members = labIds.Count == 0
+        var members = parentIds.Count == 0
             ? []
             : await _orgDbContext.UserAccessibleLabReadModels
                 .AsNoTracking()
-                .Where(x => labIds.Contains(x.LabId))
+                .Where(x => parentIds.Contains(x.ParentLabId))
+                .Select(x => x.UserId)
+                .Distinct()
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+        if (!members.Contains(self)) members.Add(self);
+        return members;
+    }
+
+    public async Task<List<Guid>> GetRegionMemberUserIdsAsync(string userId, CancellationToken cancellationToken = default)
+    {
+        if (!Guid.TryParse(userId, out var self)) return [];
+
+        // 自己歸屬的區域實驗室（TenantLabId）
+        var regionIds = await _orgDbContext.UserAccessibleLabReadModels
+            .AsNoTracking()
+            .Where(x => x.UserId == self)
+            .Select(x => x.TenantLabId)
+            .Distinct()
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var members = regionIds.Count == 0
+            ? []
+            : await _orgDbContext.UserAccessibleLabReadModels
+                .AsNoTracking()
+                .Where(x => regionIds.Contains(x.TenantLabId))
                 .Select(x => x.UserId)
                 .Distinct()
                 .ToListAsync(cancellationToken)

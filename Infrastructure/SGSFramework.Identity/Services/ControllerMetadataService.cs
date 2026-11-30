@@ -353,13 +353,30 @@ namespace SGSFramework.Identity.Services
 
             var entity = await UpsertGroupOverrideAsync(FunctionGroupLevel.Controller, module, controller, cancellationToken);
             var before = DescribeOverride(entity);
+            bool menuChanged = entity.IsMenu != change.IsMenu;
 
             entity.Title = title;
             entity.Icon = icon;
             entity.DisplayOrder = change.DisplayOrder;
             entity.TargetModuleName = targetModule;
+            entity.IsMenu = change.IsMenu;
 
             await SaveGroupOverrideAsync(entity, cancellationToken);
+
+            // Controller 的 IsMenu 變動：立即建立（或恢復）/ 隱藏該 Controller 的選單群組節點，須在覆寫存檔之後執行。
+            // IsMenu 開啟時每次儲存都同步（冪等）：標題 / 圖示 / 排序改動亦會反映，並可補建先前漏建的節點。
+            if (menuChanged || change.IsMenu)
+            {
+                var sample = await _dbContext.Set<ControllerMetadata>().AsNoTracking()
+                    .FirstAsync(m => m.ModuleName == module && m.ControllerName == controller, cancellationToken);
+                await _menuSeedService.SyncControllerMenuAsync(
+                    module, controller, change.IsMenu,
+                    title ?? sample.ControllerTitle,
+                    icon ?? sample.ControllerIcon,
+                    change.DisplayOrder ?? sample.ControllerOrder,
+                    cancellationToken);
+                await _permissionChangeNotifier.BroadcastAsync(FunctionStatusChangedReason, cancellationToken);
+            }
 
             _logger.LogWarning("功能管理 Controller 顯示欄位已編輯。Controller: {Controller}, 變更前: {Before}, 變更後: {After}, 操作者: {Actor}, 來源 IP: {ClientIp}",
                 $"{module}/{controller}", before, DescribeOverride(entity), _currentUserService.UserName ?? "Unknown", change.ClientIp);
@@ -434,7 +451,7 @@ namespace SGSFramework.Identity.Services
         /// <summary>全部欄位皆還原為預設時刪除覆寫列，避免殘留空白紀錄</summary>
         private async Task SaveGroupOverrideAsync(FunctionGroupOverride entity, CancellationToken cancellationToken)
         {
-            if (entity is { Title: null, Icon: null, DisplayOrder: null, TargetModuleName: null })
+            if (entity is { Title: null, Icon: null, DisplayOrder: null, TargetModuleName: null, IsMenu: false })
             {
                 if (_dbContext.Entry(entity).State == EntityState.Added)
                 {
@@ -456,7 +473,7 @@ namespace SGSFramework.Identity.Services
         }
 
         private static string DescribeOverride(FunctionGroupOverride entity) =>
-            $"名稱={entity.Title ?? "(預設)"}; 圖示={entity.Icon ?? "(預設)"}; 排序={entity.DisplayOrder?.ToString() ?? "(預設)"}; 父模組={entity.TargetModuleName ?? "(原模組)"}";
+            $"名稱={entity.Title ?? "(預設)"}; 圖示={entity.Icon ?? "(預設)"}; 排序={entity.DisplayOrder?.ToString() ?? "(預設)"}; 父模組={entity.TargetModuleName ?? "(原模組)"}; IsMenu={entity.IsMenu}";
 
         /// <summary>
         /// 將模組 / Controller 覆寫與功能改掛套用到 DTO 的標題與顯示分組欄位
@@ -472,6 +489,7 @@ namespace SGSFramework.Identity.Services
             dto.GroupControllerTitle = resolver.ControllerTitle(placement.ControllerModuleName, placement.ControllerName);
             dto.GroupControllerIcon = resolver.ControllerIcon(placement.ControllerModuleName, placement.ControllerName);
             dto.GroupControllerOrder = resolver.ControllerOrder(placement.ControllerModuleName, placement.ControllerName);
+            dto.GroupControllerIsMenu = resolver.ControllerIsMenu(placement.ControllerModuleName, placement.ControllerName);
 
             dto.GroupModuleName = placement.ModuleName;
             dto.GroupModuleTitle = resolver.ModuleTitle(placement.ModuleName);

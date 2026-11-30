@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Web.Administration;
 using PhysLIMS.API.Dbcontexts;
 using PhysLIMS.API.Extensions;
+using PhysLIMS.API.Health;
 using Scalar.AspNetCore;
 using Serilog;
 using SGSFramework.ApiInfrastructure.Bootstrappers;
@@ -72,6 +73,9 @@ try
     var dataProtectionSetup = builder.Services.AddHostedDataProtection(config, builder.Environment);
     Log.Information("Data Protection 金鑰保護：{Mode} ({Reason})，金鑰路徑：{KeysPath}",
         dataProtectionSetup.Mode, dataProtectionSetup.Reason, dataProtectionSetup.KeysPath);
+
+    // 健康檢查：匿名 live / ready / startup 端點 + 內建探針（外掛探針以 DI 註冊 IHealthProbe 即被聚合）
+    builder.Services.AddPhysLimsHealth(config, dataProtectionSetup);
 
     // 2. 註冊多版本 API 控制與 OpenAPI/Scalar 文件 (v1, v2)
     builder.Services.AddEnterpriseApiVersioningAndDocs();
@@ -232,6 +236,7 @@ try
         // 顯式啟用路由中間件
         app.UseRouting();
         app.UseRouteContextAnalysis(); // 將模組 / 操作名稱注入日誌上下文（需在 UseRouting 之後）
+        app.UsePhysLimsHealthPipeline();
         app.UseAuthentication();
         app.UseAuthorization();
 
@@ -251,6 +256,7 @@ try
         app.MapOpenApi();
         app.MapCustomScalarApiReference();
         app.MapControllers();
+        app.MapPhysLimsHealth();
         app.MapTokenBucketHubs(); // 工作階段即時通知 (SignalR)
 
         var changeProvider = app.Services.GetRequiredService<IDynamicActionDescriptorChangeProvider>();
@@ -266,12 +272,14 @@ try
 
         app.UseRouting();
         app.UseRouteContextAnalysis(); // 將模組 / 操作名稱注入日誌上下文（需在 UseRouting 之後）
+        app.UsePhysLimsHealthPipeline();
         app.UseAuthentication();
         app.UseAuthorization();
 
         app.MapOpenApi();
         app.MapCustomScalarApiReference();
         app.MapControllers();
+        app.MapPhysLimsHealth();
         app.MapTokenBucketHubs(); // 工作階段即時通知 (SignalR)
 
         //當使用者造訪根目錄 (/) 時，自動重新導向至 Scalar API 文件頁面

@@ -36,6 +36,9 @@ namespace SGSFramework.ApiInfrastructure.DTOs
         /// <summary>改掛顯示於哪個模組之下；為 null 時顯示於原模組</summary>
         [MaxLength(50)]
         public string? TargetModuleName { get; init; }
+
+        /// <summary>是否作為選單群組節點（預設 false；true 時寫入 MenuItems）</summary>
+        public bool IsMenu { get; init; }
     }
 
     /// <summary>

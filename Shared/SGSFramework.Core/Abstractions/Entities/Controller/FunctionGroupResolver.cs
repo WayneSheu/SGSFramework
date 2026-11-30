@@ -96,6 +96,10 @@ public sealed class FunctionGroupResolver
     public int? ControllerOrder(string moduleName, string controllerName) =>
         _controllerOverrides.TryGetValue(ControllerKey(moduleName, controllerName), out var o) ? o.DisplayOrder : null;
 
+    /// <summary>Controller 是否被管理者設為選單群組；未設定時為 false</summary>
+    public bool ControllerIsMenu(string moduleName, string controllerName) =>
+        _controllerOverrides.TryGetValue(ControllerKey(moduleName, controllerName), out var o) && o.IsMenu;
+
     /// <summary>Controller 排序：自訂排序 → 程式碼 [ControllerTitle] 的 Order</summary>
     public int EffectiveControllerOrder(string moduleName, string controllerName) =>
         ControllerOrder(moduleName, controllerName)

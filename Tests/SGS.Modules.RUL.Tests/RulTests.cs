@@ -68,10 +68,16 @@ public class RuleSeederTests
         await RuleSeeder.SeedAsync(db, TimeProvider.System);
         await RuleSeeder.SeedAsync(db, TimeProvider.System);
 
-        (await db.Rules.CountAsync()).Should().Be(4);
-        (await db.Versions.CountAsync()).Should().Be(4);
+        (await db.Rules.CountAsync()).Should().Be(5);
+        (await db.Versions.CountAsync()).Should().Be(5);
         var rule = await db.Rules.SingleAsync(r => r.Name == RuleSeeder.MoMembersOnlyName);
         rule.RoleName.Should().Be("全區實驗室管理員");
+
+        // MA 規則：條件須通過白名單
+        var ma = await db.Rules.SingleAsync(r => r.Name == RuleSeeder.MaRegionMembersOnlyName);
+        ma.RoleName.Should().Be("各區實驗室管理員");
+        new RuleExpressionValidator(new RuleTargetCatalog().Register(typeof(SGSFramework.Core.Abstractions.Entities.Identities.ApplicationUser)))
+            .Validate("ApplicationUser", ma.Kind, ma.ConditionExpr).IsValid.Should().BeTrue();
 
         // 授與上限規則：條件（含 !user.IsAdmin）須通過白名單
         var ceiling = await db.Rules.SingleAsync(r => r.Name == RuleSeeder.GrantCeilingName);

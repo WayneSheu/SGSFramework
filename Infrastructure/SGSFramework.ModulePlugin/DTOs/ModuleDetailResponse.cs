@@ -18,5 +18,11 @@ namespace SGSFramework.ModulePlugin.DTOs
         public bool IsActive { get; set; }
         public DateTime? LastLoadedAt { get; set; }
         public string? Checksum { get; set; }
+
+        /// <summary>領域分類 (取自 [Module] 的 Domain)</summary>
+        public string? Domain { get; set; }
+
+        /// <summary>模組說明 (取自 [Module] 的 Description)</summary>
+        public string? Description { get; set; }
     }
 }

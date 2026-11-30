@@ -20,6 +20,8 @@ public sealed class MenuAttributeTransformer : IOpenApiOperationTransformer
 {
     private const string FallbackModuleName = "通用模組";
     private const string FallbackControllerName = "一般功能";
+    private const string DefaultDomain = "其他領域類";
+    private const int DefaultDomainOrder = 99;
 
     public Task TransformAsync(
         OpenApiOperation operation,
@@ -57,6 +59,13 @@ public sealed class MenuAttributeTransformer : IOpenApiOperationTransformer
             // 將第一層資訊寫入 Operation Extension 供 DocumentFilter 彙整 x-tagGroups[cite: 6]
             operation.Extensions ??= new Dictionary<string, IOpenApiExtension>();
             operation.Extensions["x-module-title"] = new OpenApiJsonNodeExtension(JsonValue.Create(moduleTitle));
+
+            // 領域類別(最上層 Label)與排序：與 MenuSeedService 一致，直接取自 [Module] Attribute，不依賴資料庫
+            string domain = string.IsNullOrWhiteSpace(moduleAttr?.Domain) ? DefaultDomain : moduleAttr!.Domain!.Trim();
+            int domainOrder = string.IsNullOrWhiteSpace(moduleAttr?.Domain) ? DefaultDomainOrder : moduleAttr!.DomainOrder;
+            operation.Extensions["x-module-domain"] = new OpenApiJsonNodeExtension(JsonValue.Create(domain));
+            operation.Extensions["x-module-domain-order"] = new OpenApiJsonNodeExtension(JsonValue.Create(domainOrder));
+            operation.Extensions["x-module-order"] = new OpenApiJsonNodeExtension(JsonValue.Create(moduleAttr?.Order ?? 0));
         }
         catch (Exception ex)
         {

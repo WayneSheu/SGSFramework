@@ -42,6 +42,14 @@ namespace SGSFramework.Core.Abstractions.Entities.Modules
         [DisplayName("校驗和")]
         [Comment("校驗和")]    
         public string Checksum { get; set; } = string.Empty;    // 用於版本校驗
+
+        [DisplayName("領域分類")]
+        [Comment("領域分類，取自 [assembly: Module] 的 Domain；載入模組時同步。")]
+        public string? Domain { get; set; }
+
+        [DisplayName("模組說明")]
+        [Comment("模組說明，取自 [assembly: Module] 的 Description；載入模組時同步。")]
+        public string? Description { get; set; }
     }
 
     public class ModuleMetadataConfig : IEntityTypeConfiguration<ModuleMetadata>
@@ -77,6 +85,12 @@ namespace SGSFramework.Core.Abstractions.Entities.Modules
 
             builder.Property(e => e.Checksum)
                 .HasMaxLength(64); // 若使用 SHA-256，長度建議設為 64
+
+            builder.Property(e => e.Domain)
+                .HasMaxLength(100);
+
+            builder.Property(e => e.Description)
+                .HasMaxLength(500);
 
             builder.Property(e => e.LastLoadedAt)
                 .IsRequired();

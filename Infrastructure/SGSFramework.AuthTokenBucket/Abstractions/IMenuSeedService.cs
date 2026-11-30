@@ -27,6 +27,20 @@ namespace SGSFramework.AuthTokenBucket.Abstractions
         Task SyncFunctionMenuAsync(Guid controllerMetadataId, CancellationToken cancellationToken = default);
 
         /// <summary>
+        /// 依 Controller 層級的 IsMenu 設定立即同步其選單群組節點（Label → Section → Group）：
+        /// isMenu = true 時建立（或恢復顯示並更新名稱 / 圖示 / 排序）群組節點；
+        /// isMenu = false 時，若該群組已無可見子節點則隱藏，否則保留以免連帶隱藏既有頁面。
+        /// </summary>
+        /// <param name="moduleName">來源模組名稱</param>
+        /// <param name="controllerName">Controller 名稱</param>
+        /// <param name="isMenu">是否作為選單群組</param>
+        /// <param name="title">群組顯示名稱</param>
+        /// <param name="icon">群組圖示</param>
+        /// <param name="order">群組排序</param>
+        /// <param name="cancellationToken">取消權牌</param>
+        Task SyncControllerMenuAsync(string moduleName, string controllerName, bool isMenu, string? title, string? icon, int order, CancellationToken cancellationToken = default);
+
+        /// <summary>
         /// 【破壞性】清空重建選單：先將現有 MenuItems 備份成 JSON 檔，再刪除全部節點並依 Attribute 重新種子
         /// (領域類別 → 模組 → 區塊 → 頁面)。管理者在「系統選單維護」所做的調整會全部消失。
         /// </summary>

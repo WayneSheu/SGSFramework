@@ -16,6 +16,8 @@ public static class RuleSeeder
 
     public const string MoMembersOnlyName = "全區實驗室管理員僅能維護自己的成員";
 
+    public const string MaRegionMembersOnlyName = "各區實驗室管理員僅能維護同區域實驗室的成員";
+
     public const string NoSelfRolesName = "不得指派自己的角色";
     public const string NoSelfPermissionsName = "不得指派自己的直接權限";
     public const string GrantCeilingName = "不得授與超過自己的權限";
@@ -25,12 +27,27 @@ public static class RuleSeeder
         await EnsureAsync(db, clock, new RuleDefinition
         {
             Name = MoMembersOnlyName,
-            Description = "使用者管理：全區實驗室管理員（MO）只能看到並維護與自己共同歸屬實驗室的成員（含自己）；其他角色與系統管理員不受影響。",
+            Description = "使用者管理：全區實驗室管理員（MO）只能看到並維護與自己歸屬同一上層類別（例：ME）底下所有區域實驗室的成員（含自己）；其他角色與系統管理員不受影響。",
             Domain = RuleDomain.Permission,
             Kind = RuleKind.Row,
             TargetEntity = "ApplicationUser",
             RoleName = "全區實驗室管理員",
             ConditionExpr = "user.MemberUserIds.Contains(row.Id)",
+            ReadAccess = FieldAccessLevel.Allow,
+            WriteAccess = FieldAccessLevel.Allow,
+            Priority = 100
+        }, ct).ConfigureAwait(false);
+
+        // 各區實驗室管理員（MA）：與 MO 規則相同，但成員範圍限縮為「同一區域實驗室」
+        await EnsureAsync(db, clock, new RuleDefinition
+        {
+            Name = MaRegionMembersOnlyName,
+            Description = "使用者管理：各區實驗室管理員（MA）只能看到並維護與自己歸屬同一區域實驗室的成員（含自己）；其他角色與系統管理員不受影響。",
+            Domain = RuleDomain.Permission,
+            Kind = RuleKind.Row,
+            TargetEntity = "ApplicationUser",
+            RoleName = "各區實驗室管理員",
+            ConditionExpr = "user.RegionMemberUserIds.Contains(row.Id)",
             ReadAccess = FieldAccessLevel.Allow,
             WriteAccess = FieldAccessLevel.Allow,
             Priority = 100

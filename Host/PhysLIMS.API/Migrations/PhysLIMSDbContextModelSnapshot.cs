@@ -487,6 +487,12 @@ namespace PhysLIMS.API.Migrations
                         .HasColumnType("nvarchar(100)")
                         .HasComment("自訂圖示 (Font Awesome class)；僅 Controller 層級使用");
 
+                    b.Property<bool>("IsMenu")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false)
+                        .HasComment("Controller 層級：是否作為選單群組節點；預設 false，true 時寫入 MenuItems");
+
                     b.Property<int>("Level")
                         .HasColumnType("int")
                         .HasComment("分組層級：1 = 模組、2 = Controller");
@@ -1694,6 +1700,16 @@ namespace PhysLIMS.API.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)")
                         .HasComment("校驗和");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasComment("模組說明，取自 [assembly: Module] 的 Description；載入模組時同步。");
+
+                    b.Property<string>("Domain")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasComment("領域分類，取自 [assembly: Module] 的 Domain；載入模組時同步。");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit")

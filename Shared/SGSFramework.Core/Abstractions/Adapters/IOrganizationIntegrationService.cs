@@ -73,9 +73,14 @@ public interface IOrganizationIntegrationService
     Task<List<Guid>> GetFilteredUserIdsAsync(string? laboratoryParent, string? regionalLaboratoryCode, CancellationToken cancellationToken = default);
 
     /// <summary>
-    /// 取得「我的成員」：與該使用者共同歸屬任一實驗室（含其可存取的實驗室樹）的所有使用者 Id，永遠包含自己。
+    /// 取得「全區成員」：與該使用者歸屬同一上層類別（例：ME）底下任一區域實驗室的所有使用者 Id，永遠包含自己。
     /// </summary>
     Task<List<Guid>> GetMemberUserIdsAsync(string userId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 取得「同一區域實驗室的成員」：與該使用者歸屬同一區域實驗室（TenantLabId）的所有使用者 Id，永遠包含自己。
+    /// </summary>
+    Task<List<Guid>> GetRegionMemberUserIdsAsync(string userId, CancellationToken cancellationToken = default);
 
     
 

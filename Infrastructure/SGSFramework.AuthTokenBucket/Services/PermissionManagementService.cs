@@ -243,12 +243,12 @@ public class PermissionManagementService<TDbContext> : IPermissionManagementServ
                     Functions = new List<PermissionFunctionDto>()
                 };
 
-                // 功能排序：選單「群組/頁面」順序 → 頁面順序；不在選單中的功能排最後（依功能自訂順序）
+                // 功能排序【不可改】：依功能自訂順序 → 標題。
+                // 「實驗室專屬權限設定」以此清單的排列位置還原 / 儲存位元遮罩，順序一變，已儲存的授權就會被解讀成別的權限；
+                // 選單順序由選單檢視（BuildMenuView）自行排序，不影響此處。
                 var controllerGroups = moduleGroup
                     .GroupBy(c => c.ControllerName ?? string.Empty)
-                    .OrderBy(g => menu.Find(moduleGroup.Key, g.Key)?.GroupOrder ?? int.MaxValue)
-                    .ThenBy(g => menu.Find(moduleGroup.Key, g.Key)?.PageOrder ?? int.MaxValue)
-                    .ThenBy(g => resolver.EffectiveControllerOrder(moduleGroup.Key, g.Key))
+                    .OrderBy(g => resolver.EffectiveControllerOrder(moduleGroup.Key, g.Key))
                     .ThenBy(g => ControllerTitleOf(g.First()), StringComparer.CurrentCulture);
 
                 foreach (var controllerGroup in controllerGroups)

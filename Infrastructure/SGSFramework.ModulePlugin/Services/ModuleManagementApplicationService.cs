@@ -72,7 +72,9 @@ public class ModuleManagementApplicationService : IModuleManagementApplicationSe
                 AssemblyPath = m.AssemblyPath,
                 IsActive = m.IsActive,
                 LastLoadedAt = m.LastLoadedAt,
-                Checksum = m.Checksum
+                Checksum = m.Checksum,
+                Domain = m.Domain,
+                Description = m.Description
             })
             .ToList();
     }

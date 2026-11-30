@@ -42,7 +42,7 @@ namespace SGSFramework.Identity.DTOs
     /// <summary>
     /// 編輯 Controller 層級顯示欄位（名稱 / 圖示 / 排序 / 顯示用父模組）；欄位為 null 時還原為程式碼預設
     /// </summary>
-    public sealed record ControllerGroupChange(string? Title, string? Icon, int? DisplayOrder, string? TargetModuleName, string? ClientIp);
+    public sealed record ControllerGroupChange(string? Title, string? Icon, int? DisplayOrder, string? TargetModuleName, bool IsMenu, string? ClientIp);
 
     /// <summary>
     /// 功能顯示用改掛：TargetControllerName 為 null 時還原顯示於原 Controller

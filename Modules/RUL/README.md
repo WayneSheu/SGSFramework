@@ -55,3 +55,10 @@ ORG 的「使用者→主管」關係與主管維護成員、`[SensitiveField]` 
 - 預設規則「不得授與超過自己的權限」（Column，欄位 `GrantBeyondOwn`，條件 `!user.IsAdmin`，寫入 ForceDeny＝啟用檢查；停用即不檢查）。
 - `[EnforceGrantCeiling]`（AuthTokenBucket）標於：使用者角色指派、直接權限、實驗室專屬權限。只比對本次新增項目（角色以其 Permission claims 比對）；超出回 403 並列出項目；系統管理員不受限。
 - 限制：以指派者登入權杖的 permission claims 為準；實驗室專屬權限保守檢查請求的所有位元。
+
+## M2-e：MA（各區實驗室管理員）僅維護同區域實驗室成員
+- 預設規則「各區實驗室管理員僅能維護同區域實驗室的成員」（Row，`user.RegionMemberUserIds.Contains(row.Id)`），端點範圍與 MO 規則相同。
+- 同區域成員＝與自己歸屬同一區域實驗室（TenantLabId）的使用者（`IOrganizationIntegrationService.GetRegionMemberUserIdsAsync`，含自己）。同時具 MO 與 MA 角色者取兩者聯集。
+
+## 成員定義修正（2026-11-27）
+- MO（全區）：成員＝與自己歸屬同一上層類別（`ParentLabId`，例：ME）底下所有區域實驗室的使用者（含自己）；原先「共同歸屬同一實驗室」過窄（只在同一實驗室的人才看得到）。MA（各區）維持同一區域實驗室（`TenantLabId`）。

@@ -114,6 +114,13 @@ public static class ServiceCollectionExtensions
             services.AddRecurringJob<MtgAudioRetentionJob>(MtgAudioRetentionJob.JobId, "MTG 過期錄音清除", "30 4 * * *");
         }
 
+        // HLT 健康探針定期執行（端點由 SGS.Modules.HLT 外掛提供）：僅於 HealthMonitor:Enabled 時註冊，每 5 分鐘（排程管理頁可調整，下限 5 分鐘）
+        if (configuration.GetValue<bool>("HealthMonitor:Enabled"))
+        {
+            services.AddRecurringJob<HealthProbeJob>(HealthProbeJob.JobId, "健康探針檢查", "*/5 * * * *");
+            services.AddRecurringJob<HealthPurgeJob>(HealthPurgeJob.JobId, "健康歷史清理", "30 3 * * *");
+        }
+
         // Hangfire 只序列化 Core 的 IScheduledJobDispatcher（Default ALC），再由此實作依作業 ID 執行外掛內的作業類別
         services.TryAddSingleton<ScheduledJobCatalog>();
         services.TryAddScoped<IScheduledJobDispatcher, ScheduledJobDispatcher>();
@@ -182,6 +189,9 @@ public static class ServiceCollectionExtensions
                 if (options.Server.WorkerCount > 0) server.WorkerCount = options.Server.WorkerCount;
             });
         }
+
+        // Hangfire 健康探針（IHealthProbe 契約位於 Core，HLT 執行器與 Host 聚合器以 DI 解析）
+        services.AddSingleton<SGSFramework.Core.Health.IHealthProbe, HangfireHealthProbe>();
 
         services.AddScoped<IScheduledJobManager, ScheduledJobManager>();
         services.AddHostedService<RecurringJobRegistrar>();

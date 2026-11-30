@@ -293,6 +293,89 @@ public class MenuSeedService<TDbContext> : IMenuSeedService
         }
     }
 
+    public async Task SyncControllerMenuAsync(string moduleName, string controllerName, bool isMenu, string? title, string? icon, int order, CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            string module = string.IsNullOrWhiteSpace(moduleName) ? "System" : moduleName;
+            string groupKey = $"GRP_{module.ToUpperInvariant()}_{controllerName.ToUpperInvariant()}";
+
+            var menuItems = await _dbContext.Set<MenuItem>().ToListAsync(cancellationToken);
+            var groupNode = menuItems.FirstOrDefault(m => m.Key == groupKey);
+            bool isModified = false;
+
+            if (isMenu)
+            {
+                // 以該 Controller 任一筆中繼資料取得模組層級的選單資訊（領域類別 / 圖示 / 排序）
+                var sample = await _dbContext.Set<ControllerMetadata>()
+                    .AsNoTracking()
+                    .FirstOrDefaultAsync(m => m.ModuleName == moduleName && m.ControllerName == controllerName, cancellationToken);
+                if (sample is null)
+                {
+                    _logger.LogWarning("Controller 選單同步失敗，找不到中繼資料 {Module}/{Controller}。", moduleName, controllerName);
+                    return;
+                }
+
+                var sectionNode = EnsureModuleSection(
+                    menuItems, module, sample.ModuleTitle, sample.ModuleDomain, sample.ModuleDomainOrder,
+                    sample.ModuleIcon, sample.ModuleOrder, ref isModified);
+
+                string displayName = string.IsNullOrWhiteSpace(title) ? controllerName : title;
+                string groupIcon = string.IsNullOrWhiteSpace(icon) ? "fa-solid fa-layer-group" : icon;
+
+                if (groupNode == null)
+                {
+                    groupNode = new MenuItem
+                    {
+                        Id = Guid.NewGuid(),
+                        ParentId = sectionNode.Id,
+                        Key = groupKey,
+                        DisplayName = displayName,
+                        Icon = groupIcon,
+                        DisplayOrder = order,
+                        Type = MenuType.Group,
+                        ModuleName = module,
+                        IsActive = true,
+                        IsVisible = true
+                    };
+                    _dbContext.Set<MenuItem>().Add(groupNode);
+                    isModified = true;
+                    _logger.LogInformation("Controller [{Controller}] 已加入選單，群組節點 [{Key}]。", controllerName, groupKey);
+                }
+                else
+                {
+                    // 既有節點：恢復顯示，並套用管理者於「系統功能管理」設定的名稱 / 圖示 / 排序
+                    if (!groupNode.IsVisible || !groupNode.IsActive)
+                    {
+                        groupNode.IsVisible = true;
+                        groupNode.IsActive = true;
+                        isModified = true;
+                    }
+                    if (groupNode.DisplayName != displayName) { groupNode.DisplayName = displayName; isModified = true; }
+                    if (groupNode.Icon != groupIcon) { groupNode.Icon = groupIcon; isModified = true; }
+                    if (groupNode.DisplayOrder != order) { groupNode.DisplayOrder = order; isModified = true; }
+                }
+            }
+            else if (groupNode is { Type: MenuType.Group, IsVisible: true } &&
+                     !menuItems.Any(m => m.ParentId == groupNode.Id && m.IsVisible))
+            {
+                groupNode.IsVisible = false;
+                isModified = true;
+                _logger.LogInformation("Controller [{Controller}] 已移出選單，群組節點 [{Key}] 已隱藏。", controllerName, groupKey);
+            }
+
+            if (isModified)
+            {
+                await _dbContext.SaveChangesAsync(cancellationToken);
+            }
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "執行 Controller 選單同步時發生未預期例外。Controller: {Module}/{Controller}", moduleName, controllerName);
+            throw;
+        }
+    }
+
     public async Task SeedAndSyncMenusAsync(CancellationToken cancellationToken = default)
     {
         try
@@ -314,6 +397,7 @@ public class MenuSeedService<TDbContext> : IMenuSeedService
             if (!menuTargets.Any())
             {
                 _logger.LogInformation("未偵測到任何標記為 IsMenu = true 的 API 節點，跳過選單同步。");
+                await SyncMenuControllersAsync(controllerMetadatas, cancellationToken);
                 return;
             }
 
@@ -491,11 +575,38 @@ public class MenuSeedService<TDbContext> : IMenuSeedService
             {
                 await SyncFunctionMenuAsync(customized.Id, cancellationToken);
             }
+
+            await SyncMenuControllersAsync(controllerMetadatas, cancellationToken);
         }
         catch (Exception ex)
         {
             _logger.LogError(ex, "執行動態選單 SeedAndSyncMenusAsync 時發生未預期例外。");
             throw;
+        }
+    }
+
+    /// <summary>
+    /// 管理者於「系統功能管理」設為選單群組（FunctionGroupOverride.IsMenu）的 Controller：
+    /// 啟動同步 / 選單重建後逐一補建群組節點，避免重建後遺失。
+    /// </summary>
+    private async Task SyncMenuControllersAsync(List<ControllerMetadata> controllerMetadatas, CancellationToken cancellationToken)
+    {
+        var menuOverrides = await _dbContext.Set<FunctionGroupOverride>()
+            .AsNoTracking()
+            .Where(o => o.Level == FunctionGroupLevel.Controller && o.IsMenu)
+            .ToListAsync(cancellationToken);
+
+        foreach (var o in menuOverrides)
+        {
+            var sample = controllerMetadatas.FirstOrDefault(m => m.ModuleName == o.ModuleName && m.ControllerName == o.ControllerName);
+            if (sample is null) continue; // 外掛模組暫未載入
+
+            await SyncControllerMenuAsync(
+                o.ModuleName, o.ControllerName, true,
+                o.Title ?? sample.ControllerTitle,
+                o.Icon ?? sample.ControllerIcon,
+                o.DisplayOrder ?? sample.ControllerOrder,
+                cancellationToken);
         }
     }
 

@@ -89,6 +89,13 @@ public sealed class NullOrganizationIntegrationService : IOrganizationIntegratio
         return Task.FromResult(Guid.TryParse(userId, out var id) ? new List<Guid> { id } : new List<Guid>());
     }
 
+    /// <summary>未載入組織模組時，同區域成員只有自己。</summary>
+    public Task<List<Guid>> GetRegionMemberUserIdsAsync(string userId, CancellationToken cancellationToken = default)
+    {
+        LogWarning(nameof(GetRegionMemberUserIdsAsync));
+        return Task.FromResult(Guid.TryParse(userId, out var id) ? new List<Guid> { id } : new List<Guid>());
+    }
+
     private void LogWarning(string methodName)
     {
         _logger?.LogWarning(">>> [Fallback Warning] 呼叫了 NullOrganizationIntegrationService.{MethodName}。系統當前未綁定 SGS.Modules.ORG 模組實作。", methodName);

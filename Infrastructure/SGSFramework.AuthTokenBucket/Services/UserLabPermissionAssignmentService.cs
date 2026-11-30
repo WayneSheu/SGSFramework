@@ -53,8 +53,14 @@ namespace SGSFramework.AuthTokenBucket.Services
 
             string normalizedKey = controllerOrModuleKey.Trim().ToUpperInvariant();
 
+            // 鍵可為：功能群組前綴（例如 ORG.MELABORATORYREPORT，與執行期解析 ResolvePermissionKey / 使用者直接權限同格式）、
+            // 或相容舊格式的 Controller / 模組名稱。
+            string featurePrefix = normalizedKey + ".";
             bool isValidControllerKey = await _dbContext.Set<PermissionMetadata>()
-                .AnyAsync(p => p.ControllerName.ToUpper() == normalizedKey || p.ModuleName.ToUpper() == normalizedKey, cancellationToken)
+                .AnyAsync(p => p.ControllerName.ToUpper() == normalizedKey
+                               || p.ModuleName.ToUpper() == normalizedKey
+                               || p.PermissionKey.ToUpper() == normalizedKey
+                               || p.PermissionKey.ToUpper().StartsWith(featurePrefix), cancellationToken)
                 .ConfigureAwait(false);
 
             if (!isValidControllerKey)
@@ -135,9 +141,13 @@ namespace SGSFramework.AuthTokenBucket.Services
             var unassignable = await _moduleStatusReader.GetUnassignablePermissionKeysAsync(cancellationToken).ConfigureAwait(false);
             if (unassignable.Count == 0) return [];
 
+            string featurePrefix = normalizedKey + ".";
             var metadata = await _dbContext.Set<PermissionMetadata>()
                 .AsNoTracking()
-                .Where(p => p.ControllerName.ToUpper() == normalizedKey || p.ModuleName.ToUpper() == normalizedKey)
+                .Where(p => p.ControllerName.ToUpper() == normalizedKey
+                            || p.ModuleName.ToUpper() == normalizedKey
+                            || p.PermissionKey.ToUpper() == normalizedKey
+                            || p.PermissionKey.ToUpper().StartsWith(featurePrefix))
                 .Select(p => new { p.PermissionKey, p.BitPosition })
                 .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);

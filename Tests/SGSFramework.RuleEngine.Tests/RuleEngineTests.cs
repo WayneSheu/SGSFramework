@@ -164,6 +164,22 @@ public class DynamicRuleEngineTests
     }
 
     [Fact]
+    public void Row_RegionScope_Uses_RegionMembers_Not_Members()
+    {
+        var rule = new RuleSnapshot
+        {
+            Kind = RuleKind.Row, TargetEntity = nameof(Person), RoleName = "MA",
+            ConditionExpr = "user.RegionMemberUserIds.Contains(row.Id)", ReadAccess = FieldAccessLevel.Allow
+        };
+        var engine = new DynamicRuleEngine(new FakeProvider(rule));
+        var a = Guid.NewGuid(); var b = Guid.NewGuid(); var c = Guid.NewGuid();
+        var data = new[] { new Person { Id = a }, new Person { Id = b }, new Person { Id = c } }.AsQueryable();
+        var ma = new RuleUserContext { Roles = ["MA"], MemberUserIds = [a, b, c], RegionMemberUserIds = [b] };
+
+        engine.ApplyRowSecurity(data, ma).Select(p => p.Id).Should().BeEquivalentTo([b]);
+    }
+
+    [Fact]
     public void ForceDeny_Write_Blocks_Self_Only()
     {
         var self = Guid.NewGuid();

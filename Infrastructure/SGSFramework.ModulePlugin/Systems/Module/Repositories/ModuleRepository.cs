@@ -86,6 +86,9 @@ namespace SGSFramework.ModulePlugin.Systems.Module.Repositories
                     existing.IsActive = moduleInfo.IsActive;
                     existing.LastLoadedAt = moduleInfo.LastLoadedAt;
                     existing.Checksum = moduleInfo.Checksum;
+                    // 領域分類與說明以程式碼 [Module] 為準
+                    existing.Domain = moduleInfo.Domain;
+                    existing.Description = moduleInfo.Description;
                     _dbSet.Update(existing);
                 }
 

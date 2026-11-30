@@ -57,6 +57,11 @@ namespace SGSFramework.Core.Abstractions.Entities.Controller
         [Comment("Controller 層級：改掛顯示於哪個模組之下；為 null 時顯示於原模組")]
         public string? TargetModuleName { get; set; }
 
+        /// <summary>Controller 層級：是否作為選單群組節點（預設 false；true 時寫入 MenuItems）</summary>
+        [DisplayName("是否為選單")]
+        [Comment("Controller 層級：是否作為選單群組節點；預設 false，true 時寫入 MenuItems")]
+        public bool IsMenu { get; set; } = false;
+
         [DisplayName("最後異動者")]
         [Comment("最後異動者")]
         public string? UpdatedBy { get; set; }
@@ -80,6 +85,7 @@ namespace SGSFramework.Core.Abstractions.Entities.Controller
             builder.Property(x => x.Title).HasMaxLength(100);
             builder.Property(x => x.Icon).HasMaxLength(100);
             builder.Property(x => x.TargetModuleName).HasMaxLength(50);
+            builder.Property(x => x.IsMenu).HasDefaultValue(false);
             builder.Property(x => x.UpdatedBy).HasMaxLength(256);
             builder.HasIndex(x => new { x.Level, x.ModuleName, x.ControllerName })
                    .IsUnique()
