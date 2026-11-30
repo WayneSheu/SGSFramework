@@ -795,7 +795,7 @@ public sealed class PermissionController : ApiControllerBase
     /// 取得具備指定權限代碼 (PermissionKey) 的使用者清單
     /// </summary>
     [HttpGet("users/by-permission")]
-    [Function("GetUsersByPermissionKey", "取得具備特定權限的使用者清單", Icon = "fa-solid fa-users", Order = 7, Description = "取得擁有指定 PermissionKey 的所有使用者清單", IsMenu = false)]
+    [Function("GetUsersByPermissionKey", "特定權限使用者清單", Icon = "fa-solid fa-users", Order = 7, Description = "取得擁有指定 PermissionKey 的所有使用者清單", IsMenu = true, Path = "/sgsframework.system/permissionusers")]
     [RequiresPermission("SYSTEM.PERMISSION.Audit", "特定權限的使用者清單")]
     [EndpointSummary("取得具備特定權限的使用者清單")]
     [EndpointDescription("透過 PermissionKey (例如: SYSTEM.AUTH.LOGINDFMS) 查詢擁有該權限的所有使用者資訊。")]

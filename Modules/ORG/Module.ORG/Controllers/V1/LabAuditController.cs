@@ -5,7 +5,7 @@ using Microsoft.AspNetCore.Mvc;
 using SGSFramework.AuthTokenBucket.Services;
 using SGSFramework.Core.Abstractions.Attributes;
 
-namespace SGSFramework.AuthTokenBucket.Controllers.V1;
+namespace SGS.Modules.ORG.Controllers.V1;
 
 /// <summary>
 /// 稽核指派：稽核權限 = 稽核角色（全域權限）＋ 稽核指派（區域實驗室 × 起訖期間）。
