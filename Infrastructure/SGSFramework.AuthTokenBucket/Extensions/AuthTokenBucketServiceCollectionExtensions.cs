@@ -216,6 +216,8 @@ public static class AuthTokenBucketServiceCollectionExtensions
         // 工作階段即時通知 (SignalR)：需於 Host 端呼叫 app.MapTokenBucketHubs()
         services.AddSignalR();
         services.AddSingleton<ISessionNotifier, SessionNotifier>();
+        // 使用者即時推播（通知中心等外掛經 Core 契約使用，沿用 SessionHub 的 user:{id} 群組）
+        services.AddSingleton<SGSFramework.Core.UserNotifications.IUserRealtimeSender, UserRealtimeSender>();
         
         // 註冊帶有 TDbContext 泛型型態的 PermissionManagementService
         services.AddScoped<IPermissionManagementService, PermissionManagementService<TDbContext>>();

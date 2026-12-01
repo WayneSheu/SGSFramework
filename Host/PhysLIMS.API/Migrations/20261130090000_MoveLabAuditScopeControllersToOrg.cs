@@ -19,6 +19,37 @@ namespace PhysLIMS.API.Migrations
         /// <inheritdoc />
         protected override void Up(MigrationBuilder migrationBuilder)
         {
+            // 冪等前置：若新版 ORG 外掛已先於本遷移啟動並自動登錄中繼資料（先部署外掛、後套用遷移的情形），
+            // 會與下方「改掛」的舊列在唯一索引 UX_Module_Controller_Action 等處衝突。
+            // 一律保留舊列（沿用 Id 與手動停用設定），刪除重複的自動登錄新列；啟動同步會再補齊缺漏。
+            migrationBuilder.Sql("""
+                DELETE n
+                FROM [core].[ControllerMetadatas] n
+                WHERE n.[ModuleName] = N'SGS.Modules.ORG'
+                  AND n.[ControllerName] IN (N'LabAuditController', N'LabFunctionScopeController')
+                  AND EXISTS (SELECT 1 FROM [core].[ControllerMetadatas] o
+                              WHERE o.[Id] <> n.[Id]
+                                AND o.[ControllerName] = n.[ControllerName]
+                                AND o.[ActionName] = n.[ActionName]
+                                AND o.[ControllerTypeName] IN (
+                                    N'SGSFramework.AuthTokenBucket.Controllers.V1.LabAuditController',
+                                    N'SGSFramework.AuthTokenBucket.Controllers.V1.LabFunctionScopeController'));
+
+                DELETE n
+                FROM [core].[PermissionMetadata] n
+                WHERE n.[PermissionKey] LIKE N'ORG.LABFUNCTIONSCOPE%'
+                  AND EXISTS (SELECT 1 FROM [core].[PermissionMetadata] o
+                              WHERE o.[Id] <> n.[Id]
+                                AND o.[PermissionKey] = N'SYSTEM.' + SUBSTRING(n.[PermissionKey], 5, 200));
+
+                DELETE n
+                FROM [core].[MenuItems] n
+                WHERE n.[Key] LIKE N'ORG.LABFUNCTIONSCOPE.%'
+                  AND EXISTS (SELECT 1 FROM [core].[MenuItems] o
+                              WHERE o.[Id] <> n.[Id]
+                                AND o.[Key] = N'SYSTEM.' + SUBSTRING(n.[Key], 5, 200));
+                """);
+
             migrationBuilder.Sql("""
                 UPDATE r
                 SET [permission_key] = N'ORG.' + SUBSTRING(r.[permission_key], 8, 200)

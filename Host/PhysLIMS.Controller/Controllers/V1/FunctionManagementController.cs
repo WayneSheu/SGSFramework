@@ -333,6 +333,33 @@ public sealed class FunctionManagementController : ApiControllerBase
     }
 
     /// <summary>
+    /// 批次變更 Controller 下所有功能的停用/啟用狀態
+    /// </summary>
+    [HttpPatch("modules/{moduleName}/controllers/{controllerName}/status")]
+    [Function("UpdateControllerStatus", "更新 Controller 狀態", Icon = "fa-solid fa-toggle-on", Order = 9, Description = "批次停用或啟用 Controller 下所有功能。")]
+    [RequiresPermission("SYSTEM.FUNCTIONMANAGEMENT.UPDATESTATUS", "更新功能狀態")]
+    [EndpointSummary("更新 Controller 狀態")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public Task<IActionResult> UpdateControllerStatus(
+        [FromRoute] string moduleName,
+        [FromRoute] string controllerName,
+        [FromBody] UpdateFunctionStatusRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        return ExecuteGroupChangeAsync("更新 Controller 狀態", $"{moduleName}/{controllerName}", () =>
+            _controllerMetadataService.UpdateControllerStatusAsync(
+                moduleName,
+                controllerName,
+                new FunctionStatusChange(request.IsActive, request.Reason, request.Notice, request.ExpectedRestoreAt, HttpContext.Connection.RemoteIpAddress?.ToString()),
+                cancellationToken));
+    }
+
+    /// <summary>
     /// 將功能改掛顯示於其他 Controller 之下；僅影響顯示，不改變權限歸屬
     /// </summary>
     [HttpPut("functions/{id:guid}/group")]
@@ -374,6 +401,17 @@ public sealed class FunctionManagementController : ApiControllerBase
             {
                 Status = StatusCodes.Status400BadRequest,
                 Title = "無效的請求參數",
+                Detail = ex.Message,
+                Instance = HttpContext.Request.Path
+            });
+        }
+        catch (InvalidOperationException ex)
+        {
+            _logger.LogWarning(ex, "{Operation}被拒絕（不允許的操作）。目標: {Target}", operation, target);
+            return BadRequest(new ProblemDetails
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Title = "不允許的操作",
                 Detail = ex.Message,
                 Instance = HttpContext.Request.Path
             });

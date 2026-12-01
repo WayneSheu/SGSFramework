@@ -67,6 +67,11 @@
     <Project Path="Modules/HLT/Module.HLT.Infrastructure/SGS.Modules.HLT.Infrastructure.csproj" />
     <Project Path="Modules/HLT/Module.HLT/SGS.Modules.HLT.csproj" />
   </Folder>
+  <Folder Name="/Modules/NTF/">
+    <Project Path="Modules/NTF/Module.NTF.Application/SGS.Modules.NTF.Application.csproj" />
+    <Project Path="Modules/NTF/Module.NTF.Infrastructure/SGS.Modules.NTF.Infrastructure.csproj" />
+    <Project Path="Modules/NTF/Module.NTF/SGS.Modules.NTF.csproj" />
+  </Folder>
   <Folder Name="/Modules/LOG/">
     <Project Path="Modules/LOG/Module.LOG.Application/SGS.Modules.LOG.Application.csproj" />
     <Project Path="Modules/LOG/Module.LOG.Infrastructure/SGS.Modules.LOG.Infrastructure.csproj" />
@@ -102,6 +107,7 @@
     <Project Path="Tests/SGS.Modules.RPT.Tests/SGS.Modules.RPT.Tests.csproj" />
     <Project Path="Tests/PhysLIMS.Health.Tests/PhysLIMS.Health.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.HLT.Tests/SGS.Modules.HLT.Tests.csproj" />
+    <Project Path="Tests/SGS.Modules.NTF.Tests/SGS.Modules.NTF.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.SCH.Tests/SGS.Modules.SCH.Tests.csproj" />
     <Project Path="Tests/SGSFramework.Core.Tests/SGSFramework.Core.Tests.csproj" />
   </Folder>

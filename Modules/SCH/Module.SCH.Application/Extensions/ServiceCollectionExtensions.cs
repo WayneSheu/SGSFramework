@@ -121,6 +121,12 @@ public static class ServiceCollectionExtensions
             services.AddRecurringJob<HealthPurgeJob>(HealthPurgeJob.JobId, "健康歷史清理", "30 3 * * *");
         }
 
+        // NTF 過期通知清理（端點由 SGS.Modules.NTF 外掛提供）：僅於 Notification:Enabled 時註冊，避免未部署通知模組時每日失敗告警。每日 03:40
+        if (configuration.GetValue<bool>("Notification:Enabled"))
+        {
+            services.AddRecurringJob<NtfCleanupJob>(NtfCleanupJob.JobId, "過期通知清理", "40 3 * * *");
+        }
+
         // Hangfire 只序列化 Core 的 IScheduledJobDispatcher（Default ALC），再由此實作依作業 ID 執行外掛內的作業類別
         services.TryAddSingleton<ScheduledJobCatalog>();
         services.TryAddScoped<IScheduledJobDispatcher, ScheduledJobDispatcher>();

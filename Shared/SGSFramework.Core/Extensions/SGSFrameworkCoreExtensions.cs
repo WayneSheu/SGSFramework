@@ -85,6 +85,9 @@ namespace SGSFramework.Core.Extensions
             builder.Services.TryAddSingleton<SGSFramework.Core.Logging.ISystemLogStore, SGSFramework.Core.Logging.NullSystemLogStore>();
             builder.Services.TryAddSingleton<SGSFramework.Core.Logging.ISecurityLogStore, SGSFramework.Core.Logging.NullSecurityLogStore>();
 
+            // 使用者通知：SGS.Modules.NTF 外掛載入時以 AddScoped 覆蓋；未安裝時不發送（業務流程照常）
+            builder.Services.TryAddScoped<SGSFramework.Core.UserNotifications.IUserNotificationPublisher, SGSFramework.Core.UserNotifications.NullUserNotificationPublisher>();
+
 
         }
     }

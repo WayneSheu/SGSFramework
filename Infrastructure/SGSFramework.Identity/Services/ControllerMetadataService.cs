@@ -181,6 +181,100 @@ namespace SGSFramework.Identity.Services
             }
         }
 
+        public async Task<int> UpdateControllerStatusAsync(string moduleName, string controllerName, FunctionStatusChange change, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(change);
+
+            var module = Normalize(moduleName) ?? throw new ArgumentException("模組名稱不可為空白。", nameof(moduleName));
+            var controller = Normalize(controllerName) ?? throw new ArgumentException("Controller 名稱不可為空白。", nameof(controllerName));
+            var reason = Normalize(change.Reason);
+            var notice = Normalize(change.Notice);
+            var now = _timeProvider.GetUtcNow();
+
+            // 與單一功能相同：停用必須說明原因，作為資安稽核依據
+            if (!change.IsActive && reason is null)
+            {
+                throw new ArgumentException("停用功能時必須填寫停用原因。", nameof(change));
+            }
+
+            if (!change.IsActive && change.ExpectedRestoreAt is { } restoreAt && restoreAt <= now)
+            {
+                throw new ArgumentException("預計恢復時間必須晚於目前時間。", nameof(change));
+            }
+
+            if (!change.IsActive && FunctionStatusRules.IsProtected(controller))
+            {
+                throw new InvalidOperationException("「系統功能管理」本身的功能不可停用，以免無法再恢復其他功能的狀態。");
+            }
+
+            var entities = await _dbContext.Set<ControllerMetadata>()
+                .Where(x => x.ModuleName == module && x.ControllerName == controller)
+                .ToListAsync(cancellationToken);
+
+            if (entities.Count == 0)
+            {
+                throw new KeyNotFoundException($"找不到 Controller '{module} / {controller}'。");
+            }
+
+            // 只動需要變更的功能：停用 → 目前啟用者；啟用 → 目前停用（含手動停用）者
+            var targets = entities
+                .Where(e => change.IsActive ? (!e.IsActive || e.IsManuallyDisabled) : e.IsActive)
+                .ToList();
+
+            if (targets.Count == 0)
+            {
+                return 0;
+            }
+
+            foreach (var entity in targets)
+            {
+                entity.IsActive = change.IsActive;
+                // 記錄人工決策，避免 API 重啟時的中繼資料同步將停用的功能恢復為啟用
+                entity.IsManuallyDisabled = !change.IsActive;
+
+                if (change.IsActive)
+                {
+                    entity.DisabledNotice = null;
+                    entity.DisabledAt = null;
+                    entity.ExpectedRestoreAt = null;
+                }
+                else
+                {
+                    entity.DisabledNotice = notice ?? $"「{entity.DisplayName}」功能暫停使用，造成不便敬請見諒。";
+                    entity.DisabledAt = now;
+                    entity.ExpectedRestoreAt = change.ExpectedRestoreAt;
+                }
+
+                _dbContext.Set<FunctionStatusLog>().Add(new FunctionStatusLog
+                {
+                    ControllerMetadataId = entity.Id,
+                    ControllerName = entity.ControllerName,
+                    ActionName = entity.ActionName,
+                    DisplayName = entity.DisplayName,
+                    PermissionKey = entity.PermissionKey,
+                    IsActive = change.IsActive,
+                    Reason = reason,
+                    Notice = entity.DisabledNotice,
+                    ExpectedRestoreAt = entity.ExpectedRestoreAt,
+                    ActorUserId = Guid.TryParse(_currentUserService.UserId, out var actorId) ? actorId : null,
+                    ActorName = _currentUserService.UserName,
+                    ClientIp = change.ClientIp,
+                    CreatedAt = now
+                });
+            }
+
+            await _dbContext.SaveChangesAsync(cancellationToken);
+
+            _cache.Remove(FunctionStatusRules.DisabledFunctionsCacheKey);
+            await _permissionChangeNotifier.BroadcastAsync(FunctionStatusChangedReason, cancellationToken);
+
+            _logger.LogWarning("Controller 功能狀態批次變更成功。Controller: {Controller}, 新狀態: {IsActive}, 變更功能數: {Count}/{Total}, 操作者: {Actor}, 來源 IP: {ClientIp}, 變更原因: {Reason}",
+                $"{module}/{controller}", change.IsActive, targets.Count, entities.Count,
+                _currentUserService.UserName ?? "Unknown", change.ClientIp, reason ?? "未提供");
+
+            return targets.Count;
+        }
+
         public async Task<ControllerMetadataDto> UpdateFunctionMetadataAsync(Guid id, FunctionMetadataChange change, CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(change);
