@@ -118,6 +118,68 @@ public class LabSupportController : ApiControllerBase
         return result.Succeeded ? Ok(result) : BadRequest(result);
     }
 
+    /// <summary>恢復（重新啟用）已撤銷的實驗室支援，沿用原支援期間；期間已結束者須先編輯重設期間</summary>
+    [HttpPost("users/{userId:guid}/labs/{labId:int}/restore")]
+    [Function("RestoreLabSupport", "恢復實驗室支援", Icon = "fa-solid fa-rotate-left", Order = 8, Description = "恢復已撤銷的實驗室支援（沿用原支援期間）")]
+    [RequiresPermission("ORG.LABSUPPORT.MANAGE", "維護實驗室支援")]
+    [EndpointSummary("恢復實驗室支援")]
+    [EndpointDescription("僅限支援類別且已撤銷者。支援期間已結束時回 400，須先以編輯重新設定期間；恢復時會重新檢核人員主要實驗室與同實驗室別規則。")]
+    [ProducesResponseType(typeof(Result<bool>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> Restore([FromRoute] Guid userId, [FromRoute] int labId, CancellationToken cancellationToken)
+    {
+        if (userId == Guid.Empty || labId <= 0)
+        {
+            return BadRequest(Result.Failure<bool>(
+                Error.Validation("LABSUPPORT_INVALID_PARAMS", "參數無效：UserId 與 LabId 必須為合法數值。")));
+        }
+
+        var operatorId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var result = await _mediator.Send(new RestoreLabSupportCommand(userId, labId, operatorId), cancellationToken);
+        return HandleResult(result);
+    }
+
+    /// <summary>
+    /// 批次永久刪除「已撤銷」的實驗室支援紀錄（全有全無）；一併刪除各筆的專屬權限。僅限支援類別且已撤銷者，無法復原。
+    /// 任一筆不符資格時整批不刪除，回傳 400 與逐筆結果。
+    /// </summary>
+    [HttpPost("batch-delete")]
+    [Function("BatchDeleteRevokedLabSupport", "批次刪除已撤銷實驗室支援", Icon = "fa-solid fa-trash-can-arrow-up", Order = 9, Description = "一次永久刪除多筆已撤銷的實驗室支援紀錄（無法復原）")]
+    [RequiresPermission("ORG.LABSUPPORT.MANAGE", "維護實驗室支援")]
+    [EndpointSummary("批次刪除已撤銷的實驗室支援")]
+    [ProducesResponseType(typeof(LabSupportBatchDeleteResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(LabSupportBatchDeleteResult), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> BatchDeleteRevoked([FromBody] BatchDeleteLabSupportRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var operatorId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var items = (request.Items ?? []).Select(i => new BatchDeleteLabSupportKey(i.UserId, i.LabId)).ToList();
+        var result = await _mediator.Send(new BatchDeleteRevokedLabSupportCommand(items, operatorId), cancellationToken);
+        return result.Succeeded ? Ok(result) : BadRequest(result);
+    }
+
+    /// <summary>
+    /// 永久刪除「已撤銷」的實驗室支援紀錄，並一併刪除該人員在該實驗室的專屬權限。僅限支援類別且已撤銷者，無法復原。
+    /// </summary>
+    [HttpDelete("users/{userId:guid}/labs/{labId:int}/record")]
+    [Function("DeleteRevokedLabSupport", "刪除已撤銷實驗室支援", Icon = "fa-solid fa-trash-can", Order = 7, Description = "永久刪除已撤銷的實驗室支援紀錄（無法復原）")]
+    [RequiresPermission("ORG.LABSUPPORT.MANAGE", "維護實驗室支援")]
+    [EndpointSummary("刪除已撤銷的實驗室支援")]
+    [EndpointDescription("僅限歸屬類別為支援且已撤銷的紀錄；進行中的支援須先撤銷。成功時回傳一併刪除的實驗室專屬權限筆數。")]
+    [ProducesResponseType(typeof(Result<int>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> DeleteRevoked([FromRoute] Guid userId, [FromRoute] int labId, CancellationToken cancellationToken)
+    {
+        if (userId == Guid.Empty || labId <= 0)
+        {
+            return BadRequest(Result.Failure<int>(
+                Error.Validation("LABSUPPORT_INVALID_PARAMS", "參數無效：UserId 與 LabId 必須為合法數值。")));
+        }
+
+        var operatorId = User.FindFirstValue(ClaimTypes.NameIdentifier);
+        var result = await _mediator.Send(new DeleteRevokedLabSupportCommand(userId, labId, operatorId), cancellationToken);
+        return HandleResult(result);
+    }
+
     /// <summary>撤銷（停用）實驗室支援</summary>
     [HttpDelete("users/{userId:guid}/labs/{labId:int}")]
     [Function("RevokeLabSupport", "撤銷實驗室支援", Icon = "fa-solid fa-user-slash", Order = 3, Description = "停用使用者對指定實驗室之支援")]
@@ -135,6 +197,19 @@ public class LabSupportController : ApiControllerBase
         var result = await _mediator.Send(new DeactivateUserLabCommand(userId, labId, operatorId), cancellationToken);
         return HandleResult(result);
     }
+}
+
+/// <summary>批次刪除已撤銷實驗室支援請求</summary>
+public sealed record BatchDeleteLabSupportRequest
+{
+    public List<BatchDeleteLabSupportItem>? Items { get; init; }
+}
+
+/// <summary>批次刪除的單筆（人員 + 支援實驗室）</summary>
+public sealed record BatchDeleteLabSupportItem
+{
+    public Guid UserId { get; init; }
+    public int LabId { get; init; }
 }
 
 /// <summary>批次新增實驗室支援請求</summary>

@@ -248,6 +248,16 @@ public class UserLabMapping : IAuditable
         SetUpdated(operatorId);
     }
 
+    /// <summary>
+    /// 恢復（重新啟用）已停用 / 撤銷的歸屬，沿用原本的類別與生效期間。
+    /// 期間是否仍有效等業務檢核由呼叫端（Command）負責。
+    /// </summary>
+    public void Reactivate(string? operatorId = null)
+    {
+        IsActive = true;
+        SetUpdated(operatorId);
+    }
+
     private void SetUpdated(string? operatorId)
     {
         UpdatedAtUtc = DateTimeOffset.UtcNow;
