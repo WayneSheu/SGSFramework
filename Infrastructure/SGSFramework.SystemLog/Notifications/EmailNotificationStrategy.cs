@@ -39,11 +39,11 @@ namespace SGSFramework.SystemLog.Notifications
             var config = _settings.CurrentValue.Smtp;
 
             // 規則指定的收件人優先；未指定則沿用全域收件人
-            var recipients = string.IsNullOrWhiteSpace(message.Recipients) ? config.ToAddresSGSFramework : message.Recipients;
+            var recipients = string.IsNullOrWhiteSpace(message.Recipients) ? config.ToAddresses : message.Recipients;
 
             if (string.IsNullOrEmpty(config.Host) || string.IsNullOrEmpty(recipients))
             {
-                _logger.LogWarning("SMTP 發送失敗：未配置有效的 Host 或 ToAddresSGSFramework。");
+                _logger.LogWarning("SMTP 發送失敗：未配置有效的 Host 或 ToAddresses。");
                 return;
             }
 
