@@ -34,6 +34,7 @@ public class TokenBucketEngine<TUser> where TUser : ApplicationUser, new()
     private readonly IAuditProvider _auditProvider;
     private readonly IMemoryCache _memoryCache; // 🚀 注入記憶體快取提供者
     private readonly TimeProvider _timeProvider;
+    private readonly ISessionValidator? _sessionValidator;
 
     public TokenBucketEngine(
         ITokenStorageProvider storageProvider,
@@ -45,8 +46,10 @@ public class TokenBucketEngine<TUser> where TUser : ApplicationUser, new()
         ISecurityLogger securityLogger,
         IAuditProvider auditProvider,
         IMemoryCache memoryCache, // 🚀 建構子注入 IMemoryCache
-        TimeProvider timeProvider)
+        TimeProvider timeProvider,
+        ISessionValidator? sessionValidator = null)
     {
+        _sessionValidator = sessionValidator;
         _storageProvider = storageProvider ?? throw new ArgumentNullException(nameof(storageProvider));
         _userManager = userManager ?? throw new ArgumentNullException(nameof(userManager));
         _tokenManager = tokenManager ?? throw new ArgumentNullException(nameof(tokenManager));
@@ -292,6 +295,10 @@ public class TokenBucketEngine<TUser> where TUser : ApplicationUser, new()
 
             // 2. 持久層全會話全面登出封鎖
             bool isFrozen = await _storageProvider.FreezeAndRevokeAllSessionsAsync(userId, reason);
+
+            // 工作階段驗證器對「有效」結果有 30 秒快取：作廢後須讓該使用者所有裝置的快取立即失效，
+            // 否則已撤銷的 Access Token 最長仍可通過驗證 30 秒（改密碼 / 停用 / 刪除帳號皆走此路徑）
+            _sessionValidator?.InvalidateUser(userId);
 
             // 3. 🚀 資安最高規格補強：主動抹除單機 IMemoryCache，縮短 45 秒時間差死角
             _memoryCache.Remove($"db-stamp:{userId}");

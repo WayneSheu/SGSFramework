@@ -647,6 +647,7 @@ public sealed class UserManagementController(
     /// 變更密碼 (登入狀態情境：驗證舊密碼並換新密碼，強制執行登出聯防)
     /// </summary>
     [Authorize]
+    [AuthenticatedOnly] // 任何已登入使用者皆可變更自己的密碼，不受控制器層級「使用者管理」權限限制
     [HttpPost("change-password")]
     [Function("ChangePassword", "變更密碼", Icon = "fa-solid fa-lock-rotate", Order = 7, Description = "使用者登入狀態下變更密碼，並觸發資安聯防註銷其他裝置 Session")]
     [EndpointSummary("變更密碼")]
