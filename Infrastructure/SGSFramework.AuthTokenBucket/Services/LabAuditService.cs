@@ -103,11 +103,92 @@ public sealed record BatchLabAuditItemResult(int Index, bool Succeeded, string? 
 /// <param name="Items">逐筆驗證結果；整批層級錯誤（例如筆數超過上限）時為空</param>
 public sealed record BatchCreateLabAuditResult(bool Succeeded, string Message, int Created, IReadOnlyList<BatchLabAuditItemResult> Items);
 
-/// <summary>稽核指派異動歷程事件（Action：created / updated / revoked）</summary>
+/// <summary>批次永久刪除已撤銷的稽核指派</summary>
+/// <param name="Ids">稽核指派識別鍵清單；至少 1 筆、最多 100 筆，重複者視為一筆。每筆都必須是「已撤銷」狀態</param>
+public sealed record BatchDeleteLabAuditRequest(IReadOnlyList<Guid> Ids);
+
+/// <summary>批次刪除結果；全有全無：任一筆不符資格則整批不刪除（Deleted = 0）</summary>
+/// <param name="Succeeded">整批是否已全部刪除</param>
+/// <param name="Message">可直接顯示的結果訊息</param>
+/// <param name="Deleted">實際刪除的筆數；失敗時為 0</param>
+/// <param name="Items">逐筆結果（Index 為去除重複後、依送出順序的 0 起算序號）；整批層級錯誤時為空</param>
+public sealed record BatchDeleteLabAuditResult(bool Succeeded, string Message, int Deleted, IReadOnlyList<BatchLabAuditItemResult> Items);
+
+/// <summary>稽核指派異動歷程事件（Action：created / updated / revoked / restored）</summary>
 public sealed record LabAuditHistoryDto(Guid Id, string Action, string? ActorName, DateTimeOffset OccurredAt, string Summary);
 
 /// <summary>修改稽核指派：可調整稽核員、實驗室、期間與原因（已撤銷或已到期者不可修改）</summary>
 public sealed record UpdateLabAuditRequest(Guid UserId, Guid TenantLabId, DateTimeOffset EffectiveFrom, DateTimeOffset EffectiveTo, string Reason);
+
+/// <summary>稽核指派分頁查詢條件（POST api/v1/lab-audits/search 的 Request Body）；所有條件以 AND 組合，null / 空白＝不限</summary>
+public sealed record LabAuditSearchRequest
+{
+    /// <summary>限定單一受稽核實驗室（實驗室管理頁籤使用）</summary>
+    public Guid? TenantLabId { get; init; }
+
+    /// <summary>限定單一稽核員</summary>
+    public Guid? UserId { get; init; }
+
+    /// <summary>限定多間受稽核實驗室（實驗室別 / 區域挑選結果）；空集合視為不限</summary>
+    public IReadOnlyList<Guid>? TenantLabIds { get; init; }
+
+    /// <summary>人員編號：模糊查詢，空白分隔多個關鍵字須全部符合</summary>
+    public string? EmployeeNo { get; init; }
+
+    /// <summary>人員姓名：模糊查詢（比對姓名與登入帳號），空白分隔多個關鍵字須全部符合</summary>
+    public string? UserName { get; init; }
+
+    /// <summary>關鍵字：比對稽核原因 / 案號，以及稽核員姓名、帳號、員工編號</summary>
+    public string? Keyword { get; init; }
+
+    /// <summary>
+    /// 狀態：active（稽核中）/ expiring（即將到期）/ upcoming（尚未開始）/ suspended（暫停生效）/ expired / revoked；null＝全部。
+    /// 其中 active、upcoming 不含暫停生效者。
+    /// </summary>
+    public string? Status { get; init; }
+
+    /// <summary>期間條件：overlap（與區間重疊，預設）/ within（完全落在區間內）/ start（起日在區間內）</summary>
+    public string? RangeMode { get; init; }
+
+    /// <summary>期間起（含）；通常為使用者所選日期的當地 00:00</summary>
+    public DateTimeOffset? RangeFrom { get; init; }
+
+    /// <summary>期間迄（不含）；通常為使用者所選日期的隔日當地 00:00，讓所選日期整天都算在內</summary>
+    public DateTimeOffset? RangeToExclusive { get; init; }
+
+    /// <summary>排序欄位：status（預設，稽核中 / 未開始排前，再依起日新到舊）/ name / employeeNo / from</summary>
+    public string? SortBy { get; init; }
+
+    /// <summary>是否遞減；status 欄位遞減時為「已結束者排前」</summary>
+    public bool Descending { get; init; }
+
+    /// <summary>頁碼（1 起算）</summary>
+    public int PageIndex { get; init; } = 1;
+
+    /// <summary>每頁筆數（1～100，預設 10）</summary>
+    public int PageSize { get; init; } = 10;
+}
+
+/// <summary>
+/// 狀態統計（供前端統計晶片）：以 <see cref="LabAuditSearchRequest.TenantLabId"/> / <see cref="LabAuditSearchRequest.UserId"/> 範圍計算，
+/// 不受其他搜尋條件影響，讓使用者看見全貌。
+/// </summary>
+/// <param name="Total">範圍內全部筆數</param>
+/// <param name="Active">稽核中（不含暫停生效）</param>
+/// <param name="Expiring">即將到期（稽核中且 7 天內到期）</param>
+/// <param name="Upcoming">尚未開始（不含暫停生效）</param>
+/// <param name="Suspended">暫停生效（稽核員無啟用中的稽核角色，且指派尚未到期、未撤銷）</param>
+/// <param name="Expired">已到期（未撤銷）</param>
+/// <param name="Revoked">已撤銷</param>
+public sealed record LabAuditStatusCounts(int Total, int Active, int Expiring, int Upcoming, int Suspended, int Expired, int Revoked);
+
+/// <summary>稽核指派分頁查詢結果</summary>
+/// <param name="Items">本頁資料</param>
+/// <param name="TotalCount">符合條件的總筆數</param>
+/// <param name="PageIndex">頁碼（1 起算）</param>
+/// <param name="PageSize">每頁筆數</param>
+/// <param name="Counts">狀態統計（不受搜尋條件影響）</param>
+public sealed record LabAuditPagedResult(IReadOnlyList<LabAuditAssignmentDto> Items, int TotalCount, int PageIndex, int PageSize, LabAuditStatusCounts Counts);
 
 /// <summary>
 /// 稽核權限 = 稽核角色（全域權限，<see cref="ApplicationRole.RequiresAuditAssignment"/>）＋ 稽核指派（實驗室 × 起訖期間）。
@@ -115,6 +196,9 @@ public sealed record UpdateLabAuditRequest(Guid UserId, Guid TenantLabId, DateTi
 /// </summary>
 public interface ILabAuditService
 {
+    /// <summary>伺服器端分頁查詢（條件、排序、分頁、狀態統計皆在資料庫完成）</summary>
+    Task<LabAuditPagedResult> SearchAsync(LabAuditSearchRequest request, CancellationToken cancellationToken = default);
+
     Task<IReadOnlyList<LabAuditAssignmentDto>> ListAsync(Guid? tenantLabId, Guid? userId, CancellationToken cancellationToken = default);
 
     Task<IReadOnlyList<AuditorCandidateDto>> GetAuditorCandidatesAsync(CancellationToken cancellationToken = default);
@@ -127,6 +211,15 @@ public interface ILabAuditService
     Task<(bool Succeeded, string Message, LabAuditAssignmentDto? Assignment)> UpdateAsync(Guid id, UpdateLabAuditRequest request, CancellationToken cancellationToken = default);
 
     Task<(bool Succeeded, string Message)> RevokeAsync(Guid id, string? reason, CancellationToken cancellationToken = default);
+
+    /// <summary>還原已撤銷的指派：僅限原期間尚未結束者；沿用原期間，並寫入「還原」歷程</summary>
+    Task<(bool Succeeded, string Message, LabAuditAssignmentDto? Assignment)> RestoreAsync(Guid id, CancellationToken cancellationToken = default);
+
+    /// <summary>永久刪除已撤銷的指派（無法復原；連同其異動歷程一併刪除）</summary>
+    Task<(bool Succeeded, string Message)> DeleteRevokedAsync(Guid id, CancellationToken cancellationToken = default);
+
+    /// <summary>批次永久刪除已撤銷的指派（全有全無）</summary>
+    Task<BatchDeleteLabAuditResult> BatchDeleteRevokedAsync(BatchDeleteLabAuditRequest request, CancellationToken cancellationToken = default);
 
     /// <summary>完整異動歷程（由舊到新）；找不到指派時回傳 null</summary>
     Task<IReadOnlyList<LabAuditHistoryDto>?> GetHistoryAsync(Guid id, CancellationToken cancellationToken = default);
@@ -165,6 +258,152 @@ public sealed class LabAuditService(
         var items = await query.OrderByDescending(a => a.EffectiveFrom).Take(500)
             .ToListAsync(cancellationToken).ConfigureAwait(false);
         return await ToDtosAsync(items, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>「即將到期」門檻（天）</summary>
+    private const int ExpiringDays = 7;
+
+    public async Task<LabAuditPagedResult> SearchAsync(LabAuditSearchRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var now = timeProvider.GetUtcNow();
+        var pageSize = Math.Clamp(request.PageSize, 1, 100);
+        var pageIndex = Math.Max(1, request.PageIndex);
+
+        // 範圍（實驗室 / 稽核員）：統計以此為準
+        var scope = dbContext.Set<LabAuditAssignment>().AsNoTracking().AsQueryable();
+        if (request.TenantLabId.HasValue) scope = scope.Where(a => a.TenantLabId == request.TenantLabId.Value);
+        if (request.UserId.HasValue) scope = scope.Where(a => a.UserId == request.UserId.Value);
+
+        // 目前持有啟用中稽核角色的使用者（子查詢，不落地）
+        var holders = from ur in dbContext.Set<IdentityUserRole<Guid>>().AsNoTracking()
+                      join r in dbContext.Set<ApplicationRole>().AsNoTracking() on ur.RoleId equals r.Id
+                      where r.RequiresAuditAssignment && !r.IsDeleted && r.Status != RoleStatus.Disabled
+                      select ur.UserId;
+
+        var counts = await BuildCountsAsync(scope, holders, now, cancellationToken).ConfigureAwait(false);
+
+        // ===== 搜尋條件 =====
+        var query = scope;
+        if (request.TenantLabIds is { Count: > 0 } labIds)
+        {
+            var ids = labIds.Distinct().ToList();
+            query = query.Where(a => ids.Contains(a.TenantLabId));
+        }
+
+        var users = dbContext.Set<ApplicationUser>().AsNoTracking();
+        if (!string.IsNullOrWhiteSpace(request.EmployeeNo))
+        {
+            var matched = users;
+            foreach (var token in Tokens(request.EmployeeNo))
+                matched = matched.Where(u => u.EmployeeNo != null && u.EmployeeNo.Contains(token));
+            var matchedIds = matched.Select(u => u.Id);
+            query = query.Where(a => matchedIds.Contains(a.UserId));
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.UserName))
+        {
+            var matched = users;
+            foreach (var token in Tokens(request.UserName))
+                matched = matched.Where(u => (u.FullName != null && u.FullName.Contains(token)) || (u.UserName != null && u.UserName.Contains(token)));
+            var matchedIds = matched.Select(u => u.Id);
+            query = query.Where(a => matchedIds.Contains(a.UserId));
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.Keyword))
+        {
+            var q = request.Keyword.Trim();
+            var keywordUsers = users
+                .Where(u => (u.FullName != null && u.FullName.Contains(q)) || (u.UserName != null && u.UserName.Contains(q)) ||
+                            (u.EmployeeNo != null && u.EmployeeNo.Contains(q)))
+                .Select(u => u.Id);
+            query = query.Where(a => a.Reason.Contains(q) || keywordUsers.Contains(a.UserId));
+        }
+
+        // 期間（RangeToExclusive 為不含的上界）：overlap 與區間重疊；within 完全落在區間內；start 起日落在區間內
+        var from = request.RangeFrom;
+        var to = request.RangeToExclusive;
+        var mode = request.RangeMode?.Trim().ToLowerInvariant();
+        if (from.HasValue)
+        {
+            var f = from.Value;
+            query = mode is "within" or "start" ? query.Where(a => a.EffectiveFrom >= f) : query.Where(a => a.EffectiveTo >= f);
+        }
+
+        if (to.HasValue)
+        {
+            var t = to.Value;
+            query = mode == "within" ? query.Where(a => a.EffectiveTo < t) : query.Where(a => a.EffectiveFrom < t);
+        }
+
+        query = ApplyStatus(query, holders, request.Status, now);
+
+        var total = await query.CountAsync(cancellationToken).ConfigureAwait(false);
+
+        // ===== 排序（加 Id 作最後鍵，確保翻頁穩定）=====
+        var desc = request.Descending;
+        IOrderedQueryable<LabAuditAssignment> ordered = request.SortBy?.Trim().ToLowerInvariant() switch
+        {
+            "name" => desc
+                ? query.OrderByDescending(a => users.Where(u => u.Id == a.UserId).Select(u => u.FullName).FirstOrDefault())
+                : query.OrderBy(a => users.Where(u => u.Id == a.UserId).Select(u => u.FullName).FirstOrDefault()),
+            "employeeno" => desc
+                ? query.OrderByDescending(a => users.Where(u => u.Id == a.UserId).Select(u => u.EmployeeNo).FirstOrDefault())
+                : query.OrderBy(a => users.Where(u => u.Id == a.UserId).Select(u => u.EmployeeNo).FirstOrDefault()),
+            "from" => desc ? query.OrderByDescending(a => a.EffectiveFrom) : query.OrderBy(a => a.EffectiveFrom),
+            _ => desc
+                ? query.OrderByDescending(a => a.RevokedAt == null && a.EffectiveFrom <= now && a.EffectiveTo >= now ? 0 : a.RevokedAt == null && a.EffectiveFrom > now ? 1 : 2)
+                    .ThenByDescending(a => a.EffectiveFrom)
+                : query.OrderBy(a => a.RevokedAt == null && a.EffectiveFrom <= now && a.EffectiveTo >= now ? 0 : a.RevokedAt == null && a.EffectiveFrom > now ? 1 : 2)
+                    .ThenByDescending(a => a.EffectiveFrom)
+        };
+
+        var page = await ordered.ThenBy(a => a.Id)
+            .Skip((pageIndex - 1) * pageSize).Take(pageSize)
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+
+        var items = page.Count == 0 ? [] : await ToDtosAsync(page, cancellationToken).ConfigureAwait(false);
+        return new LabAuditPagedResult(items, total, pageIndex, pageSize, counts);
+    }
+
+    private static IEnumerable<string> Tokens(string text) =>
+        text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+
+    /// <summary>
+    /// 套用狀態篩選。原始狀態（時間＋撤銷）：active / upcoming / expired / revoked；
+    /// 暫停生效 = 原始狀態為 active 或 upcoming，且稽核員已無稽核角色；active / upcoming 只含未暫停者。
+    /// </summary>
+    private static IQueryable<LabAuditAssignment> ApplyStatus(
+        IQueryable<LabAuditAssignment> query, IQueryable<Guid> holders, string? status, DateTimeOffset now)
+    {
+        var soon = now.AddDays(ExpiringDays);
+        return status?.Trim().ToLowerInvariant() switch
+        {
+            "active" => query.Where(a => a.RevokedAt == null && a.EffectiveFrom <= now && a.EffectiveTo >= now && holders.Contains(a.UserId)),
+            "expiring" => query.Where(a => a.RevokedAt == null && a.EffectiveFrom <= now && a.EffectiveTo >= now && a.EffectiveTo <= soon && holders.Contains(a.UserId)),
+            "upcoming" => query.Where(a => a.RevokedAt == null && a.EffectiveFrom > now && holders.Contains(a.UserId)),
+            "suspended" => query.Where(a => a.RevokedAt == null && a.EffectiveTo >= now && !holders.Contains(a.UserId)),
+            "expired" => query.Where(a => a.RevokedAt == null && a.EffectiveTo < now),
+            "revoked" => query.Where(a => a.RevokedAt != null),
+            _ => query
+        };
+    }
+
+    private static async Task<LabAuditStatusCounts> BuildCountsAsync(
+        IQueryable<LabAuditAssignment> scope, IQueryable<Guid> holders, DateTimeOffset now, CancellationToken cancellationToken)
+    {
+        // DbContext 不可並行：逐一計數（皆為單純 COUNT，範圍已受索引欄位限制）
+        async Task<int> CountAsync(string? status) =>
+            await ApplyStatus(scope, holders, status, now).CountAsync(cancellationToken).ConfigureAwait(false);
+
+        return new LabAuditStatusCounts(
+            await CountAsync(null).ConfigureAwait(false),
+            await CountAsync("active").ConfigureAwait(false),
+            await CountAsync("expiring").ConfigureAwait(false),
+            await CountAsync("upcoming").ConfigureAwait(false),
+            await CountAsync("suspended").ConfigureAwait(false),
+            await CountAsync("expired").ConfigureAwait(false),
+            await CountAsync("revoked").ConfigureAwait(false));
     }
 
     public async Task<IReadOnlyList<AuditorCandidateDto>> GetAuditorCandidatesAsync(CancellationToken cancellationToken = default)
@@ -526,6 +765,102 @@ public sealed class LabAuditService(
         await permissionChangeNotifier.NotifyUsersAsync([entity.UserId.ToString()], "lab-audit-revoked", cancellationToken).ConfigureAwait(false);
         logger.LogInformation("[LabAudit] {Actor} 撤銷稽核指派 {Id}（{Reason}）", actorName, id, entity.RevokeReason);
         return (true, "已撤銷稽核指派，該使用者於此實驗室的稽核權限立即失效。");
+    }
+
+    public async Task<(bool Succeeded, string Message, LabAuditAssignmentDto? Assignment)> RestoreAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var entity = await dbContext.Set<LabAuditAssignment>().FirstOrDefaultAsync(a => a.Id == id, cancellationToken).ConfigureAwait(false);
+        if (entity is null) return (false, "找不到指定的稽核指派。", null);
+        if (entity.RevokedAt is null) return (false, "此稽核指派未被撤銷，無須還原。", null);
+
+        var now = timeProvider.GetUtcNow();
+        if (entity.EffectiveTo < now) return (false, "原稽核期間已結束，無法還原；請重新新增稽核指派。", null);
+
+        var user = await userManager.FindByIdAsync(entity.UserId.ToString()).ConfigureAwait(false);
+        if (user is null || user.IsDeleted) return (false, "原稽核員已不存在或已刪除，無法還原。", null);
+
+        var lab = await orgIntegrationService.GetOrganizationByIdAsync(entity.TenantLabId, cancellationToken).ConfigureAwait(false);
+        if (lab is null) return (false, "找不到原受稽核的區域實驗室，無法還原。", null);
+        if (!lab.IsActive) return (false, $"實驗室「{lab.Name}」已停用，無法還原稽核指派。", null);
+
+        // 還原後會再度有效：不可與同稽核員、同實驗室的其他有效指派期間重疊
+        bool overlaps = await dbContext.Set<LabAuditAssignment>().AsNoTracking()
+            .AnyAsync(a => a.Id != id && a.UserId == entity.UserId && a.TenantLabId == entity.TenantLabId && a.RevokedAt == null &&
+                           a.EffectiveFrom <= entity.EffectiveTo && a.EffectiveTo >= entity.EffectiveFrom, cancellationToken)
+            .ConfigureAwait(false);
+        if (overlaps) return (false, "此稽核員於該實驗室已有期間重疊的有效稽核指派，無法還原。", null);
+
+        var (actorId, actorName) = CurrentActor();
+
+        // 歷史資料（歷程功能上線前撤銷者）沒有「撤銷」事件：還原清除撤銷欄位前先補上，避免軌跡遺失
+        bool hasRevokedEvent = await dbContext.Set<LabAuditAssignmentHistory>().AsNoTracking()
+            .AnyAsync(h => h.AssignmentId == id && h.Action == "revoked", cancellationToken).ConfigureAwait(false);
+        if (!hasRevokedEvent)
+        {
+            AddHistory(id, "revoked", null, entity.RevokedByName ?? "未知使用者", entity.RevokedAt!.Value, $"撤銷原因：{entity.RevokeReason}");
+        }
+
+        var previousReason = entity.RevokeReason;
+        entity.RevokedAt = null;
+        entity.RevokedByName = null;
+        entity.RevokeReason = null;
+        AddHistory(id, "restored", actorId, actorName, now,
+            $"還原稽核指派，沿用原期間 {entity.EffectiveFrom.ToLocalTime():yyyy-MM-dd}～{entity.EffectiveTo.ToLocalTime():yyyy-MM-dd}（原撤銷原因：{previousReason}）");
+        await dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+        await permissionChangeNotifier.NotifyUsersAsync([entity.UserId.ToString()], "lab-audit-restored", cancellationToken).ConfigureAwait(false);
+        logger.LogInformation("[LabAudit] {Actor} 還原稽核指派 {Id}（{User} / {Lab}）", actorName, id, user.UserName, lab.Name);
+
+        var dto = (await ToDtosAsync([entity], cancellationToken).ConfigureAwait(false))[0];
+        return (true, $"已還原「{Display(user)}」對「{lab.Name}」的稽核指派。", dto);
+    }
+
+    public async Task<(bool Succeeded, string Message)> DeleteRevokedAsync(Guid id, CancellationToken cancellationToken = default)
+    {
+        var result = await BatchDeleteRevokedAsync(new BatchDeleteLabAuditRequest([id]), cancellationToken).ConfigureAwait(false);
+        // 單筆：把逐筆錯誤直接當成訊息，避免只看到「整批未刪除」
+        var error = result.Items.FirstOrDefault(i => !i.Succeeded)?.Error;
+        return (result.Succeeded, result.Succeeded ? "已永久刪除稽核指派。" : error ?? result.Message);
+    }
+
+    public async Task<BatchDeleteLabAuditResult> BatchDeleteRevokedAsync(BatchDeleteLabAuditRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var ids = (request.Ids ?? []).Distinct().ToList();
+        if (ids.Count == 0) return new BatchDeleteLabAuditResult(false, "請至少選擇一筆要刪除的稽核指派。", 0, []);
+        if (ids.Count > MaxBatchSize) return new BatchDeleteLabAuditResult(false, $"單次最多刪除 {MaxBatchSize} 筆，目前 {ids.Count} 筆。", 0, []);
+
+        var entities = await dbContext.Set<LabAuditAssignment>().Where(a => ids.Contains(a.Id))
+            .ToDictionaryAsync(a => a.Id, cancellationToken).ConfigureAwait(false);
+
+        // 逐筆檢查：只有「已撤銷」者可永久刪除（進行中須先撤銷，已到期者保留為稽核軌跡）
+        var results = new List<BatchLabAuditItemResult>(ids.Count);
+        for (var i = 0; i < ids.Count; i++)
+        {
+            string? error = !entities.TryGetValue(ids[i], out var e) ? "找不到指定的稽核指派（可能已被刪除）。"
+                : e.RevokedAt is null ? "僅可永久刪除「已撤銷」的稽核指派；進行中請先撤銷，已到期者請保留作為稽核軌跡。"
+                : null;
+            results.Add(new BatchLabAuditItemResult(i, error is null, error, []));
+        }
+
+        var failed = results.Count(r => !r.Succeeded);
+        if (failed > 0) return new BatchDeleteLabAuditResult(false, $"有 {failed} 筆不符合刪除條件，整批未刪除。", 0, results);
+
+        var histories = await dbContext.Set<LabAuditAssignmentHistory>().Where(h => ids.Contains(h.AssignmentId))
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        dbContext.Set<LabAuditAssignmentHistory>().RemoveRange(histories);
+        dbContext.Set<LabAuditAssignment>().RemoveRange(entities.Values);
+        await dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
+
+        var (_, actorName) = CurrentActor();
+        foreach (var e in entities.Values)
+        {
+            logger.LogWarning("[LabAudit] {Actor} 永久刪除已撤銷的稽核指派 {Id}（稽核員 {UserId}、實驗室 {LabId}、期間 {From:yyyy-MM-dd}～{To:yyyy-MM-dd}、原因 {Reason}、撤銷原因 {RevokeReason}）",
+                actorName, e.Id, e.UserId, e.TenantLabId, e.EffectiveFrom, e.EffectiveTo, e.Reason, e.RevokeReason);
+        }
+
+        return new BatchDeleteLabAuditResult(true, $"已永久刪除 {entities.Count} 筆已撤銷的稽核指派。", entities.Count, results);
     }
 
     public async Task<IReadOnlyList<LabAuditHistoryDto>?> GetHistoryAsync(Guid id, CancellationToken cancellationToken = default)

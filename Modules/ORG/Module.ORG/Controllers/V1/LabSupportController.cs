@@ -48,6 +48,22 @@ public class LabSupportController : ApiControllerBase
         return HandleResult(result);
     }
 
+    /// <summary>
+    /// 狀態統計：以與「分頁查詢」相同的條件，回傳各狀態筆數（支援中、即將到期、尚未開始、已到期、已撤銷）。
+    /// 忽略 Status / ExpiringSoon 與分頁，供統計晶片顯示條件下的分布。
+    /// </summary>
+    [HttpPost("summary")]
+    [Function("GetLabSupportSummary", "實驗室支援狀態統計", Icon = "fa-solid fa-chart-simple", Order = 10, Description = "依查詢條件統計各支援狀態的筆數")]
+    [RequiresPermission("ORG.LABSUPPORT.READ", "查詢實驗室支援")]
+    [EndpointSummary("實驗室支援狀態統計")]
+    [ProducesResponseType(typeof(Result<LabSupportSummaryDto>), StatusCodes.Status200OK)]
+    public async Task<IActionResult> Summary([FromBody] LabSupportSearchRequest request, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var result = await _mediator.Send(new GetLabSupportSummaryQuery(request), cancellationToken);
+        return HandleResult(result);
+    }
+
     /// <summary>取得實驗室支援狀態清單（代碼、顯示名稱、說明）</summary>
     [HttpGet("statuses")]
     [Function("GetLabSupportStatuses", "查詢實驗室支援狀態", Icon = "fa-solid fa-list-check", Order = 6, Description = "取得實驗室支援狀態清單（支援中、尚未開始、已到期、已撤銷），供篩選下拉與標籤顯示")]

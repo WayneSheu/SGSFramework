@@ -18,6 +18,9 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
         public const string Expired = "Expired";
         public const string Revoked = "Revoked";
 
+        /// <summary>「即將到期」：支援中且迄日在此天數內（統計與篩選共用）</summary>
+        public const int ExpiringSoonDays = 7;
+
         /// <summary>全部狀態（固定順序：支援中、尚未開始、已到期、已撤銷）</summary>
         public static IReadOnlyList<LabSupportStatusOption> All { get; } =
         [
@@ -58,6 +61,8 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
         public LabAssignmentType? AssignmentType { get; init; }
         /// <summary>狀態（LabSupportStatus）；null/空白＝全部</summary>
         public string? Status { get; init; }
+        /// <summary>true＝只列「即將到期」：支援中且迄日在 LabSupportStatus.ExpiringSoonDays 天內（可與 Status 並用）</summary>
+        public bool ExpiringSoon { get; init; }
         /// <summary>期間起（含）：與歸屬有效期間有交集者</summary>
         public DateTime? DateFrom { get; init; }
         /// <summary>期間迄（含）</summary>
@@ -103,8 +108,26 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
     public sealed record SearchLabSupportsQuery(LabSupportSearchRequest Request)
         : IRequest<Result<PagedResult<LabSupportDto>>>;
 
+    /// <summary>實驗室支援狀態統計查詢（條件同 SearchLabSupportsQuery，忽略狀態與分頁）</summary>
+    public sealed record GetLabSupportSummaryQuery(LabSupportSearchRequest Request)
+        : IRequest<Result<LabSupportSummaryDto>>;
+
+    /// <summary>各狀態筆數</summary>
+    public sealed record LabSupportSummaryDto
+    {
+        public int Total { get; init; }
+        public int Active { get; init; }
+        /// <summary>即將到期：支援中且迄日在 ExpiringSoonDays 天內（為 Active 的子集合）</summary>
+        public int ExpiringSoon { get; init; }
+        public int Upcoming { get; init; }
+        public int Expired { get; init; }
+        public int Revoked { get; init; }
+        public int ExpiringSoonDays { get; init; } = LabSupportStatus.ExpiringSoonDays;
+    }
+
     public sealed class SearchLabSupportsQueryHandler
-        : IRequestHandler<SearchLabSupportsQuery, Result<PagedResult<LabSupportDto>>>
+        : IRequestHandler<SearchLabSupportsQuery, Result<PagedResult<LabSupportDto>>>,
+          IRequestHandler<GetLabSupportSummaryQuery, Result<LabSupportSummaryDto>>
     {
         // 與命令層一致的台灣時區（+08:00，無日光節約）
         private static readonly TimeSpan TaiwanOffset = TimeSpan.FromHours(8);
@@ -127,7 +150,39 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
             var pageIndex = Math.Max(1, req.PageIndex);
             var pageSize = Math.Clamp(req.PageSize, 1, 200);
             var now = _clock.GetUtcNow();
+            var all = await LoadFilteredAsync(req, applyStatus: true, now, cancellationToken);
+            var page = all.Skip((pageIndex - 1) * pageSize).Take(pageSize).ToList();
+            return Result.Success(new PagedResult<LabSupportDto>(page, all.Count, pageIndex, pageSize));
+        }
 
+        /// <summary>
+        /// 狀態統計：套用與清單相同的條件（人員、實驗室、類別、期間、關鍵字…），但忽略「狀態」與「即將到期」篩選與分頁，
+        /// 讓統計晶片顯示目前條件下各狀態的分布；點選晶片再以該狀態篩選清單。
+        /// </summary>
+        public async Task<Result<LabSupportSummaryDto>> Handle(
+            GetLabSupportSummaryQuery query, CancellationToken cancellationToken)
+        {
+            var now = _clock.GetUtcNow();
+            var all = await LoadFilteredAsync(query.Request, applyStatus: false, now, cancellationToken);
+            var soonUntil = now.AddDays(LabSupportStatus.ExpiringSoonDays);
+
+            return Result.Success(new LabSupportSummaryDto
+            {
+                Total = all.Count,
+                Active = all.Count(i => i.Status == LabSupportStatus.Active),
+                ExpiringSoon = all.Count(i => i.Status == LabSupportStatus.Active
+                    && i.ExpiryDate.HasValue && i.ExpiryDate.Value <= soonUntil),
+                Upcoming = all.Count(i => i.Status == LabSupportStatus.Upcoming),
+                Expired = all.Count(i => i.Status == LabSupportStatus.Expired),
+                Revoked = all.Count(i => i.Status == LabSupportStatus.Revoked),
+                ExpiringSoonDays = LabSupportStatus.ExpiringSoonDays
+            });
+        }
+
+        /// <summary>依條件載入並組裝清單（尚未分頁）。applyStatus=false 時忽略狀態與即將到期條件（統計用）。</summary>
+        private async Task<List<LabSupportDto>> LoadFilteredAsync(
+            LabSupportSearchRequest req, bool applyStatus, DateTimeOffset now, CancellationToken cancellationToken)
+        {
             var mappings = _coreContext.UserLabMappings.AsNoTracking().AsQueryable();
 
             if (req.AssignmentType.HasValue)
@@ -157,7 +212,7 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
             }
 
             // 狀態（與 UserLabMapping.IsValidAt 同一判斷：生效日起、失效時間止）
-            switch (req.Status?.Trim())
+            switch (applyStatus ? req.Status?.Trim() : null)
             {
                 case LabSupportStatus.Revoked:
                     mappings = mappings.Where(m => !m.IsActive);
@@ -172,6 +227,13 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
                     mappings = mappings.Where(m => m.IsActive && m.EffectiveDate <= now
                         && (m.ExpiryDate == null || m.ExpiryDate >= now));
                     break;
+            }
+
+            if (applyStatus && req.ExpiringSoon)
+            {
+                var soonUntil = now.AddDays(LabSupportStatus.ExpiringSoonDays);
+                mappings = mappings.Where(m => m.IsActive && m.EffectiveDate <= now
+                    && m.ExpiryDate != null && m.ExpiryDate >= now && m.ExpiryDate <= soonUntil);
             }
 
             var rows = await mappings
@@ -260,9 +322,7 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
                     || Has(i.SupportLabName, kw) || Has(i.SupportLabCode, kw));
             }
 
-            var all = items.ToList();
-            var page = all.Skip((pageIndex - 1) * pageSize).Take(pageSize).ToList();
-            return Result.Success(new PagedResult<LabSupportDto>(page, all.Count, pageIndex, pageSize));
+            return items.ToList();
         }
 
         private static bool Has(string? source, string keyword) =>

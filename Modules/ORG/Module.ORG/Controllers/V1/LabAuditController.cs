@@ -43,6 +43,20 @@ public sealed class LabAuditController(ILabAuditService labAuditService) : Contr
     public async Task<IActionResult> List([FromQuery] Guid? tenantLabId, [FromQuery] Guid? userId, CancellationToken cancellationToken = default) =>
         Ok(await _service.ListAsync(tenantLabId, userId, cancellationToken).ConfigureAwait(false));
 
+    /// <summary>
+    /// 分頁查詢稽核指派（條件、排序、分頁與狀態統計皆於伺服器端完成）。
+    /// 依專案規範，分頁查詢統一使用 POST search 與 Request Body。
+    /// </summary>
+    [HttpPost("search")]
+    [Function("SearchLabAudits", "分頁查詢稽核指派", Icon = "fa-solid fa-magnifying-glass", Order = 8, Description = "依人員、實驗室、期間與狀態分頁查詢稽核指派，並回傳狀態統計")]
+    [RequiresPermission("ORG.LABAUDIT.READ", "檢視稽核指派")]
+    [ProducesResponseType(typeof(LabAuditPagedResult), StatusCodes.Status200OK)]
+    public async Task<IActionResult> Search([FromBody] LabAuditSearchRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return Ok(await _service.SearchAsync(request, cancellationToken).ConfigureAwait(false));
+    }
+
     /// <summary>可指派稽核的使用者（持有稽核角色）</summary>
     [HttpGet("auditors")]
     [Function("GetAuditorCandidates", "稽核員清單", Icon = "fa-solid fa-users", Order = 2, Description = "列出持有稽核角色、可被指派稽核的使用者")]
@@ -113,6 +127,43 @@ public sealed class LabAuditController(ILabAuditService labAuditService) : Contr
     {
         var (ok, message) = await _service.RevokeAsync(id, request?.Reason, cancellationToken).ConfigureAwait(false);
         return ok ? Ok(new { Succeeded = true, Message = message }) : Problem400("撤銷稽核指派失敗", message);
+    }
+
+    /// <summary>還原已撤銷的稽核指派（僅限原期間尚未結束者，沿用原期間）</summary>
+    [HttpPost("{id:guid}/restore")]
+    [Function("RestoreLabAudit", "還原稽核指派", Icon = "fa-solid fa-rotate-left", Order = 9, Description = "還原已撤銷且期間尚未結束的稽核指派")]
+    [RequiresPermission("ORG.LABAUDIT.MANAGE", "管理稽核指派")]
+    [ProducesResponseType(typeof(LabAuditAssignmentDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> Restore([FromRoute] Guid id, CancellationToken cancellationToken = default)
+    {
+        var (ok, message, assignment) = await _service.RestoreAsync(id, cancellationToken).ConfigureAwait(false);
+        return ok ? Ok(new { Succeeded = true, Message = message, Assignment = assignment }) : Problem400("還原稽核指派失敗", message);
+    }
+
+    /// <summary>永久刪除已撤銷的稽核指派（無法復原；連同異動歷程一併刪除）</summary>
+    [HttpDelete("{id:guid}")]
+    [Function("DeleteLabAudit", "永久刪除稽核指派", Icon = "fa-solid fa-trash", Order = 10, Description = "永久刪除已撤銷的稽核指派及其異動歷程")]
+    [RequiresPermission("ORG.LABAUDIT.MANAGE", "管理稽核指派")]
+    [ProducesResponseType(StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> Delete([FromRoute] Guid id, CancellationToken cancellationToken = default)
+    {
+        var (ok, message) = await _service.DeleteRevokedAsync(id, cancellationToken).ConfigureAwait(false);
+        return ok ? Ok(new { Succeeded = true, Message = message }) : Problem400("刪除稽核指派失敗", message);
+    }
+
+    /// <summary>批次永久刪除已撤銷的稽核指派（全有全無）；不符資格時回 400，內容仍為逐筆結果</summary>
+    [HttpPost("batch-delete")]
+    [Function("BatchDeleteLabAudit", "批次永久刪除稽核指派", Icon = "fa-solid fa-trash-can", Order = 11, Description = "一次永久刪除多筆已撤銷的稽核指派")]
+    [RequiresPermission("ORG.LABAUDIT.MANAGE", "管理稽核指派")]
+    [ProducesResponseType(typeof(BatchDeleteLabAuditResult), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(BatchDeleteLabAuditResult), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> BatchDelete([FromBody] BatchDeleteLabAuditRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var result = await _service.BatchDeleteRevokedAsync(request, cancellationToken).ConfigureAwait(false);
+        return result.Succeeded ? Ok(result) : BadRequest(result);
     }
 
     private BadRequestObjectResult Problem400(string title, string detail) =>
