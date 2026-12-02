@@ -96,6 +96,7 @@
     <Project Path="Shared/SGSFramework.Core/SGSFramework.Core.csproj" />
   </Folder>
   <Folder Name="/Tests/">
+    <Project Path="Tests/SGSFramework.Identity.Tests/SGSFramework.Identity.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.CAL.Tests/SGS.Modules.CAL.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.RUL.Tests/SGS.Modules.RUL.Tests.csproj" />
     <Project Path="Tests/SGSFramework.RuleEngine.Tests/SGSFramework.RuleEngine.Tests.csproj" />

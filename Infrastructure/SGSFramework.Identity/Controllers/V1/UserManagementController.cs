@@ -531,17 +531,113 @@ public sealed class UserManagementController(
 
         try
         {
+            // 前端未帶來源時，以瀏覽器 CORS Origin 標頭為準（服務層仍會以白名單驗證）
+            if (string.IsNullOrWhiteSpace(request.ClientOrigin))
+            {
+                request.ClientOrigin = Request.Headers.Origin.FirstOrDefault();
+            }
+
             var result = await _userService.ForgotPasswordAsync(request, clientIp, cancellationToken).ConfigureAwait(false);
             return HandleResult(result);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "忘記密碼端點發生未預期異常。Email: {Email}", request.Email);
+            // 不記錄使用者輸入的帳號 / Email（個資）
+            _logger.LogError(ex, "忘記密碼端點發生未預期異常。");
             return StatusCode(StatusCodes.Status500InternalServerError, new ProblemDetails
             {
                 Status = StatusCodes.Status500InternalServerError,
                 Title = "伺服器內部錯誤",
                 Detail = "發送重設密碼請求時發生系統異常，請聯繫系統管理員。",
+                Instance = HttpContext.Request.Path
+            });
+        }
+    }
+
+    /// <summary>
+    /// 忘記密碼 - 以信件中的重設記號設定新密碼（匿名）
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("reset-password")]
+    [Function("ResetPasswordByToken", "憑記號重設密碼", Icon = "fa-solid fa-unlock-keyhole", Order = 5, Description = "使用忘記密碼信件中的重設記號設定新密碼", IsMenu = false)]
+    [EndpointSummary("憑記號重設密碼")]
+    [EndpointDescription("使用忘記密碼信件中的重設記號設定新密碼，成功後作廢所有裝置工作階段。")]
+    [ProducesResponseType(typeof(Result<bool>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> ResetPasswordByToken(
+        [FromBody] ResetPasswordRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        string clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1";
+
+        try
+        {
+            var result = await _userService.ResetPasswordWithTokenAsync(request, clientIp, cancellationToken).ConfigureAwait(false);
+            return HandleResult(result);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "憑記號重設密碼端點發生未預期異常。");
+            return StatusCode(StatusCodes.Status500InternalServerError, new ProblemDetails
+            {
+                Status = StatusCodes.Status500InternalServerError,
+                Title = "伺服器內部錯誤",
+                Detail = "重設密碼時發生系統異常，請聯繫系統管理員。",
+                Instance = HttpContext.Request.Path
+            });
+        }
+    }
+
+    /// <summary>
+    /// 管理者解鎖使用者（解除登入失敗鎖定 / 已鎖定狀態）
+    /// </summary>
+    [HttpPost("{id:guid}/unlock")]
+    [RequiresMemberScope]
+    [Function("UnlockUser", "解鎖使用者", Icon = "fa-solid fa-lock-open", Order = 6, Description = "管理員解除指定使用者的登入失敗鎖定或已鎖定狀態", IsMenu = false)]
+    [RequiresPermission("SYSTEM.USERMANAGEMENT.UNLOCK", "解鎖使用者")]
+    [EndpointSummary("解鎖使用者")]
+    [EndpointDescription("管理員解除指定使用者的登入失敗鎖定或已鎖定狀態，並記錄於資安稽核。")]
+    [ProducesResponseType(typeof(Result<bool>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> UnlockUser(
+        [FromRoute] Guid id,
+        [FromBody] UnlockUserRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        if (id == Guid.Empty)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Title = "無效的請求參數",
+                Detail = "必須提供有效的使用者識別碼。",
+                Instance = HttpContext.Request.Path
+            });
+        }
+
+        try
+        {
+            var result = await _userService.UnlockUserAsync(
+                id, CurrentUserId, request?.Reason, CurrentClientIp, cancellationToken).ConfigureAwait(false);
+            return HandleResult(result);
+        }
+        catch (OperationCanceledException)
+        {
+            return StatusCode(StatusCodes.Status499ClientClosedRequest);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "解鎖使用者時發生未預期異常。UserId: {UserId}", id);
+            return StatusCode(StatusCodes.Status500InternalServerError, new ProblemDetails
+            {
+                Status = StatusCodes.Status500InternalServerError,
+                Title = "伺服器內部錯誤",
+                Detail = "解鎖使用者作業時發生系統異常。",
                 Instance = HttpContext.Request.Path
             });
         }

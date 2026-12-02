@@ -155,6 +155,24 @@ public interface IUserManagementService<TUser, TRole, TKey>
         CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// 以信件中的重設記號重設密碼（匿名情境）；成功後解除登入失敗鎖定並作廢所有裝置工作階段
+    /// </summary>
+    Task<Result<bool>> ResetPasswordWithTokenAsync(
+        ResetPasswordRequest request,
+        string clientIp = "127.0.0.1",
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 管理者解鎖使用者（解除登入失敗鎖定並歸零失敗次數；狀態為「已鎖定」者恢復為「啟用中」）
+    /// </summary>
+    Task<Result<bool>> UnlockUserAsync(
+        TKey userId,
+        string? actorId = null,
+        string? reason = null,
+        string? clientIp = null,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// 更新使用者狀態（停用 / 鎖定時強制登出所有裝置；啟用時一併解除登入失敗鎖定）
     /// </summary>
     /// <param name="userId">目標使用者</param>
