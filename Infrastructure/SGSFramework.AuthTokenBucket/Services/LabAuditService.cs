@@ -133,6 +133,12 @@ public interface ILabAuditService
 
     /// <summary>使用者目前有效的稽核指派（實驗室 → 迄日）</summary>
     Task<IReadOnlyDictionary<Guid, DateTimeOffset>> GetActiveLabsAsync(Guid userId, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 使用者目前有效的稽核指派期間（實驗室 → 起日、迄日）。同一實驗室有多筆有效指派時，取涵蓋範圍（最早起日、最晚迄日）。
+    /// 失去稽核角色而暫停生效者不會出現。
+    /// </summary>
+    Task<IReadOnlyDictionary<Guid, (DateTimeOffset From, DateTimeOffset To)>> GetActivePeriodsAsync(Guid userId, CancellationToken cancellationToken = default);
 }
 
 public sealed class LabAuditService(
@@ -567,22 +573,29 @@ public sealed class LabAuditService(
 
     public async Task<IReadOnlyDictionary<Guid, DateTimeOffset>> GetActiveLabsAsync(Guid userId, CancellationToken cancellationToken = default)
     {
+        var periods = await GetActivePeriodsAsync(userId, cancellationToken).ConfigureAwait(false);
+        return periods.ToDictionary(p => p.Key, p => p.Value.To);
+    }
+
+    public async Task<IReadOnlyDictionary<Guid, (DateTimeOffset From, DateTimeOffset To)>> GetActivePeriodsAsync(Guid userId, CancellationToken cancellationToken = default)
+    {
         var now = timeProvider.GetUtcNow();
         var active = await dbContext.Set<LabAuditAssignment>().AsNoTracking()
             .Where(a => a.UserId == userId && a.RevokedAt == null && a.EffectiveFrom <= now && a.EffectiveTo >= now)
-            .Select(a => new { a.TenantLabId, a.EffectiveTo })
+            .Select(a => new { a.TenantLabId, a.EffectiveFrom, a.EffectiveTo })
             .ToListAsync(cancellationToken).ConfigureAwait(false);
 
-        if (active.Count == 0) return new Dictionary<Guid, DateTimeOffset>();
+        if (active.Count == 0) return new Dictionary<Guid, (DateTimeOffset From, DateTimeOffset To)>();
 
         // 稽核權限 = 稽核角色 ＋ 稽核指派：失去稽核角色時指派暫停生效（不得憑指派進入實驗室），
         // 角色重新授予後自動恢復，不需重建指派
         if (!(await GetAuditRoleHolderIdsAsync([userId], cancellationToken).ConfigureAwait(false)).Contains(userId))
         {
-            return new Dictionary<Guid, DateTimeOffset>();
+            return new Dictionary<Guid, (DateTimeOffset From, DateTimeOffset To)>();
         }
 
-        return active.GroupBy(a => a.TenantLabId).ToDictionary(g => g.Key, g => g.Max(a => a.EffectiveTo));
+        return active.GroupBy(a => a.TenantLabId)
+            .ToDictionary(g => g.Key, g => (From: g.Min(a => a.EffectiveFrom), To: g.Max(a => a.EffectiveTo)));
     }
 
     /// <summary>目前持有啟用中稽核角色（RequiresAuditAssignment、未刪除、未停用）的使用者；與稽核員候選清單採相同角色條件</summary>

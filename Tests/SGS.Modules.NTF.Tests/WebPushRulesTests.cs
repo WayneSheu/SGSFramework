@@ -97,6 +97,16 @@ public sealed class WebPushRulesTests
     }
 
     [Fact]
+    public void BuildPayload_一般通知不帶force_測試推播帶force()
+    {
+        using var normal = JsonDocument.Parse(WebPushRules.BuildPayload(1, "t", "m", null, "system", 0));
+        normal.RootElement.TryGetProperty("force", out _).Should().BeFalse();
+
+        using var test = JsonDocument.Parse(WebPushRules.BuildPayload(null, "t", "m", null, "system", 0, forceDisplay: true));
+        test.RootElement.GetProperty("force").GetBoolean().Should().BeTrue();
+    }
+
+    [Fact]
     public void BuildPayload_無通知編號_產生唯一Tag()
     {
         static string Tag(byte[] b) => JsonDocument.Parse(b).RootElement.GetProperty("tag").GetString()!;

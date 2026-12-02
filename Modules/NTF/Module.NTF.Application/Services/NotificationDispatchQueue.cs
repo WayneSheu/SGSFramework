@@ -14,7 +14,8 @@ public sealed record ExternalDispatchJob(
     string Category,
     int Severity,
     bool Email,
-    bool WebPush);
+    bool WebPush,
+    bool ForceDisplay = false);
 
 /// <summary>
 /// 外部通道投遞佇列（Singleton，有界）：發送端只排入不等待，避免 SMTP / 推播服務延遲拖慢業務交易。

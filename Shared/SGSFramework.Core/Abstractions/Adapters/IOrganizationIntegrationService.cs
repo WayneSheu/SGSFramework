@@ -15,6 +15,15 @@ public record OrganizationInfoContract
     public string NodePathString { get; init; } = string.Empty;
     public int HierarchyLevel { get; init; }
     public bool IsPrimary { get; init; }
+
+    /// <summary>歸屬類別（主要 / 兼任 / 支援）；非由人事歸屬取得者為 null</summary>
+    public SGSFramework.Core.Abstractions.Entities.Identities.LabAssignmentType? AssignmentType { get; init; }
+
+    /// <summary>歸屬生效日；支援類別即支援起日</summary>
+    public DateTimeOffset? EffectiveDate { get; init; }
+
+    /// <summary>歸屬失效日；null 代表無期限。支援類別即支援迄日（當天結束）</summary>
+    public DateTimeOffset? ExpiryDate { get; init; }
     public bool IsActive { get; init; } = true;
     public int? ParentLabId { get; init; }
     public Guid? ParentTenantLabId { get; init; }

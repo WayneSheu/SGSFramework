@@ -22,5 +22,14 @@ namespace SGS.Modules.ORG.Infrastructure.Entities.Org
         public required Guid ParentTenantLabId { get; init; }
         public required string ParentLabCode { get; init; }
         public required string ParentLabName { get; init; }
+
+        /// <summary>歸屬類別（0=主要、1=兼任、2=支援）</summary>
+        public required SGSFramework.Core.Abstractions.Entities.Identities.LabAssignmentType AssignmentType { get; init; }
+
+        /// <summary>歸屬生效日</summary>
+        public required DateTimeOffset EffectiveDate { get; init; }
+
+        /// <summary>歸屬失效日；null＝無期限</summary>
+        public DateTimeOffset? ExpiryDate { get; init; }
     }
 }

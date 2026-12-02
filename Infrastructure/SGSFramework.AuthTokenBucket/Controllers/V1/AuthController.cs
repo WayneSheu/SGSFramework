@@ -179,6 +179,17 @@ public sealed class AuthController(
                 Message = "登入成功"
             });
         }
+        catch (LabScopeUnavailableException ex)
+        {
+            _logger.LogError(ex, "[Login-LabScopeUnavailable] 登入阻斷：無法取得實驗室清單（系統錯誤，非權限問題）。RequestedLabId: {LabId}", targetRequestedLabId);
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new ProblemDetails
+            {
+                Status = StatusCodes.Status503ServiceUnavailable,
+                Title = "實驗室清單暫時無法取得",
+                Detail = "系統無法取得您的實驗室清單（這不是權限問題），請稍後再試；若持續發生請聯繫系統管理員。",
+                Instance = HttpContext.Request.Path
+            });
+        }
         catch (UnauthorizedAccessException ex)
         {
             _logger.LogWarning(ex, "[Login-Forbidden] 登入阻斷：無實驗室存取權限。RequestedLabId: {LabId}", targetRequestedLabId);
@@ -630,6 +641,17 @@ public sealed class AuthController(
             var result = await _runtimeScopeService.SwitchLaboratoryWithFallbackAsync(userId, request.TargetLabId, cancellationToken);
             return Ok(result);
         }
+        catch (LabScopeUnavailableException ex)
+        {
+            _logger.LogError(ex, "[SwitchContext-LabScopeUnavailable] 使用者 {UserId} 切換實驗室失敗：無法取得實驗室清單（系統錯誤，非權限問題）。", userId);
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new ProblemDetails
+            {
+                Status = StatusCodes.Status503ServiceUnavailable,
+                Title = "實驗室清單暫時無法取得",
+                Detail = "系統無法取得您的實驗室清單（這不是權限問題），請稍後再試；若持續發生請聯繫系統管理員。",
+                Instance = HttpContext.Request.Path
+            });
+        }
         catch (UnauthorizedAccessException ex)
         {
             _logger.LogWarning(ex, "[SwitchContext-Forbidden] 使用者 {UserId} 切換實驗室失敗：完全缺乏可用權限。", userId);
@@ -671,7 +693,23 @@ public sealed class AuthController(
             return BuildUnauthorizedResult("無法識別當前使用者的身份上下文。");
         }
 
-        var labs = await _runtimeScopeService.GetAccessibleLabsAsync(userId, cancellationToken).ConfigureAwait(false);
+        List<AccessibleLabDto>? labs;
+        try
+        {
+            labs = await _runtimeScopeService.GetAccessibleLabsAsync(userId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (LabScopeUnavailableException)
+        {
+            // 已於服務層記錄詳細錯誤；回 503，不可回空清單，否則前端會誤以為使用者沒有任何實驗室
+            return StatusCode(StatusCodes.Status503ServiceUnavailable, new ProblemDetails
+            {
+                Status = StatusCodes.Status503ServiceUnavailable,
+                Title = "實驗室清單暫時無法取得",
+                Detail = "系統無法取得您的實驗室清單（這不是權限問題），請稍後再試；若持續發生請聯繫系統管理員。",
+                Instance = HttpContext.Request.Path
+            });
+        }
+
         return Ok((labs ?? [])
             .OrderByDescending(l => l.IsPrimary)
             .ThenBy(l => l.ParentLabCode)
@@ -682,8 +720,12 @@ public sealed class AuthController(
                 l.LabCode,
                 l.LabName,
                 l.IsPrimary,
+                l.AssignmentType,
+                l.EffectiveDate,
+                l.ExpiryDate,
                 l.ParentLabCode,
                 l.IsAuditAssignment,
+                l.AccessFrom,
                 l.AccessUntil
             }));
     }

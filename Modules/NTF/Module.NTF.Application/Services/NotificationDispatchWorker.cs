@@ -90,7 +90,7 @@ public sealed class NotificationDispatchWorker(
                 async (s, token) =>
                 {
                     notificationIds.TryGetValue(s.UserId, out var notificationId);
-                    var payload = WebPushRules.BuildPayload(notificationId, job.Title, job.Message, job.Url, job.Category, job.Severity);
+                    var payload = WebPushRules.BuildPayload(notificationId, job.Title, job.Message, job.Url, job.Category, job.Severity, job.ForceDisplay);
                     var outcome = await pushSender.SendAsync(new WebPushTarget(s.Endpoint, s.P256dh, s.Auth), payload, urgency, token).ConfigureAwait(false);
                     results.Add((s.Id, outcome));
                 }).ConfigureAwait(false);

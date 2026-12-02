@@ -72,7 +72,16 @@ namespace SGSFramework.AuthTokenBucket.Controllers.V1.DTOs.PermissionAudits
         /// <summary>僅經由稽核指派進入的實驗室（非人事歸屬）</summary>
         public bool IsAuditAssignment { get; set; }
 
+        /// <summary>此實驗室有效稽核指派的起日（無則為 null）</summary>
+        public DateTimeOffset? AuditFrom { get; set; }
+
         /// <summary>此實驗室有效稽核指派的迄日（無則為 null）</summary>
         public DateTimeOffset? AuditUntil { get; set; }
+
+        /// <summary>
+        /// 歸屬類別（主要 / 兼任 / 支援）；僅經由稽核指派進入的實驗室為 null。
+        /// 支援類別的期間即 EffectiveDate ~ ExpiryDate。
+        /// </summary>
+        public SGSFramework.Core.Abstractions.Entities.Identities.LabAssignmentType? AssignmentType { get; set; }
     }
 }

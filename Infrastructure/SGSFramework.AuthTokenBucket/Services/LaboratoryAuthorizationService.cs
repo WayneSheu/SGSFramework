@@ -29,7 +29,17 @@ public sealed class LaboratoryAuthorizationService(
         }
 
         // 1. 取得當前使用者鎖定或預設的實驗室清單
-        var accessibleLabs = await _runtimeScopeService.GetAccessibleLabsAsync(userId, cancellationToken);
+        System.Collections.Generic.List<SGSFramework.Core.DTOs.AccessibleLabDto> accessibleLabs;
+        try
+        {
+            accessibleLabs = await _runtimeScopeService.GetAccessibleLabsAsync(userId, cancellationToken);
+        }
+        catch (SGSFramework.AuthTokenBucket.Abstractions.LabScopeUnavailableException)
+        {
+            // 實驗室清單查詢失敗（詳細錯誤已於服務層記錄）：授權判斷一律拒絕 (fail-closed)，不向外擴散例外
+            return false;
+        }
+
         var activeLab = accessibleLabs.FirstOrDefault(l => l.IsPrimary) ?? accessibleLabs.FirstOrDefault();
 
         if (activeLab == null || activeLab.TenantLabId == Guid.Empty)

@@ -13,7 +13,9 @@ public sealed record WebPushPayload(
     [property: JsonPropertyName("tag")] string Tag,
     [property: JsonPropertyName("severity")] string Severity,
     [property: JsonPropertyName("category")] string Category,
-    [property: JsonPropertyName("id")] long? Id);
+    [property: JsonPropertyName("id")] long? Id,
+    // 測試推播：使用者正在看系統頁面時也要跳系統通知（一般通知此時改由站內 Toast 呈現）
+    [property: JsonPropertyName("force"), JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool Force = false);
 
 /// <summary>Web Push 純邏輯（無 I/O，供單元測試）：訂閱驗證、推播內容組裝、緊急度對應。</summary>
 public static class WebPushRules
@@ -64,7 +66,7 @@ public static class WebPushRules
     }
 
     /// <summary>組裝推播內容（UTF-8 JSON）；標題 / 內文截斷，保證不超過加密明文上限。</summary>
-    public static byte[] BuildPayload(long? notificationId, string title, string message, string? url, string category, int severity)
+    public static byte[] BuildPayload(long? notificationId, string title, string message, string? url, string category, int severity, bool forceDisplay = false)
     {
         var payload = new WebPushPayload(
             NotificationRules.Truncate(string.IsNullOrWhiteSpace(title) ? "通知" : title, PayloadTitleMax),
@@ -73,7 +75,8 @@ public static class WebPushRules
             notificationId is { } id ? $"ntf-{id}" : $"ntf-{Guid.NewGuid():N}",
             NotificationRules.SeverityName(severity),
             string.IsNullOrWhiteSpace(category) ? NotificationCategories.System : category,
-            notificationId);
+            notificationId,
+            forceDisplay);
 
         var bytes = JsonSerializer.SerializeToUtf8Bytes(payload);
         if (bytes.Length > WebPushCrypto.MaxPlaintextLength)

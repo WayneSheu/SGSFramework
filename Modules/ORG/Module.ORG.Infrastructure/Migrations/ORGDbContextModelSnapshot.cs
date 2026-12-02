@@ -130,6 +130,15 @@ namespace SGS.Modules.ORG.Infrastructure.Migrations
 
             modelBuilder.Entity("SGS.Modules.ORG.Infrastructure.Entities.Org.UserAccessibleLabReadModel", b =>
                 {
+                    b.Property<int>("AssignmentType")
+                        .HasColumnType("int");
+
+                    b.Property<DateTimeOffset>("EffectiveDate")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<DateTimeOffset?>("ExpiryDate")
+                        .HasColumnType("datetimeoffset");
+
                     b.Property<int>("HierarchyLevel")
                         .HasColumnType("int");
 

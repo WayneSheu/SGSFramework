@@ -625,7 +625,7 @@ public class PermissionManagementService<TDbContext> : IPermissionManagementServ
             // 稽核角色：權限僅於具有效稽核指派的實驗室生效（全域範圍不計入）
             var auditRoles = roles.Where(r => r.RequiresAuditAssignment && effectiveRoleIds.Contains(r.Id.ToString())).ToList();
             var auditRoleIds = auditRoles.Select(r => r.Id).ToList();
-            var activeAuditLabs = await _labAuditService.GetActiveLabsAsync(user.Id, cancellationToken).ConfigureAwait(false);
+            var activeAuditLabs = await _labAuditService.GetActivePeriodsAsync(user.Id, cancellationToken).ConfigureAwait(false);
 
             var globalRoleKeys = roleKeysById
                 .Where(kv => !labScopedIds.Contains(Guid.Parse(kv.Key)) && !auditRoleIds.Contains(Guid.Parse(kv.Key)))
@@ -645,10 +645,10 @@ public class PermissionManagementService<TDbContext> : IPermissionManagementServ
             foreach (var item in roleAuditList.Where(i => i.IsEffective && auditRoles.Any(r => r.Name == i.RoleName)))
             {
                 var names = new List<string>();
-                foreach (var (labId, until) in activeAuditLabs)
+                foreach (var (labId, period) in activeAuditLabs)
                 {
                     var org = await _orgIntegrationService.GetOrganizationByIdAsync(labId, cancellationToken).ConfigureAwait(false);
-                    names.Add($"{org?.Name ?? labId.ToString()[..8]}（至 {until.ToLocalTime():yyyy-MM-dd}）");
+                    names.Add($"{org?.Name ?? labId.ToString()[..8]}（{period.From.ToLocalTime():yyyy-MM-dd} ~ {period.To.ToLocalTime():yyyy-MM-dd}）");
                 }
 
                 item.ScopeLabIds = activeAuditLabs.Keys.ToList();
@@ -730,7 +730,9 @@ public class PermissionManagementService<TDbContext> : IPermissionManagementServ
             if (Guid.TryParse(userId, out var userGuid))
             {
                 async Task<UserLabPermissionAuditDto> BuildLabAsync(Guid labTenantId, bool isPrimary, string? jobTitle,
-                    DateTimeOffset? effectiveDate, DateTimeOffset? expiryDate, DateTimeOffset? auditUntil, bool isAuditOnly)
+                    DateTimeOffset? effectiveDate, DateTimeOffset? expiryDate, DateTimeOffset? auditUntil, bool isAuditOnly,
+                    SGSFramework.Core.Abstractions.Entities.Identities.LabAssignmentType? assignmentType = null,
+                    DateTimeOffset? auditFrom = null)
                 {
                     var orgInfo = await _orgIntegrationService.GetOrganizationByIdAsync(labTenantId, cancellationToken).ConfigureAwait(false);
 
@@ -765,7 +767,9 @@ public class PermissionManagementService<TDbContext> : IPermissionManagementServ
                         EffectiveDate = effectiveDate,
                         ExpiryDate = expiryDate,
                         IsAuditAssignment = isAuditOnly,
+                        AuditFrom = auditFrom,
                         AuditUntil = auditUntil,
+                        AssignmentType = assignmentType,
                         LabDirectPermissions = EnrichPermissionDetails(labDirectKeys, menuLookup),
                         LabRolePermissions = EnrichPermissionDetails(labRoleKeys, menuLookup),
                         LabEffectivePermissions = EnrichPermissionDetails(labEffectiveKeys, menuLookup)
@@ -780,18 +784,20 @@ public class PermissionManagementService<TDbContext> : IPermissionManagementServ
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
+                    var hasAudit = activeAuditLabs.TryGetValue(lab.TenantLabId, out var auditPeriod);
                     var labAuditDto = await BuildLabAsync(lab.TenantLabId, lab.IsPrimary, lab.JobTitle, lab.EffectiveDate, lab.ExpiryDate,
-                        activeAuditLabs.TryGetValue(lab.TenantLabId, out var until) ? until : null, isAuditOnly: false).ConfigureAwait(false);
+                        hasAudit ? auditPeriod.To : null, isAuditOnly: false, lab.AssignmentType, hasAudit ? auditPeriod.From : null).ConfigureAwait(false);
 
                     if (lab.IsPrimary) responseDto.PrimaryLabPermission = labAuditDto;
                     else responseDto.SecondaryLabPermissions.Add(labAuditDto);
                 }
 
                 // 僅經由稽核指派可進入的實驗室（非人事歸屬）
-                foreach (var (auditLabId, auditUntil) in activeAuditLabs.Where(a => accessibleLabs.All(l => l.TenantLabId != a.Key) && InRequestedScope(a.Key)))
+                foreach (var (auditLabId, auditPeriod) in activeAuditLabs.Where(a => accessibleLabs.All(l => l.TenantLabId != a.Key) && InRequestedScope(a.Key)))
                 {
                     cancellationToken.ThrowIfCancellationRequested();
-                    responseDto.SecondaryLabPermissions.Add(await BuildLabAsync(auditLabId, false, "稽核指派", null, auditUntil, auditUntil, isAuditOnly: true).ConfigureAwait(false));
+                    responseDto.SecondaryLabPermissions.Add(await BuildLabAsync(auditLabId, false, "稽核指派", auditPeriod.From, auditPeriod.To, auditPeriod.To,
+                        isAuditOnly: true, assignmentType: null, auditFrom: auditPeriod.From).ConfigureAwait(false));
                 }
             }
 

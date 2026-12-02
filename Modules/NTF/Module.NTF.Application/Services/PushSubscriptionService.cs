@@ -69,6 +69,7 @@ public sealed class PushSubscriptionService(
         var hash = NotificationRules.EndpointHash(endpoint);
         var deleted = await db.PushSubscriptions.Where(s => s.EndpointHash == hash)
             .ExecuteDeleteAsync(cancellationToken).ConfigureAwait(false);
+        if (deleted > 0) logger.LogInformation("[NTF] Web Push 訂閱已由瀏覽器解除（關閉桌面通知、登出或換人登入）。");
         return deleted > 0;
     }
 
@@ -88,7 +89,8 @@ public sealed class PushSubscriptionService(
             NotificationCategories.System,
             (int)NotificationSeverity.Info,
             Email: false,
-            WebPush: true);
+            WebPush: true,
+            ForceDisplay: true);
 
         return dispatchQueue.TryEnqueue(job) ? new PushTestResult(devices) : new PushTestResult(0);
     }

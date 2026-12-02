@@ -389,6 +389,9 @@ public class UserRuntimeScopeService(
                 Path = x.NodePathString,
                 HierarchyLevel = x.HierarchyLevel,
                 IsPrimary = x.IsPrimary,
+                AssignmentType = x.AssignmentType,
+                EffectiveDate = x.EffectiveDate,
+                ExpiryDate = x.ExpiryDate,
                 ParentLabId = x.ParentLabId,
                 ParentTenantLabId = x.ParentTenantLabId,
                 ParentLabCode = x.ParentLabCode,
@@ -396,13 +399,15 @@ public class UserRuntimeScopeService(
             }).ToList();
 
             // 有效稽核指派的實驗室：期間內可切換進入（稽核角色權限僅於此生效），期滿自動移除
-            var auditLabs = await _labAuditService.GetActiveLabsAsync(user.Id, cancellationToken).ConfigureAwait(false);
-            foreach (var (tenantLabId, until) in auditLabs)
+            var auditLabs = await _labAuditService.GetActivePeriodsAsync(user.Id, cancellationToken).ConfigureAwait(false);
+            foreach (var (tenantLabId, period) in auditLabs)
             {
+                var (from, until) = period;
                 var existing = labs.FirstOrDefault(l => l.TenantLabId == tenantLabId);
                 if (existing is not null)
                 {
-                    existing.AccessUntil = until; // 已是歸屬實驗室：僅標註稽核期限
+                    existing.AccessFrom = from; // 已是歸屬實驗室：僅標註稽核期間
+                    existing.AccessUntil = until;
                     continue;
                 }
 
@@ -423,16 +428,23 @@ public class UserRuntimeScopeService(
                     ParentLabCode = org.ParentLabCode,
                     ParentLabName = org.ParentLabName,
                     IsAuditAssignment = true,
+                    AccessFrom = from,
                     AccessUntil = until
                 });
             }
 
             return labs;
         }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
         catch (Exception ex)
         {
+            // 不可回傳空清單：呼叫端會把「空清單」解讀為「沒有任何實驗室權限」(403)，
+            // 使資料庫 / 視圖查詢失敗被誤報成權限問題。改以專用例外讓呼叫端回報系統錯誤 (503)。
             _logger.LogError(ex, "獲取可存取實驗室清單時發生異常。UserId: {UserId}", userId);
-            return [];
+            throw new LabScopeUnavailableException(userId, ex);
         }
     }
 
