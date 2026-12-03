@@ -5,8 +5,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <NoWarn>$(NoWarn);1591</NoWarn>
+    <!-- SGSFramework 根目錄：自本專案往上尋找 MyModuleKey.snk -->
+    <SgsRoot>$([MSBuild]::EnsureTrailingSlash('$([MSBuild]::GetDirectoryNameOfFileAbove($(MSBuildThisFileDirectory), MyModuleKey.snk))'))</SgsRoot>
     <SignAssembly>True</SignAssembly>
-    <AssemblyOriginatorKeyFile>$(MSBuildThisFileDirectory)..\..\..\MyModuleKey.snk</AssemblyOriginatorKeyFile>
+    <AssemblyOriginatorKeyFile>$(SgsRoot)MyModuleKey.snk</AssemblyOriginatorKeyFile>
   </PropertyGroup>
 
   <ItemGroup>

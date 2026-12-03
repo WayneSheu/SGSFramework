@@ -5,7 +5,14 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <NoWarn>$(NoWarn);1591</NoWarn>
+    <!-- SGSFramework 根目錄：自本專案往上尋找 MyModuleKey.snk；模組放在 SGSFramework 底下任何層級皆可（含 Visual Studio 建立的多一層資料夾） -->
+    <SgsRoot>$([MSBuild]::EnsureTrailingSlash('$([MSBuild]::GetDirectoryNameOfFileAbove($(MSBuildThisFileDirectory), MyModuleKey.snk))'))</SgsRoot>
   </PropertyGroup>
+
+  <!-- 不在 SGSFramework 底下建立時，給出明確訊息，而非一串「找不到專案」 -->
+  <Target Name="CheckSgsRoot" BeforeTargets="Restore;Build">
+    <Error Condition="'$(SgsRoot)' == '' Or '$(SgsRoot)' == '\'" Text="找不到 SGSFramework 根目錄（往上層搜尋不到 MyModuleKey.snk）。請將本模組放在 SGSFramework 資料夾底下，建議 SGSFramework\Modules\{CODE}。" />
+  </Target>
 
   <PropertyGroup>
     <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
@@ -14,9 +21,9 @@
     <Company>SES</Company>
     <Description>MODDESC</Description>
     <SignAssembly>True</SignAssembly>
-    <AssemblyOriginatorKeyFile>$(MSBuildThisFileDirectory)..\..\..\MyModuleKey.snk</AssemblyOriginatorKeyFile>
+    <AssemblyOriginatorKeyFile>$(SgsRoot)MyModuleKey.snk</AssemblyOriginatorKeyFile>
     <!-- 外掛部署目錄：不依賴 $(SolutionDir)，單獨建置專案亦可正確複製 -->
-    <HostPluginDir>$(MSBuildThisFileDirectory)..\..\..\Host\PhysLIMS.API\bin\$(Configuration)\net10.0\plugins\</HostPluginDir>
+    <HostPluginDir>$(SgsRoot)Host\PhysLIMS.API\bin\$(Configuration)\net10.0\plugins\</HostPluginDir>
   </PropertyGroup>
 
   <ItemGroup>
@@ -29,7 +36,7 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\..\Infrastructure\SGSFramework.AuthTokenBucket\SGSFramework.AuthTokenBucket.csproj" />
+    <ProjectReference Include="$(SgsRoot)Infrastructure\SGSFramework.AuthTokenBucket\SGSFramework.AuthTokenBucket.csproj" />
     <ProjectReference Include="..\Module.MODCODE.Application\SGS.Modules.MODCODE.Application.csproj" />
     <ProjectReference Include="..\Module.MODCODE.Infrastructure\SGS.Modules.MODCODE.Infrastructure.csproj" />
   </ItemGroup>

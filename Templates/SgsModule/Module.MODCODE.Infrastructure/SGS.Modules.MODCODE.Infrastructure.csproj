@@ -5,8 +5,10 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <NoWarn>$(NoWarn);1591</NoWarn>
+    <!-- SGSFramework 根目錄：自本專案往上尋找 MyModuleKey.snk -->
+    <SgsRoot>$([MSBuild]::EnsureTrailingSlash('$([MSBuild]::GetDirectoryNameOfFileAbove($(MSBuildThisFileDirectory), MyModuleKey.snk))'))</SgsRoot>
     <SignAssembly>True</SignAssembly>
-    <AssemblyOriginatorKeyFile>$(MSBuildThisFileDirectory)..\..\..\MyModuleKey.snk</AssemblyOriginatorKeyFile>
+    <AssemblyOriginatorKeyFile>$(SgsRoot)MyModuleKey.snk</AssemblyOriginatorKeyFile>
   </PropertyGroup>
 
   <Target Name="PostBuild" AfterTargets="PostBuildEvent">
@@ -22,8 +24,10 @@
   </ItemGroup>
 
   <ItemGroup>
-    <ProjectReference Include="..\..\..\Infrastructure\SGSFramework.ModulePlugin\SGSFramework.ModulePlugin.csproj" />
-    <ProjectReference Include="..\..\..\Infrastructure\SGSFramework.Persistent\SGSFramework.Persistent.csproj" />
+    <!-- 固定明確參考 Core（IAuditable、ISoftDeletable、Result、Error、分頁等契約），不依賴傳遞參考 -->
+    <ProjectReference Include="$(SgsRoot)Shared\SGSFramework.Core\SGSFramework.Core.csproj" />
+    <ProjectReference Include="$(SgsRoot)Infrastructure\SGSFramework.ModulePlugin\SGSFramework.ModulePlugin.csproj" />
+    <ProjectReference Include="$(SgsRoot)Infrastructure\SGSFramework.Persistent\SGSFramework.Persistent.csproj" />
   </ItemGroup>
 
 </Project>
