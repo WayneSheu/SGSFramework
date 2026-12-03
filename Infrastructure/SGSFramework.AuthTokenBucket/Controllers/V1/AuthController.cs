@@ -472,7 +472,8 @@ public sealed class AuthController(
                     Status = StatusCodes.Status400BadRequest,
                     Title = "請求票據無效",
                     Detail = "無效的存取記號 (Invalid Access Token)。",
-                    Instance = HttpContext.Request.Path
+                    Instance = HttpContext.Request.Path,
+                    Extensions = { ["code"] = "TOKEN_INVALID" } // 前端依此顯示對應的登入逾時文案
                 });
             }
 
@@ -485,7 +486,8 @@ public sealed class AuthController(
                     Status = StatusCodes.Status401Unauthorized,
                     Title = "使用者無效",
                     Detail = "使用者不存在或已被刪除。",
-                    Instance = HttpContext.Request.Path
+                    Instance = HttpContext.Request.Path,
+                    Extensions = { ["code"] = "USER_INVALID" }
                 });
             }
 
@@ -511,7 +513,8 @@ public sealed class AuthController(
                 Status = StatusCodes.Status401Unauthorized,
                 Title = "資安威脅熔斷",
                 Detail = "憑證異常，檢測到潛在的重放安全威脅，已強制終止所有連線。",
-                Instance = HttpContext.Request.Path
+                Instance = HttpContext.Request.Path,
+                Extensions = { ["code"] = "TOKEN_REPLAY" }
             });
         }
         catch (Microsoft.IdentityModel.Tokens.SecurityTokenException ex) when (ex.Message == "ACCOUNT_FROZEN_OR_INVALID_SESSION")
@@ -526,12 +529,26 @@ public sealed class AuthController(
                 UserInfo.ClientIp ?? "0.0.0.0"
             );
 
+            // 依失效原因回傳可辨識的代碼，前端據此顯示對應的登入逾時文案（無法判斷時維持 SESSION_INVALID）
+            var (code, detail) = (ex as Models.SessionRefreshRejectedException)?.Reason switch
+            {
+                Models.SessionEndReason.LoggedOut => ("SESSION_LOGGED_OUT", "此裝置的工作階段已被登出。"),
+                Models.SessionEndReason.EvictedByDeviceLimit => ("SESSION_EVICTED", "已超過可同時登入的裝置數量，此裝置的工作階段被較新的登入取代。"),
+                Models.SessionEndReason.RevokedRemotely => ("SESSION_REVOKED", "此裝置的工作階段已被使用者或管理員撤銷。"),
+                Models.SessionEndReason.AccountLocked => ("ACCOUNT_LOCKED", "帳戶已被安全鎖定，所有工作階段已失效。"),
+                Models.SessionEndReason.ReplayDetected => ("TOKEN_REPLAY", "憑證異常，先前偵測到潛在的重放安全威脅，此工作階段已被終止。"),
+                Models.SessionEndReason.Expired => ("SESSION_EXPIRED", "已有一段時間沒有使用系統，工作階段已到期。"),
+                Models.SessionEndReason.NotFound =>("SESSION_NOT_FOUND", "找不到此裝置的登入紀錄，可能是密碼或帳號狀態剛被變更，或工作階段已被清理。"),
+                _ => ("SESSION_INVALID", "工作階段已失效或帳戶已被鎖定。")
+            };
+
             return StatusCode(StatusCodes.Status401Unauthorized, new ProblemDetails
             {
                 Status = StatusCodes.Status401Unauthorized,
                 Title = "工作階段失效",
-                Detail = "工作階段已失效或帳戶已被鎖定。",
-                Instance = HttpContext.Request.Path
+                Detail = detail,
+                Instance = HttpContext.Request.Path,
+                Extensions = { ["code"] = code }
             });
         }
         catch (Exception ex)

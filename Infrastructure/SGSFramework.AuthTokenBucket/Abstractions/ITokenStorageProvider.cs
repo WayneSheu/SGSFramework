@@ -48,6 +48,12 @@ namespace SGSFramework.AuthTokenBucket.Abstractions
             int gracePeriodSeconds);
 
         /// <summary>
+        /// 換票被拒絕後，回頭查詢該裝置工作階段失效的原因（唯讀，不論 IsDead 與否皆查）。
+        /// 僅用於產生更精準的回應文案，不影響授權判斷。
+        /// </summary>
+        Task<SessionEndReason> GetSessionEndReasonAsync(string userId, string deviceId);
+
+        /// <summary>
         /// 用戶主動控制：一鍵凍結該用戶所有裝置的工作階段，並強制清空 TokenHash 與快取，使現存所有 Refresh Token 立即失效（提供給管理員或特殊情境使用，確保原子性更新）
         /// 資安主動防禦 - 緊急凍結並註銷該用戶所有裝置的工作階段
         /// 安緊急防禦熔斷：凍結並抹除所有線上儲存的長效換票雜湊

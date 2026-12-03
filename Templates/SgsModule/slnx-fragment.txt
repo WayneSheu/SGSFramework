@@ -1,0 +1,6 @@
+  <Folder Name="/Modules/MODCODE/">
+    <Project Path="Modules/MODCODE/Module.MODCODE.Application/SGS.Modules.MODCODE.Application.csproj" />
+    <Project Path="Modules/MODCODE/Module.MODCODE.Infrastructure/SGS.Modules.MODCODE.Infrastructure.csproj" />
+    <Project Path="Modules/MODCODE/Module.MODCODE/SGS.Modules.MODCODE.csproj" />
+    <Project Path="Modules/MODCODE/Module.MODCODE.Tests/SGS.Modules.MODCODE.Tests.csproj" />
+  </Folder>

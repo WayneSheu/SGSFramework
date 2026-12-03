@@ -1,0 +1,50 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <NoWarn>$(NoWarn);1591</NoWarn>
+  </PropertyGroup>
+
+  <PropertyGroup>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+    <PackageId>SES.Modules.MODCODE</PackageId>
+    <Version>1.0.0</Version>
+    <Company>SES</Company>
+    <Description>MODDESC</Description>
+    <SignAssembly>True</SignAssembly>
+    <AssemblyOriginatorKeyFile>$(MSBuildThisFileDirectory)..\..\..\MyModuleKey.snk</AssemblyOriginatorKeyFile>
+    <!-- 外掛部署目錄：不依賴 $(SolutionDir)，單獨建置專案亦可正確複製 -->
+    <HostPluginDir>$(MSBuildThisFileDirectory)..\..\..\Host\PhysLIMS.API\bin\$(Configuration)\net10.0\plugins\</HostPluginDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Controller 使用 IMediator；MediatR 由 Host 主程式目錄提供，不會複製至 plugins（僅複製 SGS.Modules.MODCODE*.dll） -->
+    <PackageReference Include="MediatR" Version="12.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\..\Infrastructure\SGSFramework.AuthTokenBucket\SGSFramework.AuthTokenBucket.csproj" />
+    <ProjectReference Include="..\Module.MODCODE.Application\SGS.Modules.MODCODE.Application.csproj" />
+    <ProjectReference Include="..\Module.MODCODE.Infrastructure\SGS.Modules.MODCODE.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <!-- 建置後將模組主程式與附屬組件複製至 API 主專案的 plugins 目錄（由 ModuleLoader 以獨立 ALC 載入）；
+       第三方套件不得放入 plugins（會被當成主模組驗證簽章而隔離），由 Host 主程式目錄提供 -->
+  <Target Name="CopyModuleDllToHost" AfterTargets="Build">
+    <ItemGroup>
+      <ModuleFiles Include="$(TargetDir)SGS.Modules.MODCODE*.dll;$(TargetDir)SGS.Modules.MODCODE*.pdb" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ModuleFiles)" DestinationFolder="$(HostPluginDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+  <Target Name="PostBuild" AfterTargets="PostBuildEvent">
+    <Exec Command="powershell -Command &quot;&amp; { Set-AuthenticodeSignature -FilePath '$(TargetPath)' -Certificate (Get-ChildItem -Path Cert:\CurrentUser\My\MODTHUMB) -TimestampServer 'http://timestamp.digicert.com' }&quot;" />
+  </Target>
+
+</Project>

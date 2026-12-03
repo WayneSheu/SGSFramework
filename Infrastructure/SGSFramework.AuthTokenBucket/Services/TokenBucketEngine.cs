@@ -187,7 +187,9 @@ public class TokenBucketEngine<TUser> where TUser : ApplicationUser, new()
 
             if (result == null)
             {
-                throw new SecurityTokenException("ACCOUNT_FROZEN_OR_INVALID_SESSION");
+                // 回頭查這個裝置的工作階段為何失效，讓 Controller 能回傳可辨識的原因代碼
+                var reason = await _storageProvider.GetSessionEndReasonAsync(userIdString, deviceId);
+                throw new SessionRefreshRejectedException(reason);
             }
 
             // 🚀 【資安聯防升級】一旦確認遭受重放攻擊，立即對該用戶實施全域自動聯防熔斷鎖定
@@ -224,7 +226,8 @@ public class TokenBucketEngine<TUser> where TUser : ApplicationUser, new()
         catch (SecurityTokenException ex) when (ex.Message is "ACCOUNT_FROZEN_OR_INVALID_SESSION" or "TOKEN_REPLAY_ATTACK_DETECTED")
         {
             // 預期內的授權失敗（Controller 會回 401），僅記錄警告，不附堆疊以降低噪音
-            _logger.LogWarning("刷新 Session 權杖被拒絕：{Reason}，UserId: {UserId}, DeviceId: {DeviceId}", ex.Message, user.Id, deviceId);
+            var detail = ex is SessionRefreshRejectedException rejected ? $"{ex.Message}（{rejected.Reason}）" : ex.Message;
+            _logger.LogWarning("刷新 Session 權杖被拒絕：{Reason}，UserId: {UserId}, DeviceId: {DeviceId}", detail, user.Id, deviceId);
             throw;
         }
         catch (Exception ex)

@@ -1,0 +1,35 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "build MODCODE",
+      "command": "dotnet",
+      "type": "process",
+      "args": [ "build", "${workspaceFolder}/Module.MODCODE/SGS.Modules.MODCODE.csproj", "-c", "Release" ],
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "test MODCODE",
+      "command": "dotnet",
+      "type": "process",
+      "args": [ "test", "${workspaceFolder}/Module.MODCODE.Tests/SGS.Modules.MODCODE.Tests.csproj" ],
+      "group": "test",
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "ef migrations add (MODCODE)",
+      "command": "dotnet",
+      "type": "process",
+      "args": [
+        "ef", "migrations", "add", "${input:migrationName}",
+        "--project", "${workspaceFolder}/Module.MODCODE.Infrastructure",
+        "--output-dir", "Migrations"
+      ],
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    { "id": "migrationName", "type": "promptString", "description": "Migration 名稱（例如 MODCODEDB_Initial）" }
+  ]
+}

@@ -1,0 +1,86 @@
+{
+  "$schema": "http://json.schemastore.org/template",
+  "author": "SES",
+  "classifications": [ "PhysLIMS", "Web", "API", "Plugin", "Module" ],
+  "identity": "SGS.Module.Template",
+  "name": "PhysLIMS 外掛模組 (SGS Module)",
+  "shortName": "sgs-module",
+  "description": "PhysLIMS 外掛模組方案範本：Module / Application / Infrastructure 三層 + 測試專案，含 Initializer、DbContext(獨立 schema)、MigrationService、範例 Controller。",
+  "tags": { "language": "C#", "type": "project" },
+  "sourceName": "MODCODE",
+  "preferNameDirectory": false,
+  "defaultName": "XXX",
+  "symbols": {
+    "ModuleName": {
+      "type": "parameter",
+      "datatype": "text",
+      "defaultValue": "新模組",
+      "description": "模組顯示名稱（中文），用於 [assembly: Module] 與 Controller 標題",
+      "replaces": "MODNAME"
+    },
+    "ModuleDescription": {
+      "type": "parameter",
+      "datatype": "text",
+      "defaultValue": "模組說明",
+      "description": "模組說明",
+      "replaces": "MODDESC"
+    },
+    "ModuleIcon": {
+      "type": "parameter",
+      "datatype": "text",
+      "defaultValue": "fa-solid fa-puzzle-piece",
+      "description": "Font Awesome 圖示",
+      "replaces": "MODICON"
+    },
+    "ModuleOrder": {
+      "type": "parameter",
+      "datatype": "integer",
+      "defaultValue": "99",
+      "description": "選單排序",
+      "replaces": "MODORDER"
+    },
+    "Domain": {
+      "type": "parameter",
+      "datatype": "text",
+      "defaultValue": "資訊系統領域類",
+      "description": "所屬領域",
+      "replaces": "MODDOMAIN"
+    },
+    "SigningCertThumbprint": {
+      "type": "parameter",
+      "datatype": "text",
+      "defaultValue": "DB22B4CE33AE64287F9392F3025EBCB7880BE213",
+      "description": "組件簽章憑證指紋（CurrentUser\\My）",
+      "replaces": "MODTHUMB"
+    },
+    "ModuleLower": {
+      "type": "generated",
+      "generator": "casing",
+      "parameters": { "source": "name", "toLower": true },
+      "replaces": "modlower"
+    },
+    "FirstChar": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": { "source": "name", "steps": [ { "regex": "^(.).*$", "replacement": "$1" } ] }
+    },
+    "FirstCharUpper": {
+      "type": "generated",
+      "generator": "casing",
+      "parameters": { "source": "FirstChar", "toLower": false }
+    },
+    "RestLower": {
+      "type": "generated",
+      "generator": "regex",
+      "parameters": { "source": "ModuleLower", "steps": [ { "regex": "^.(.*)$", "replacement": "$1" } ] }
+    },
+    "ModulePascal": {
+      "type": "generated",
+      "generator": "join",
+      "parameters": { "symbols": [ { "type": "ref", "value": "FirstCharUpper" }, { "type": "ref", "value": "RestLower" } ] },
+      "replaces": "ModPascal",
+      "fileRename": "ModPascal"
+    }
+  },
+  "sources": [ { "exclude": [ "**/[Bb]in/**", "**/[Oo]bj/**", ".template.config/**" ] } ]
+}

@@ -68,6 +68,39 @@ namespace SGSFramework.AuthTokenBucket.Services
         }
 
         /// <summary>
+        /// 換票被拒絕後，回頭查該裝置那一列（不論 IsDead）推斷失效原因。唯讀、不鎖列，查詢失敗時回傳 Unknown，
+        /// 不影響授權結果（僅用於產生精準的前端文案）。
+        /// 注意：變更／重設密碼等流程會先凍結再「整批刪除」死亡的列，這類情況會得到 NotFound。
+        /// </summary>
+        public async Task<SessionEndReason> GetSessionEndReasonAsync(string userId, string deviceId)
+        {
+            if (string.IsNullOrWhiteSpace(userId) || string.IsNullOrWhiteSpace(deviceId))
+            {
+                return SessionEndReason.Unknown;
+            }
+
+            try
+            {
+                var row = await _context.UserRefreshTokens
+                    .AsNoTracking()
+                    .Where(t => t.UserId == userId && t.DeviceId == deviceId)
+                    .Select(t => new { t.IsFrozen, t.RiskReason, t.ExpiresAt })
+                    .FirstOrDefaultAsync();
+
+                return SessionRiskReasons.Classify(
+                    row is not null,
+                    row?.IsFrozen ?? false,
+                    row?.RiskReason,
+                    row is not null && row.ExpiresAt <= DateTime.UtcNow);
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "查詢工作階段失效原因失敗，改用通用原因。UserId: {UserId}, DeviceId: {DeviceId}", userId, deviceId);
+                return SessionEndReason.Unknown;
+            }
+        }
+
+        /// <summary>
         /// 檢查是否已經存在相同 UserId 和 DeviceId 的 UserRefreshToken 物件。如果存在，則更新其屬性；否則，新增一筆新記錄。
         /// </summary>
         /// <param name="tokenEntity"></param>
@@ -153,6 +186,17 @@ namespace SGSFramework.AuthTokenBucket.Services
                         return null;
                     }
 
+                    // Refresh Token 已超過到期時間（滑動視窗：每次換票成功會延長 RefreshTokenExpirationDays）：
+                    // 一律拒絕，不得換票續命。放在雜湊比對之前，避免久未使用的舊票被誤判為重放攻擊。
+                    if (tokenInDb.ExpiresAt <= DateTime.UtcNow)
+                    {
+                        await transaction.RollbackAsync();
+                        _logger.LogWarning(
+                            "Refresh Token 已到期，拒絕換票。UserId: {UserId}, DeviceId: {DeviceId}, ExpiresAt: {ExpiresAt:o}",
+                            userId, deviceId, tokenInDb.ExpiresAt);
+                        return null;
+                    }
+
                     var oldJwtId = tokenInDb.Id;
 
                     // 分支一：正常換票成功
@@ -200,6 +244,7 @@ namespace SGSFramework.AuthTokenBucket.Services
 
                     // 分支三：超越寬限期的重複換票，判定為惡意重放攻擊！強制擊殺會話
                     tokenInDb.IsDead = true;
+                    tokenInDb.RiskReason = SessionRiskReasons.ReplayTerminated;
                     _context.UserRefreshTokens.Update(tokenInDb);
                     await _context.SaveChangesAsync();
                     await transaction.CommitAsync();
@@ -262,7 +307,7 @@ namespace SGSFramework.AuthTokenBucket.Services
                             session.IsDead = true;
                             session.RefreshTokenHash = string.Empty;
                             session.ReusedTokenCache = null;
-                            session.RiskReason = $"系統自動執行 LIFO 被動擠出策略：超越最大裝置限制 ({maxDeviceCount})。";
+                            session.RiskReason = $"{SessionRiskReasons.EvictedPrefix}：超越最大裝置限制 ({maxDeviceCount})。";
                         }
 
                         _context.UserRefreshTokens.UpdateRange(sessionsToRevoke);
@@ -358,7 +403,7 @@ namespace SGSFramework.AuthTokenBucket.Services
                     session.IsDead = true;
                     session.RefreshTokenHash = string.Empty;
                     session.ReusedTokenCache = null;
-                    session.RiskReason = "用戶主動登出特定裝置。";
+                    session.RiskReason = SessionRiskReasons.LoggedOutDevice;
 
                     _context.UserRefreshTokens.Update(session);
                     await _context.SaveChangesAsync();
@@ -404,7 +449,7 @@ namespace SGSFramework.AuthTokenBucket.Services
                         session.IsDead = true;
                         session.RefreshTokenHash = string.Empty;
                         session.ReusedTokenCache = null;
-                        session.RiskReason = "用戶主動登出全裝置 (Global Logout)。";
+                        session.RiskReason = SessionRiskReasons.LoggedOutAll;
                     }
 
                     _context.UserRefreshTokens.UpdateRange(activeSessions);
@@ -444,7 +489,7 @@ namespace SGSFramework.AuthTokenBucket.Services
                     {
                         session.IsDead = true;
                         session.RefreshTokenHash = string.Empty;
-                        session.RiskReason = "管理者或用戶遠端強制撤銷特定裝置會話。";
+                        session.RiskReason = SessionRiskReasons.RevokedRemote;
                         _context.UserRefreshTokens.Update(session);
                         await _context.SaveChangesAsync();
                     }
@@ -484,7 +529,7 @@ namespace SGSFramework.AuthTokenBucket.Services
                         {
                             session.IsDead = true;
                             session.RefreshTokenHash = string.Empty;
-                            session.RiskReason = $"用戶執行身份安全防禦：除當前裝置 [{currentDeviceId}] 之外強制撤銷。";
+                            session.RiskReason = $"{SessionRiskReasons.RevokedOthersPrefix}：除當前裝置 [{currentDeviceId}] 之外強制撤銷。";
                         }
                         _context.UserRefreshTokens.UpdateRange(otherSessions);
                         await _context.SaveChangesAsync();
@@ -527,7 +572,7 @@ namespace SGSFramework.AuthTokenBucket.Services
                         {
                             session.IsDead = true;
                             session.RefreshTokenHash = string.Empty;
-                            session.RiskReason = $"用戶執行身份安全防禦：除當前裝置 [{currentDeviceId}] 之外強制撤銷。";
+                            session.RiskReason = $"{SessionRiskReasons.RevokedOthersPrefix}：除當前裝置 [{currentDeviceId}] 之外強制撤銷。";
                         }
                         _context.UserRefreshTokens.UpdateRange(otherSessions);
                         await _context.SaveChangesAsync();

@@ -1,0 +1,11 @@
+{
+  "$schema": "http://json.schemastore.org/dotnetcli.host",
+  "symbolInfo": {
+    "ModuleName": { "longName": "module-name", "shortName": "mn" },
+    "ModuleDescription": { "longName": "module-desc", "shortName": "md" },
+    "ModuleIcon": { "longName": "module-icon", "shortName": "mi" },
+    "ModuleOrder": { "longName": "module-order", "shortName": "mo" },
+    "Domain": { "longName": "domain", "shortName": "d" },
+    "SigningCertThumbprint": { "longName": "cert-thumbprint", "shortName": "ct" }
+  }
+}
