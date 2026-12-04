@@ -18,8 +18,8 @@
     <Project Path="Infrastructure/SGSFramework.Identity/SGSFramework.Identity.csproj" />
     <Project Path="Infrastructure/SGSFramework.ModulePlugin/SGSFramework.ModulePlugin.csproj" />
     <Project Path="Infrastructure/SGSFramework.Persistent/SGSFramework.Persistent.csproj" />
-    <Project Path="Infrastructure/SGSFramework.SPAModulePlugin/SGSFramework.SPAModulePlugin.csproj" Id="f1a50e74-94e3-4428-a8d2-5702290d3e4a" />
     <Project Path="Infrastructure/SGSFramework.RuleEngine/SGSFramework.RuleEngine.csproj" />
+    <Project Path="Infrastructure/SGSFramework.SPAModulePlugin/SGSFramework.SPAModulePlugin.csproj" Id="f1a50e74-94e3-4428-a8d2-5702290d3e4a" />
     <Project Path="Infrastructure/SGSFramework.SystemLog/SGSFramework.SystemLog.csproj" />
     <Project Path="Infrastructure/SGSFramework.VerifyLedger/SGSFramework.VerifyLedger.csproj" />
     <Project Path="SGSFramework.Alert/SGSFramework.Alert.csproj" Id="daca5d79-559f-4083-bd82-c9cc494fbf08" />
@@ -92,24 +92,106 @@
     <Project Path="Modules/MTG/Module.MTG.Infrastructure/SGS.Modules.MTG.Infrastructure.csproj" />
     <Project Path="Modules/MTG/Module.MTG/SGS.Modules.MTG.csproj" />
   </Folder>
+  <Folder Name="/Modules/XXX1/">
+    <Project Path="Modules/XXX1/Module.XXX1.Application/SGS.Modules.XXX1.Application.csproj" Id="2f8e29cc-0d56-4828-a3b8-885ce6c02c86" />
+    <Project Path="Modules/XXX1/Module.XXX1.Infrastructure/SGS.Modules.XXX1.Infrastructure.csproj" Id="85320342-c071-4413-b74f-cee1ec09922a" />
+    <Project Path="Modules/XXX1/Module.XXX1.Tests/SGS.Modules.XXX1.Tests.csproj" Id="71079507-eb57-4313-9a73-46f65ff20b6b" />
+    <Project Path="Modules/XXX1/Module.XXX1/SGS.Modules.XXX1.csproj" Id="ab250028-568d-473a-b442-02eb0685a2e7" />
+  </Folder>
   <Folder Name="/Shared/">
     <Project Path="Shared/SGSFramework.Core/SGSFramework.Core.csproj" />
   </Folder>
+  <Folder Name="/Template/" />
+  <Folder Name="/Template/SgsModule/">
+    <File Path="Templates/SgsModule/host-reference-fragment.txt" />
+    <File Path="Templates/SgsModule/README.md" />
+    <File Path="Templates/SgsModule/slnx-fragment.txt" />
+  </Folder>
+  <Folder Name="/Template/SgsModule/.template.config/">
+    <File Path="Templates/SgsModule/.template.config/dotnetcli.host.json" />
+    <File Path="Templates/SgsModule/.template.config/ide.host.json" />
+    <File Path="Templates/SgsModule/.template.config/template.json" />
+  </Folder>
+  <Folder Name="/Template/SgsModule/.vscode/">
+    <File Path="Templates/SgsModule/.vscode/tasks.json" />
+  </Folder>
+  <Folder Name="/Template/SgsModule/Module.MODCODE/">
+    <File Path="Templates/SgsModule/Module.MODCODE/AssemblyInfo.cs" />
+    <File Path="Templates/SgsModule/Module.MODCODE/SGS.Modules.MODCODE.csproj" />
+  </Folder>
+  <Folder Name="/Template/SgsModule/Module.MODCODE.Application/">
+    <File Path="Templates/SgsModule/Module.MODCODE.Application/AssemblyInfo.cs" />
+    <File Path="Templates/SgsModule/Module.MODCODE.Application/SGS.Modules.MODCODE.Application.csproj" />
+  </Folder>
+  <Folder Name="/Template/SgsModule/Module.MODCODE.Application/Extensions/">
+    <File Path="Templates/SgsModule/Module.MODCODE.Application/Extensions/ServiceCollectionExtensions.cs" />
+  </Folder>
+  <Folder Name="/Template/SgsModule/Module.MODCODE.Application/Features/" />
+  <Folder Name="/Template/SgsModule/Module.MODCODE.Application/Features/Samples/">
+    <File Path="Templates/SgsModule/Module.MODCODE.Application/Features/Samples/SampleMapper.cs" />
+  </Folder>
+  <Folder Name="/Template/SgsModule/Module.MODCODE.Application/Features/Samples/Commands/">
+    <File Path="Templates/SgsModule/Module.MODCODE.Application/Features/Samples/Commands/CreateSampleCommand.cs" />
+    <File Path="Templates/SgsModule/Module.MODCODE.Application/Features/Samples/Commands/DeleteSampleCommand.cs" />
+    <File Path="Templates/SgsModule/Module.MODCODE.Application/Features/Samples/Commands/UpdateSampleCommand.cs" />
+  </Folder>
+  <Folder Name="/Template/SgsModule/Module.MODCODE.Application/Features/Samples/Dtos/">
+    <File Path="Templates/SgsModule/Module.MODCODE.Application/Features/Samples/Dtos/SampleDto.cs" />
+  </Folder>
+  <Folder Name="/Template/SgsModule/Module.MODCODE.Application/Features/Samples/Queries/">
+    <File Path="Templates/SgsModule/Module.MODCODE.Application/Features/Samples/Queries/GetSampleQuery.cs" />
+    <File Path="Templates/SgsModule/Module.MODCODE.Application/Features/Samples/Queries/SearchSamplesQuery.cs" />
+  </Folder>
+  <Folder Name="/Template/SgsModule/Module.MODCODE.Infrastructure/">
+    <File Path="Templates/SgsModule/Module.MODCODE.Infrastructure/AssemblyInfo.cs" />
+    <File Path="Templates/SgsModule/Module.MODCODE.Infrastructure/PluginMigrationsAssembly.cs" />
+    <File Path="Templates/SgsModule/Module.MODCODE.Infrastructure/SGS.Modules.MODCODE.Infrastructure.csproj" />
+  </Folder>
+  <Folder Name="/Template/SgsModule/Module.MODCODE.Infrastructure/Configurations/">
+    <File Path="Templates/SgsModule/Module.MODCODE.Infrastructure/Configurations/SampleEntityConfiguration.cs" />
+  </Folder>
+  <Folder Name="/Template/SgsModule/Module.MODCODE.Infrastructure/Dbcontexts/">
+    <File Path="Templates/SgsModule/Module.MODCODE.Infrastructure/Dbcontexts/MODCODEDbContext.cs" />
+    <File Path="Templates/SgsModule/Module.MODCODE.Infrastructure/Dbcontexts/MODCODEDbContextFactory.cs" />
+  </Folder>
+  <Folder Name="/Template/SgsModule/Module.MODCODE.Infrastructure/Entities/">
+    <File Path="Templates/SgsModule/Module.MODCODE.Infrastructure/Entities/SampleEntity.cs" />
+  </Folder>
+  <Folder Name="/Template/SgsModule/Module.MODCODE.Infrastructure/Extensions/">
+    <File Path="Templates/SgsModule/Module.MODCODE.Infrastructure/Extensions/ServiceCollectionExtensions.cs" />
+  </Folder>
+  <Folder Name="/Template/SgsModule/Module.MODCODE.Infrastructure/Services/">
+    <File Path="Templates/SgsModule/Module.MODCODE.Infrastructure/Services/ModPascalMigrationService.cs" />
+  </Folder>
+  <Folder Name="/Template/SgsModule/Module.MODCODE.Tests/">
+    <File Path="Templates/SgsModule/Module.MODCODE.Tests/ModulePlaceholderTests.cs" />
+    <File Path="Templates/SgsModule/Module.MODCODE.Tests/SGS.Modules.MODCODE.Tests.csproj" />
+  </Folder>
+  <Folder Name="/Template/SgsModule/Module.MODCODE/Controllers/" />
+  <Folder Name="/Template/SgsModule/Module.MODCODE/Controllers/Requests/">
+    <File Path="Templates/SgsModule/Module.MODCODE/Controllers/Requests/UpdateSampleRequest.cs" />
+  </Folder>
+  <Folder Name="/Template/SgsModule/Module.MODCODE/Controllers/V1/">
+    <File Path="Templates/SgsModule/Module.MODCODE/Controllers/V1/ModPascalSampleController.cs" />
+  </Folder>
+  <Folder Name="/Template/SgsModule/Module.MODCODE/Initializer/">
+    <File Path="Templates/SgsModule/Module.MODCODE/Initializer/ModuleModPascalInitializer.cs" />
+  </Folder>
   <Folder Name="/Tests/">
-    <Project Path="Tests/SGSFramework.Identity.Tests/SGSFramework.Identity.Tests.csproj" />
+    <Project Path="Tests/PhysLIMS.Health.Tests/PhysLIMS.Health.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.CAL.Tests/SGS.Modules.CAL.Tests.csproj" />
-    <Project Path="Tests/SGS.Modules.RUL.Tests/SGS.Modules.RUL.Tests.csproj" />
-    <Project Path="Tests/SGSFramework.RuleEngine.Tests/SGSFramework.RuleEngine.Tests.csproj" />
+    <Project Path="Tests/SGS.Modules.FMS.Tests/SGS.Modules.FMS.Tests.csproj" />
+    <Project Path="Tests/SGS.Modules.HLT.Tests/SGS.Modules.HLT.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.MAN.Tests/SGS.Modules.MAN.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.MTG.Tests/SGS.Modules.MTG.Tests.csproj" />
-    <Project Path="Tests/SGS.Modules.FMS.Tests/SGS.Modules.FMS.Tests.csproj" />
+    <Project Path="Tests/SGS.Modules.NTF.Tests/SGS.Modules.NTF.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.PMS.Tests/SGS.Modules.PMS.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.QTN.Tests/SGS.Modules.QTN.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.RPT.Tests/SGS.Modules.RPT.Tests.csproj" />
-    <Project Path="Tests/PhysLIMS.Health.Tests/PhysLIMS.Health.Tests.csproj" />
-    <Project Path="Tests/SGS.Modules.HLT.Tests/SGS.Modules.HLT.Tests.csproj" />
-    <Project Path="Tests/SGS.Modules.NTF.Tests/SGS.Modules.NTF.Tests.csproj" />
+    <Project Path="Tests/SGS.Modules.RUL.Tests/SGS.Modules.RUL.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.SCH.Tests/SGS.Modules.SCH.Tests.csproj" />
     <Project Path="Tests/SGSFramework.Core.Tests/SGSFramework.Core.Tests.csproj" />
+    <Project Path="Tests/SGSFramework.Identity.Tests/SGSFramework.Identity.Tests.csproj" />
+    <Project Path="Tests/SGSFramework.RuleEngine.Tests/SGSFramework.RuleEngine.Tests.csproj" />
   </Folder>
 </Solution>

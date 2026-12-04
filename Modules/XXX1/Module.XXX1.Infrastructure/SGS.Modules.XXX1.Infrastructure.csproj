@@ -1,0 +1,33 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <NoWarn>$(NoWarn);1591</NoWarn>
+    <!-- SGSFramework 根目錄：自本專案往上尋找 MyModuleKey.snk -->
+    <SgsRoot>$([MSBuild]::EnsureTrailingSlash('$([MSBuild]::GetDirectoryNameOfFileAbove($(MSBuildThisFileDirectory), MyModuleKey.snk))'))</SgsRoot>
+    <SignAssembly>True</SignAssembly>
+    <AssemblyOriginatorKeyFile>$(SgsRoot)MyModuleKey.snk</AssemblyOriginatorKeyFile>
+  </PropertyGroup>
+
+  <Target Name="PostBuild" AfterTargets="PostBuildEvent">
+    <Exec Command="powershell -Command &quot;&amp; { Set-AuthenticodeSignature -FilePath '$(TargetPath)' -Certificate (Get-ChildItem -Path Cert:\CurrentUser\My\DB22B4CE33AE64287F9392F3025EBCB7880BE213) -TimestampServer 'http://timestamp.digicert.com' }&quot;" />
+  </Target>
+
+  <ItemGroup>
+    <!-- 僅供 dotnet ef 設計時期使用，不隨外掛輸出 -->
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.12">
+      <PrivateAssets>all</PrivateAssets>
+      <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
+    </PackageReference>
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- 固定明確參考 Core（IAuditable、ISoftDeletable、Result、Error、分頁等契約），不依賴傳遞參考 -->
+    <ProjectReference Include="$(SgsRoot)Shared\SGSFramework.Core\SGSFramework.Core.csproj" />
+    <ProjectReference Include="$(SgsRoot)Infrastructure\SGSFramework.ModulePlugin\SGSFramework.ModulePlugin.csproj" />
+    <ProjectReference Include="$(SgsRoot)Infrastructure\SGSFramework.Persistent\SGSFramework.Persistent.csproj" />
+  </ItemGroup>
+
+</Project>

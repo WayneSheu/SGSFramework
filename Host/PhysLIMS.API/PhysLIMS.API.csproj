@@ -58,6 +58,7 @@
     <ProjectReference Include="..\..\Modules\SCH\Module.SCH\SGS.Modules.SCH.csproj" />
     <ProjectReference Include="..\..\Modules\LOG\Module.LOG\SGS.Modules.LOG.csproj" />
     <ProjectReference Include="..\..\Modules\RUL\Module.RUL\SGS.Modules.RUL.csproj" />
+    <ProjectReference Include="..\..\Modules\XXX1\Module.XXX1\SGS.Modules.XXX1.csproj" />
     <ProjectReference Include="..\..\SGSFramework.ReportEngine\SGSFramework.ReportEngine.csproj" />
     <ProjectReference Include="..\..\Shared\SGSFramework.Core\SGSFramework.Core.csproj" />
     <ProjectReference Include="..\PhysLIMS.Controller\SGSFramework.ApiInfrastructure.csproj" />
