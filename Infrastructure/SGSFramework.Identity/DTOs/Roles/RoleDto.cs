@@ -35,8 +35,8 @@ namespace SGSFramework.Identity.DTOs.Roles
         /// 狀態顯示文字（對應 Enum 的 DisplayName 或 Description）
         /// </summary>
         public string Status { get; set; } = string.Empty;
-        /// <summary>狀態數值 (RoleStatus)：0 已停用、1 啟用中、2 已鎖定、3 待審核，供前端切換狀態使用</summary>
-        public int StatusValue { get; set; }
+        /// <summary>角色狀態（<see cref="RoleStatus"/>，序列化為數值：0 已停用、1 啟用中、2 已鎖定、3 待審核；狀態清單見 GET api/v1/statuses/core.role），供前端切換狀態使用</summary>
+        public RoleStatus StatusValue { get; set; }
 
         /// <summary>是否有待審核的權限變更申請（此時狀態為「待審核」，須至權限變更審核處理）</summary>
         public bool HasPendingPermissionChange { get; set; }

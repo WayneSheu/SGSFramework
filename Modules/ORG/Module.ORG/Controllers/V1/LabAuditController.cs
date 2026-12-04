@@ -57,6 +57,16 @@ public sealed class LabAuditController(ILabAuditService labAuditService) : Contr
         return Ok(await _service.SearchAsync(request, cancellationToken).ConfigureAwait(false));
     }
 
+    /// <summary>取得稽核指派狀態清單（代碼、數值、顯示名稱、說明、色調）</summary>
+    [HttpGet("statuses")]
+    [Function("GetLabAuditStatuses", "查詢稽核狀態", Icon = "fa-solid fa-list-check", Order = 9, Description = "取得稽核指派狀態清單（尚未開始、稽核中、已到期、已撤銷、暫停生效），供篩選下拉與標籤顯示")]
+    [RequiresPermission("ORG.LABAUDIT.READ", "檢視稽核指派")]
+    [EndpointSummary("查詢稽核狀態")]
+    [EndpointDescription("回傳狀態代碼（Upcoming / Active / Expired / Revoked / Suspended）、顯示名稱、說明與色調。代碼即「分頁查詢稽核指派」搜尋條件 Status 的值；Suspended 為衍生狀態（有效中但稽核員沒有稽核角色）。「即將到期」不是狀態，請用搜尋條件 ExpiringSoon。完整系統狀態清單見 GET api/v1/statuses。")]
+    [ProducesResponseType(typeof(SGSFramework.Core.Abstractions.Statuses.StatusEnumDto), StatusCodes.Status200OK)]
+    public IActionResult Statuses() =>
+        SGSFramework.Core.Abstractions.Statuses.StatusCatalog.Find("org.labAudit") is { } dto ? Ok(dto) : NotFound();
+
     /// <summary>可指派稽核的使用者（持有稽核角色）</summary>
     [HttpGet("auditors")]
     [Function("GetAuditorCandidates", "稽核員清單", Icon = "fa-solid fa-users", Order = 2, Description = "列出持有稽核角色、可被指派稽核的使用者")]

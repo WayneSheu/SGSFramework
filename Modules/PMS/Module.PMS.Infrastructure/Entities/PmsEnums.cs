@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using SGSFramework.Core.Abstractions.Statuses;
 
 namespace SGS.Modules.PMS.Infrastructure.Entities;
 
@@ -23,10 +24,17 @@ public enum ProjectStage
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("pms.project", "專案狀態")]
 public enum ProjectStatus
 {
+    [System.ComponentModel.DataAnnotations.Display(Name = "進行中")]
+    [StatusTone(StatusTones.Success)]
     Active = 0,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已結案")]
+    [StatusTone(StatusTones.Neutral)]
     Closed = 1,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已作廢")]
+    [StatusTone(StatusTones.Danger)]
     Voided = 2
 }
 
@@ -52,19 +60,33 @@ public enum GateKind
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("pms.gate", "卡控節點狀態")]
 public enum GateStatus
 {
+    [System.ComponentModel.DataAnnotations.Display(Name = "待放行")]
+    [StatusTone(StatusTones.Warning)]
     Pending = 0,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已放行")]
+    [StatusTone(StatusTones.Success)]
     Approved = 1,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已退回")]
+    [StatusTone(StatusTones.Danger)]
     Rejected = 2
 }
 
 /// <summary>專案代號保留狀態：核發後永不重用。</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("pms.projectCode", "專案代號狀態")]
 public enum ProjectCodeStatus
 {
+    [System.ComponentModel.DataAnnotations.Display(Name = "保留中")]
+    [StatusTone(StatusTones.Info)]
     Reserved = 0,
+    [System.ComponentModel.DataAnnotations.Display(Name = "使用中")]
+    [StatusTone(StatusTones.Success)]
     Active = 1,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已停用")]
+    [StatusTone(StatusTones.Neutral)]
     Retired = 2
 }
 

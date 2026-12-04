@@ -3,14 +3,20 @@ using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using SGSFramework.Core.Abstractions.Entities.AuditLogs;
 using SGSFramework.Core.Rules;
+using SGSFramework.Core.Abstractions.Statuses;
 
 namespace SGS.Modules.RUL.Infrastructure.Entities;
 
 /// <summary>規則生命週期：只有 Active 且在有效期間內的規則才會被引擎使用。</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("rul.rule", "規則狀態")]
 public enum RuleStatus : byte
 {
+    [System.ComponentModel.DataAnnotations.Display(Name = "啟用中")]
+    [StatusTone(StatusTones.Success)]
     Active = 0,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已停用")]
+    [StatusTone(StatusTones.Neutral)]
     Disabled = 1
 }
 
@@ -26,11 +32,20 @@ public enum RuleChangeType : byte
 
 /// <summary>變更申請狀態（Maker-Checker）。</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("rul.ruleChange", "規則異動申請狀態")]
 public enum RuleChangeStatus : byte
 {
+    [System.ComponentModel.DataAnnotations.Display(Name = "待審核")]
+    [StatusTone(StatusTones.Warning)]
     Pending = 0,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已核准")]
+    [StatusTone(StatusTones.Success)]
     Approved = 1,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已駁回")]
+    [StatusTone(StatusTones.Danger)]
     Rejected = 2,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已取消")]
+    [StatusTone(StatusTones.Neutral)]
     Cancelled = 3
 }
 

@@ -6,19 +6,20 @@ using Microsoft.EntityFrameworkCore;
 using SGS.Modules.HLT.Application.Services;
 using SGS.Modules.HLT.Infrastructure.Dbcontexts;
 using SGSFramework.Core.Abstractions.Attributes;
+using SGSFramework.Core.Health;
 
 namespace SGS.Modules.HLT.Controllers.V1;
 
 /// <summary>探針目前狀態</summary>
-public sealed record ProbeStateDto(string ProbeName, string Status, int ConsecutiveFailures, bool AlertSent,
+public sealed record ProbeStateDto(string ProbeName, HealthProbeStatus Status, int ConsecutiveFailures, bool AlertSent,
     DateTimeOffset LastChangedAtUtc, DateTimeOffset LastCheckedAtUtc, string? LastMessage);
 
 /// <summary>探針歷史紀錄</summary>
-public sealed record ProbeResultDto(long Id, string ProbeName, string Status, int DurationMs, string? Message, DateTimeOffset CheckedAtUtc);
+public sealed record ProbeResultDto(long Id, string ProbeName, HealthProbeStatus Status, int DurationMs, string? Message, DateTimeOffset CheckedAtUtc);
 
 /// <summary>歷史查詢條件（POST search，Request Body 傳遞）</summary>
 public sealed record ProbeHistoryQuery(string? ProbeName, DateTimeOffset? FromUtc, DateTimeOffset? ToUtc,
-    int? MinStatus, int Page = 1, int PageSize = 50);
+    HealthProbeStatus? MinStatus, int Page = 1, int PageSize = 50);
 
 public sealed record ProbeHistoryPage(int Total, int Page, int PageSize, IReadOnlyList<ProbeResultDto> Items);
 
@@ -26,7 +27,7 @@ public sealed record HealthRunDto(IReadOnlyList<ProbeRunResultDto> Results);
 
 public sealed record HealthPurgeDto(int PurgedRecords);
 
-public sealed record ProbeRunResultDto(string Name, string Status, int DurationMs, string? Message);
+public sealed record ProbeRunResultDto(string Name, HealthProbeStatus Status, int DurationMs, string? Message);
 
 /// <summary>
 /// 健康監控：檢視探針目前狀態與歷史、立即執行全部探針（供排程以系統帳號 scope: health.run 呼叫，亦開放具權限的管理者手動執行）。
@@ -40,8 +41,6 @@ public sealed record ProbeRunResultDto(string Name, string Status, int DurationM
 [Produces(MediaTypeNames.Application.Json)]
 public sealed class HealthController(HLTDbContext db, IHealthProbeRunner runner) : ControllerBase
 {
-    private static string Name(int s) => s switch { 0 => "Healthy", 1 => "Degraded", _ => "Unhealthy" };
-
     /// <summary>各探針目前狀態</summary>
     [HttpGet("status")]
     [Function("GetHealthStatus", "健康狀態", Icon = "fa-solid fa-heart-pulse", Order = 1, Description = "檢視各探針目前狀態與連續失敗次數", IsMenu = true, Path = "/sgs.modules.hlt/health")]
@@ -50,7 +49,7 @@ public sealed class HealthController(HLTDbContext db, IHealthProbeRunner runner)
     public async Task<IActionResult> GetStatus(CancellationToken cancellationToken = default)
     {
         var rows = await db.ProbeStates.AsNoTracking().OrderBy(s => s.ProbeName).ToListAsync(cancellationToken).ConfigureAwait(false);
-        return Ok(rows.Select(s => new ProbeStateDto(s.ProbeName, Name(s.Status), s.ConsecutiveFailures, s.AlertSent,
+        return Ok(rows.Select(s => new ProbeStateDto(s.ProbeName, s.Status, s.ConsecutiveFailures, s.AlertSent,
             s.LastChangedAtUtc, s.LastCheckedAtUtc, s.LastMessage)).ToList());
     }
 
@@ -76,7 +75,7 @@ public sealed class HealthController(HLTDbContext db, IHealthProbeRunner runner)
             .ToListAsync(cancellationToken).ConfigureAwait(false);
 
         return Ok(new ProbeHistoryPage(total, page, size,
-            rows.Select(r => new ProbeResultDto(r.Id, r.ProbeName, Name(r.Status), r.DurationMs, r.Message, r.CheckedAtUtc)).ToList()));
+            rows.Select(r => new ProbeResultDto(r.Id, r.ProbeName, r.Status, r.DurationMs, r.Message, r.CheckedAtUtc)).ToList()));
     }
 
     /// <summary>立即執行全部探針，寫入歷史並於狀態轉換時告警</summary>
@@ -88,7 +87,7 @@ public sealed class HealthController(HLTDbContext db, IHealthProbeRunner runner)
     public async Task<IActionResult> Run(CancellationToken cancellationToken = default)
     {
         var results = await runner.RunAsync(cancellationToken).ConfigureAwait(false);
-        return Ok(new HealthRunDto(results.Select(r => new ProbeRunResultDto(r.Name, Name(r.Status), r.DurationMs, r.Message)).ToList()));
+        return Ok(new HealthRunDto(results.Select(r => new ProbeRunResultDto(r.Name, r.Status, r.DurationMs, r.Message)).ToList()));
     }
 
     /// <summary>清除超過保留天數的健康歷史（供排程每日呼叫）</summary>

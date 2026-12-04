@@ -2,6 +2,7 @@ using Hangfire;
 using Microsoft.Extensions.Logging;
 using SGS.Modules.SCH.Application.Abstractions;
 using SGS.Modules.SCH.Application.Http;
+using SGSFramework.Core.Health;
 
 namespace SGS.Modules.SCH.Application.Jobs;
 
@@ -11,7 +12,7 @@ public sealed record HealthRunResult(IReadOnlyList<HealthRunProbe> Results);
 /// <summary>健康歷史清除結果（對應 HLT 模組 POST api/v1/health/purge 的回應）。</summary>
 public sealed record HealthPurgeResult(int PurgedRecords);
 
-public sealed record HealthRunProbe(string Name, string Status, int DurationMs, string? Message);
+public sealed record HealthRunProbe(string Name, HealthProbeStatus Status, int DurationMs, string? Message);
 
 /// <summary>
 /// 健康探針定期執行：以系統帳號 (scope: health.run) 呼叫 POST api/v1/health/run（端點由 SGS.Modules.HLT 外掛提供），
@@ -30,7 +31,7 @@ public sealed class HealthProbeJob(SchedulerApiClient apiClient, ILogger<HealthP
         var result = await apiClient.PostAsync<HealthRunResult>(
             "api/v1/health/run", null, TimeSpan.FromMinutes(2), cancellationToken).ConfigureAwait(false);
 
-        var bad = result.Results.Where(r => r.Status != "Healthy").Select(r => $"{r.Name}={r.Status}").ToList();
+        var bad = result.Results.Where(r => r.Status != HealthProbeStatus.Healthy).Select(r => $"{r.Name}={r.Status}").ToList();
         logger.LogInformation("[Scheduler] 健康探針檢查完成：{Total} 項，異常 {Bad} 項。", result.Results.Count, bad.Count);
 
         return $"共 {result.Results.Count} 項探針"

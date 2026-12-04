@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using Microsoft.EntityFrameworkCore;
+using SGSFramework.Core.Health;
 
 namespace SGS.Modules.HLT.Infrastructure.Entities;
 
@@ -14,7 +15,7 @@ public class ProbeResult
     public string ProbeName { get; set; } = string.Empty;
 
     [Comment("狀態：0=Healthy 1=Degraded 2=Unhealthy")]
-    public int Status { get; set; }
+    public HealthProbeStatus Status { get; set; }
 
     [Comment("執行耗時（毫秒）")]
     public int DurationMs { get; set; }
@@ -34,7 +35,7 @@ public class ProbeState
     public string ProbeName { get; set; } = string.Empty;
 
     [Comment("目前狀態：0=Healthy 1=Degraded 2=Unhealthy")]
-    public int Status { get; set; }
+    public HealthProbeStatus Status { get; set; }
 
     [Comment("連續非 Healthy 次數")]
     public int ConsecutiveFailures { get; set; }

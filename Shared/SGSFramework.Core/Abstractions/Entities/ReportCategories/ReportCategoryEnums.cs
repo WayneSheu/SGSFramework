@@ -1,3 +1,4 @@
+using SGSFramework.Core.Abstractions.Statuses;
 #nullable enable
 
 namespace SGSFramework.Core.Abstractions.Entities.ReportCategories
@@ -82,12 +83,23 @@ namespace SGSFramework.Core.Abstractions.Entities.ReportCategories
     /// <summary>
     /// 報告生命週期狀態
     /// </summary>
+    [StatusEnum("rpt.report", "報告生命週期狀態")]
     public enum ReportLifecycleStatus
     {
+        [System.ComponentModel.DataAnnotations.Display(Name = "草稿")]
+        [StatusTone(StatusTones.Neutral)]
         Draft = 0,
+        [System.ComponentModel.DataAnnotations.Display(Name = "審核中")]
+        [StatusTone(StatusTones.Warning)]
         InReview = 1,
+        [System.ComponentModel.DataAnnotations.Display(Name = "已審核")]
+        [StatusTone(StatusTones.Info)]
         Reviewed = 2,
+        [System.ComponentModel.DataAnnotations.Display(Name = "已發行")]
+        [StatusTone(StatusTones.Success)]
         Published = 3,
+        [System.ComponentModel.DataAnnotations.Display(Name = "已作廢")]
+        [StatusTone(StatusTones.Danger)]
         Voided = 4
     }
 }

@@ -1,3 +1,4 @@
+using SGSFramework.Core.Abstractions.Statuses;
 ﻿using SGSFramework.Core.Abstractions.Entities.ReportCategories;
 using SGSFramework.Core.Abstractions.Permissions.Entities;
 
@@ -133,7 +134,7 @@ public sealed record ReportCategoryGrantDto(
     DateTimeOffset EffectiveFrom,
     DateTimeOffset? EffectiveTo,
     string? Reason,
-    string Status,
+    ValidityStatus Status,
     string CreatedBy,
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset? RevokedAt,
@@ -178,7 +179,7 @@ public sealed record UserReportAccessSourceDto(
     Guid? TenantLabId,
     DateTimeOffset EffectiveFrom,
     DateTimeOffset? EffectiveTo,
-    string Status);
+    ValidityStatus Status);
 
 public sealed record CreateReportCategoryGrantRequest(
     GrantPrincipalType PrincipalType,
@@ -204,7 +205,7 @@ public sealed record SignerQualificationDto(
     DateTimeOffset ValidFrom,
     DateTimeOffset ValidTo,
     string? Remark,
-    string Status,
+    ValidityStatus Status,
     string CreatedBy,
     DateTimeOffset? RevokedAt,
     string? RevokedByName,

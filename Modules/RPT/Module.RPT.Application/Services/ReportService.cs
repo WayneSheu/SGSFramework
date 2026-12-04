@@ -488,7 +488,7 @@ public sealed class ReportService(
     private async Task<string?> SignAsync(Report report, Guid userId, DateTimeOffset now, CancellationToken cancellationToken)
     {
         var qualifications = await categoryService.ListQualificationsAsync(report.CategoryCode, userId, includeInactive: false, cancellationToken).ConfigureAwait(false);
-        var qualification = qualifications.FirstOrDefault(q => q.TenantLabId == report.TenantLabId && q.Status == LabAuditStatuses.Active);
+        var qualification = qualifications.FirstOrDefault(q => q.TenantLabId == report.TenantLabId && q.Status == SGSFramework.Core.Abstractions.Statuses.ValidityStatus.Active);
         if (qualification is null) return "不具此類別於本實驗室之有效簽署人資格。";
 
         var category = await FindCategoryAsync(report.CategoryCode, cancellationToken).ConfigureAwait(false);

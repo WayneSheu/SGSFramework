@@ -46,7 +46,7 @@ public sealed record ScheduledJobRunDto(
     int Attempt,
     string Trigger,
     string? TriggeredBy,
-    string Status,
+    ScheduledJobRunStatus Status,
     DateTimeOffset StartedAt,
     DateTimeOffset? FinishedAt,
     long? DurationMs,
@@ -118,12 +118,12 @@ public sealed class SchedulerController(IServiceProvider serviceProvider, SCHDbC
     [RequiresPermission("SCH.SCHEDULER.READ", "檢視排程作業")]
     [ProducesResponseType(typeof(IReadOnlyList<ScheduledJobRunDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetRuns(
-        [FromQuery] string? jobId = null, [FromQuery] string? status = null, [FromQuery] int take = 200,
+        [FromQuery] string? jobId = null, [FromQuery] ScheduledJobRunStatus? status = null, [FromQuery] int take = 200,
         CancellationToken cancellationToken = default)
     {
         var query = dbContext.Set<ScheduledJobRun>().AsNoTracking();
         if (!string.IsNullOrWhiteSpace(jobId)) query = query.Where(r => r.JobId == jobId);
-        if (!string.IsNullOrWhiteSpace(status)) query = query.Where(r => r.Status == status);
+        if (status is { } runStatus) query = query.Where(r => r.Status == runStatus);
 
         var runs = await query.OrderByDescending(r => r.StartedAt).Take(Math.Clamp(take, 1, 1000))
             .ToListAsync(cancellationToken).ConfigureAwait(false);

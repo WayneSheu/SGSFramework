@@ -1,3 +1,6 @@
+using System.ComponentModel.DataAnnotations;
+using System.Text.Json.Serialization;
+using SGSFramework.Core.Abstractions.Statuses;
 namespace SGSFramework.Core.Health;
 
 /// <summary>健康探針分類標籤（對應 /health/live、/health/ready、/health/startup 與管理端 deep 檢查）。</summary>
@@ -16,11 +19,21 @@ public static class HealthProbeTags
     public const string Deep = "deep";
 }
 
-/// <summary>探針結果狀態。</summary>
+/// <summary>探針結果狀態（API 以成員名稱字串傳遞；資料庫以數值儲存）。</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("core.healthProbe", "健康探針狀態", Description = "探針執行結果；Unhealthy 在非關鍵相依（FailureIsDegraded）時降級為 Degraded。")]
 public enum HealthProbeStatus
 {
+    [Display(Name = "正常", Description = "探針檢查通過。")]
+    [StatusTone(StatusTones.Success)]
     Healthy = 0,
+
+    [Display(Name = "降級", Description = "非關鍵相依異常或效能下降，服務仍可用。")]
+    [StatusTone(StatusTones.Warning)]
     Degraded = 1,
+
+    [Display(Name = "異常", Description = "關鍵相依失敗，服務可能無法正常運作。")]
+    [StatusTone(StatusTones.Danger)]
     Unhealthy = 2
 }
 

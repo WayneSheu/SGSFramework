@@ -21,8 +21,9 @@ namespace SGSFramework.Identity.DTOs
         public string? PrimaryLabCode { get; set; }
         public string? PrimaryLabName { get; set; }
 
-        /// <summary>帳號狀態（UserStatus 列舉名稱：Pending / Active / Disabled / Locked）</summary>
-        public string Status { get; set; } = string.Empty;
+        /// <summary>帳號狀態（<see cref="SGSFramework.Core.Abstractions.Entities.Identities.UserStatus"/>：Pending / Active / Disabled / Locked；狀態清單見 GET api/v1/statuses/core.user）</summary>
+        [System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter))]
+        public SGSFramework.Core.Abstractions.Entities.Identities.UserStatus Status { get; set; }
 
         /// <summary>是否因登入失敗過多而處於 Identity 鎖定期間</summary>
         public bool IsLockedOut { get; set; }

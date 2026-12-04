@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using SGSFramework.Core.Abstractions.Entities.AuditLogs;
+using SGSFramework.Core.Abstractions.Statuses;
 
 namespace SGS.Modules.PMS.Infrastructure.Entities;
 
@@ -17,12 +18,19 @@ public enum CoopKind
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("pms.coopItem", "甲方協力事項狀態")]
 public enum CoopStatus
 {
+    [System.ComponentModel.DataAnnotations.Display(Name = "待處理")]
+    [StatusTone(StatusTones.Warning)]
     Pending = 0,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已完成")]
+    [StatusTone(StatusTones.Success)]
     Completed = 1,
 
     /// <summary>甲方免除或乙方決定不需要（保留紀錄）。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "免除", Description = "甲方免除或乙方決定不需要（保留紀錄）。")]
+    [StatusTone(StatusTones.Neutral)]
     Waived = 2
 }
 
@@ -52,20 +60,31 @@ public enum ReviewOutcome
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("pms.acceptance", "驗收狀態")]
 public enum AcceptanceStatus
 {
+    [System.ComponentModel.DataAnnotations.Display(Name = "未交付")]
+    [StatusTone(StatusTones.Neutral)]
     NotDelivered = 0,
 
     /// <summary>已交付，等待甲方在擬制驗收期限內回覆。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "已交付", Description = "已交付，等待甲方在擬制驗收期限內回覆。")]
+    [StatusTone(StatusTones.Info)]
     Delivered = 1,
 
     /// <summary>甲方於期限內提出具體瑕疵清單，轉瑕疵處理。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "提出瑕疵", Description = "甲方於期限內提出具體瑕疵清單，轉瑕疵處理。")]
+    [StatusTone(StatusTones.Warning)]
     DefectsReported = 2,
 
     /// <summary>雙方簽認驗收完成（UAT 報告用印）。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "驗收完成", Description = "雙方簽認驗收完成（UAT 報告用印）。")]
+    [StatusTone(StatusTones.Success)]
     Accepted = 3,
 
     /// <summary>期限內未提瑕疵清單，依合約視為驗收通過（系統自動標記）。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "視為驗收通過", Description = "期限內未提瑕疵清單，依合約視為驗收通過（系統自動標記）。")]
+    [StatusTone(StatusTones.Success)]
     DeemedAccepted = 4
 }
 
@@ -93,11 +112,20 @@ public enum PaymentTrigger
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("pms.payment", "付款期程狀態")]
 public enum PaymentStatus
 {
+    [System.ComponentModel.DataAnnotations.Display(Name = "待達成")]
+    [StatusTone(StatusTones.Neutral)]
     Pending = 0,
+    [System.ComponentModel.DataAnnotations.Display(Name = "可開立發票")]
+    [StatusTone(StatusTones.Info)]
     Invoiceable = 1,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已開立發票")]
+    [StatusTone(StatusTones.Warning)]
     Invoiced = 2,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已收款")]
+    [StatusTone(StatusTones.Success)]
     Paid = 3
 }
 

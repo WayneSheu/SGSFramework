@@ -1,4 +1,5 @@
 using SGS.Modules.HLT.Infrastructure.Entities;
+using SGSFramework.Core.Health;
 
 namespace SGS.Modules.HLT.Application.Services;
 
@@ -12,10 +13,10 @@ public enum AlertAction { None, Raise, Remind, Recover }
 public static class ProbeTransitionEvaluator
 {
     public static (ProbeState State, AlertAction Action) Evaluate(
-        ProbeState? previous, string probeName, int status, string? message, int failureThreshold, DateTimeOffset now,
+        ProbeState? previous, string probeName, HealthProbeStatus status, string? message, int failureThreshold, DateTimeOffset now,
         TimeSpan? reminderInterval = null)
     {
-        var state = previous ?? new ProbeState { ProbeName = probeName, Status = 0, LastChangedAtUtc = now };
+        var state = previous ?? new ProbeState { ProbeName = probeName, Status = HealthProbeStatus.Healthy, LastChangedAtUtc = now };
         var action = AlertAction.None;
 
         if (state.Status != status) state.LastChangedAtUtc = now;
@@ -23,7 +24,7 @@ public static class ProbeTransitionEvaluator
         state.LastCheckedAtUtc = now;
         state.LastMessage = message is { Length: > 500 } ? message[..500] : message;
 
-        if (status == 0)
+        if (status == HealthProbeStatus.Healthy)
         {
             state.ConsecutiveFailures = 0;
             if (state.AlertSent)

@@ -5,17 +5,9 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using SGSFramework.Core.Abstractions.Adapters;
 using SGSFramework.Core.Abstractions.Entities.Identities;
+using SGSFramework.Core.Abstractions.Statuses;
 
 namespace SGSFramework.AuthTokenBucket.Services;
-
-/// <summary>稽核指派狀態</summary>
-public static class LabAuditStatuses
-{
-    public const string Upcoming = "upcoming";
-    public const string Active = "active";
-    public const string Expired = "expired";
-    public const string Revoked = "revoked";
-}
 
 /// <summary>
 /// 稽核指派：指定使用者於起訖期間內對某區域實驗室執行稽核職責。
@@ -30,7 +22,7 @@ public static class LabAuditStatuses
 /// <param name="EffectiveFrom">生效起始時間（含）</param>
 /// <param name="EffectiveTo">生效迄止時間（含）</param>
 /// <param name="Reason">稽核原因 / 稽核案號</param>
-/// <param name="Status">狀態：upcoming / active / expired / revoked（見 <see cref="LabAuditStatuses"/>），僅依時間與撤銷狀態計算，不含暫停生效</param>
+/// <param name="Status">狀態（<see cref="LabAuditStatus"/>）：Upcoming / Active / Expired / Revoked，僅依時間與撤銷狀態計算，不含暫停生效（暫停生效請見 AuditRoleMissing）</param>
 /// <param name="AssignedByName">指派人員名稱</param>
 /// <param name="CreatedAt">指派（建立）時間</param>
 /// <param name="RevokedAt">撤銷時間；未撤銷為 null</param>
@@ -54,7 +46,7 @@ public sealed record LabAuditAssignmentDto(
     DateTimeOffset EffectiveFrom,
     DateTimeOffset EffectiveTo,
     string Reason,
-    string Status,
+    LabAuditStatus Status,
     string? AssignedByName,
     DateTimeOffset CreatedAt,
     DateTimeOffset? RevokedAt,
@@ -142,10 +134,13 @@ public sealed record LabAuditSearchRequest
     public string? Keyword { get; init; }
 
     /// <summary>
-    /// 狀態：active（稽核中）/ expiring（即將到期）/ upcoming（尚未開始）/ suspended（暫停生效）/ expired / revoked；null＝全部。
-    /// 其中 active、upcoming 不含暫停生效者。
+    /// 狀態（<see cref="LabAuditStatus"/>）：Active（稽核中）/ Upcoming（尚未開始）/ Suspended（暫停生效）/ Expired / Revoked；null＝全部。
+    /// 其中 Active、Upcoming 不含暫停生效者。可用狀態清單見 GET api/v1/statuses/org.labAudit。
     /// </summary>
-    public string? Status { get; init; }
+    public LabAuditStatus? Status { get; init; }
+
+    /// <summary>true＝只列「即將到期」：稽核中（不含暫停生效）且 7 天內到期；可與 Status 並用（取交集）</summary>
+    public bool ExpiringSoon { get; init; }
 
     /// <summary>期間條件：overlap（與區間重疊，預設）/ within（完全落在區間內）/ start（起日在區間內）</summary>
     public string? RangeMode { get; init; }
@@ -336,7 +331,7 @@ public sealed class LabAuditService(
             query = mode == "within" ? query.Where(a => a.EffectiveTo < t) : query.Where(a => a.EffectiveFrom < t);
         }
 
-        query = ApplyStatus(query, holders, request.Status, now);
+        query = ApplyStatus(query, holders, request.Status, request.ExpiringSoon, now);
 
         var total = await query.CountAsync(cancellationToken).ConfigureAwait(false);
 
@@ -370,40 +365,44 @@ public sealed class LabAuditService(
         text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
 
     /// <summary>
-    /// 套用狀態篩選。原始狀態（時間＋撤銷）：active / upcoming / expired / revoked；
-    /// 暫停生效 = 原始狀態為 active 或 upcoming，且稽核員已無稽核角色；active / upcoming 只含未暫停者。
+    /// 套用狀態篩選。原始狀態（時間＋撤銷）：Active / Upcoming / Expired / Revoked；
+    /// 暫停生效 = 原始狀態為 Active 或 Upcoming，且稽核員已無稽核角色；Active / Upcoming 只含未暫停者。
+    /// expiringSoon 另外限定「稽核中且 7 天內到期」。
     /// </summary>
     private static IQueryable<LabAuditAssignment> ApplyStatus(
-        IQueryable<LabAuditAssignment> query, IQueryable<Guid> holders, string? status, DateTimeOffset now)
+        IQueryable<LabAuditAssignment> query, IQueryable<Guid> holders, LabAuditStatus? status, bool expiringSoon, DateTimeOffset now)
     {
-        var soon = now.AddDays(ExpiringDays);
-        return status?.Trim().ToLowerInvariant() switch
+        query = status switch
         {
-            "active" => query.Where(a => a.RevokedAt == null && a.EffectiveFrom <= now && a.EffectiveTo >= now && holders.Contains(a.UserId)),
-            "expiring" => query.Where(a => a.RevokedAt == null && a.EffectiveFrom <= now && a.EffectiveTo >= now && a.EffectiveTo <= soon && holders.Contains(a.UserId)),
-            "upcoming" => query.Where(a => a.RevokedAt == null && a.EffectiveFrom > now && holders.Contains(a.UserId)),
-            "suspended" => query.Where(a => a.RevokedAt == null && a.EffectiveTo >= now && !holders.Contains(a.UserId)),
-            "expired" => query.Where(a => a.RevokedAt == null && a.EffectiveTo < now),
-            "revoked" => query.Where(a => a.RevokedAt != null),
+            LabAuditStatus.Active => query.Where(a => a.RevokedAt == null && a.EffectiveFrom <= now && a.EffectiveTo >= now && holders.Contains(a.UserId)),
+            LabAuditStatus.Upcoming => query.Where(a => a.RevokedAt == null && a.EffectiveFrom > now && holders.Contains(a.UserId)),
+            LabAuditStatus.Suspended => query.Where(a => a.RevokedAt == null && a.EffectiveTo >= now && !holders.Contains(a.UserId)),
+            LabAuditStatus.Expired => query.Where(a => a.RevokedAt == null && a.EffectiveTo < now),
+            LabAuditStatus.Revoked => query.Where(a => a.RevokedAt != null),
             _ => query
         };
+
+        if (!expiringSoon) return query;
+
+        var soon = now.AddDays(ExpiringDays);
+        return query.Where(a => a.RevokedAt == null && a.EffectiveFrom <= now && a.EffectiveTo >= now && a.EffectiveTo <= soon && holders.Contains(a.UserId));
     }
 
     private static async Task<LabAuditStatusCounts> BuildCountsAsync(
         IQueryable<LabAuditAssignment> scope, IQueryable<Guid> holders, DateTimeOffset now, CancellationToken cancellationToken)
     {
         // DbContext 不可並行：逐一計數（皆為單純 COUNT，範圍已受索引欄位限制）
-        async Task<int> CountAsync(string? status) =>
-            await ApplyStatus(scope, holders, status, now).CountAsync(cancellationToken).ConfigureAwait(false);
+        async Task<int> CountAsync(LabAuditStatus? status, bool expiringSoon = false) =>
+            await ApplyStatus(scope, holders, status, expiringSoon, now).CountAsync(cancellationToken).ConfigureAwait(false);
 
         return new LabAuditStatusCounts(
             await CountAsync(null).ConfigureAwait(false),
-            await CountAsync("active").ConfigureAwait(false),
-            await CountAsync("expiring").ConfigureAwait(false),
-            await CountAsync("upcoming").ConfigureAwait(false),
-            await CountAsync("suspended").ConfigureAwait(false),
-            await CountAsync("expired").ConfigureAwait(false),
-            await CountAsync("revoked").ConfigureAwait(false));
+            await CountAsync(LabAuditStatus.Active).ConfigureAwait(false),
+            await CountAsync(null, expiringSoon: true).ConfigureAwait(false),
+            await CountAsync(LabAuditStatus.Upcoming).ConfigureAwait(false),
+            await CountAsync(LabAuditStatus.Suspended).ConfigureAwait(false),
+            await CountAsync(LabAuditStatus.Expired).ConfigureAwait(false),
+            await CountAsync(LabAuditStatus.Revoked).ConfigureAwait(false));
     }
 
     public async Task<IReadOnlyList<AuditorCandidateDto>> GetAuditorCandidatesAsync(CancellationToken cancellationToken = default)
@@ -971,10 +970,10 @@ public sealed class LabAuditService(
         return items.Select(a =>
         {
             users.TryGetValue(a.UserId, out var u);
-            var status = a.RevokedAt is not null ? LabAuditStatuses.Revoked
-                : a.EffectiveTo < now ? LabAuditStatuses.Expired
-                : a.EffectiveFrom > now ? LabAuditStatuses.Upcoming
-                : LabAuditStatuses.Active;
+            var status = a.RevokedAt is not null ? LabAuditStatus.Revoked
+                : a.EffectiveTo < now ? LabAuditStatus.Expired
+                : a.EffectiveFrom > now ? LabAuditStatus.Upcoming
+                : LabAuditStatus.Active;
             var lab = labs[a.TenantLabId];
             return new LabAuditAssignmentDto(
                 a.Id, a.UserId.ToString(), u?.UserName ?? string.Empty, u?.FullName ?? string.Empty,

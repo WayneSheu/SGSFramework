@@ -1,3 +1,6 @@
+using SGSFramework.Core.Abstractions.Statuses;
+using System.Text.Json.Serialization;
+using System.ComponentModel.DataAnnotations;
 using Microsoft.EntityFrameworkCore;
 using SGSFramework.Core.Abstractions.Entities.AuditLogs;
 using System;
@@ -86,7 +89,7 @@ namespace SGS.Modules.SCH.Infrastructure.Entities
 
         [DisplayName("執行狀態")]
         [Comment("執行狀態：Running / Succeeded / Failed / Retrying")]
-        public string Status { get; set; } = ScheduledJobRunStatuses.Running;
+        public ScheduledJobRunStatus Status { get; set; } = ScheduledJobRunStatus.Running;
 
         [DisplayName("開始時間")]
         [Comment("開始時間")]
@@ -115,14 +118,27 @@ namespace SGS.Modules.SCH.Infrastructure.Entities
         public const string Manual = "Manual";
     }
 
-    public static class ScheduledJobRunStatuses
+    /// <summary>排程執行狀態（API 以成員名稱字串傳遞；資料庫以同名字串儲存）</summary>
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    [StatusEnum("sch.jobRun", "排程執行狀態", Description = "每次嘗試一筆；失敗但會重試者為 Retrying，最終失敗為 Failed。")]
+    public enum ScheduledJobRunStatus
     {
-        public const string Running = "Running";
-        public const string Succeeded = "Succeeded";
-        public const string Failed = "Failed";
+        [Display(Name = "執行中")]
+        [StatusTone(StatusTones.Info)]
+        Running = 1,
+
+        [Display(Name = "成功")]
+        [StatusTone(StatusTones.Success)]
+        Succeeded = 2,
+
+        [Display(Name = "失敗")]
+        [StatusTone(StatusTones.Danger)]
+        Failed = 3,
 
         /// <summary>本次嘗試失敗，已排定重試</summary>
-        public const string Retrying = "Retrying";
+        [Display(Name = "等待重試", Description = "本次嘗試失敗，已排定重試。")]
+        [StatusTone(StatusTones.Warning)]
+        Retrying = 4
     }
 
 }

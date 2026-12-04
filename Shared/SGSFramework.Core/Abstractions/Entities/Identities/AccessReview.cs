@@ -2,6 +2,7 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using System;
 using System.ComponentModel;
+using SGSFramework.Core.Abstractions.Statuses;
 
 namespace SGSFramework.Core.Abstractions.Entities.Identities
 {
@@ -59,11 +60,16 @@ namespace SGSFramework.Core.Abstractions.Entities.Identities
     /// <summary>
     /// 定期權限覆核活動狀態
     /// </summary>
+    [StatusEnum("core.accessReview", "權限覆核活動狀態")]
     public enum AccessReviewCampaignStatus
     {
         /// <summary>覆核中</summary>  
+        [System.ComponentModel.DataAnnotations.Display(Name = "覆核中", Description = "覆核中")]
+        [StatusTone(StatusTones.Info)]
         Open = 0,
         /// <summary>覆核結束</summary>  
+        [System.ComponentModel.DataAnnotations.Display(Name = "已結束", Description = "覆核結束")]
+        [StatusTone(StatusTones.Neutral)]
         Closed = 1
     }
 

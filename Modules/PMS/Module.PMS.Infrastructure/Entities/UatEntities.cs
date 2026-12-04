@@ -2,21 +2,31 @@ using System.ComponentModel;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using SGSFramework.Core.Abstractions.Entities.AuditLogs;
+using SGSFramework.Core.Abstractions.Statuses;
 
 namespace SGS.Modules.PMS.Infrastructure.Entities;
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("pms.uat", "驗收測試狀態")]
 public enum UatStatus
 {
     /// <summary>待客戶驗收簽核。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "待簽核", Description = "待客戶驗收簽核。")]
+    [StatusTone(StatusTones.Warning)]
     PendingSign = 0,
 
     /// <summary>客戶驗收通過。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "驗收通過", Description = "客戶驗收通過。")]
+    [StatusTone(StatusTones.Success)]
     Accepted = 1,
 
     /// <summary>客戶驗收不通過（修復後以新版本重新驗收）。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "驗收不通過", Description = "客戶驗收不通過（修復後以新版本重新驗收）。")]
+    [StatusTone(StatusTones.Danger)]
     Rejected = 2,
 
+    [System.ComponentModel.DataAnnotations.Display(Name = "已取消")]
+    [StatusTone(StatusTones.Neutral)]
     Cancelled = 3
 }
 

@@ -37,7 +37,7 @@ public sealed class ScheduledJobRunConfiguration : IEntityTypeConfiguration<Sche
         builder.Property(x => x.HangfireJobId).HasMaxLength(50).IsRequired();
         builder.Property(x => x.Trigger).HasMaxLength(20).IsRequired();
         builder.Property(x => x.TriggeredBy).HasMaxLength(256);
-        builder.Property(x => x.Status).HasMaxLength(20).IsRequired();
+        builder.Property(x => x.Status).HasConversion<string>().HasMaxLength(20).IsRequired();
         builder.Property(x => x.Message).HasMaxLength(2000);
         builder.Property(x => x.ServerName).HasMaxLength(200);
         builder.HasIndex(x => new { x.JobId, x.StartedAt });

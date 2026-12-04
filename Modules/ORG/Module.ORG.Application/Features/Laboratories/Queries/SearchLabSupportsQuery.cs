@@ -1,38 +1,65 @@
+using System.ComponentModel.DataAnnotations;
+using System.Reflection;
+using System.Text.Json.Serialization;
 using MediatR;
 using Microsoft.EntityFrameworkCore;
 using SGS.Modules.ORG.Infrastructure.Dbcontexts;
 using SGSFramework.Core.Abstractions.DbContexts;
 using SGSFramework.Core.Abstractions.Entities.Identities;
+using SGSFramework.Core.Abstractions.Statuses;
 using SGSFramework.Core.Paginations;
 using SGSFramework.Core.Results;
 
 namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
 {
     /// <summary>
-    /// 實驗室支援狀態（由後端依現在時間與有效期間計算，前端直接顯示）
+    /// 實驗室支援狀態（由後端依現在時間與有效期間計算，前端直接顯示；API 以成員名稱字串傳遞）
     /// </summary>
-    public static class LabSupportStatus
+    [JsonConverter(typeof(JsonStringEnumConverter))]
+    [StatusEnum("org.labSupport", "實驗室支援狀態", Description = "由後端依現在時間與有效期間計算；Active 才可進入支援實驗室。")]
+    public enum LabSupportStatus
     {
-        public const string Active = "Active";
-        public const string Upcoming = "Upcoming";
-        public const string Expired = "Expired";
-        public const string Revoked = "Revoked";
+        [Display(Name = "支援中", Description = "已生效且尚未到期，人員可切換進入支援實驗室。")]
+        [StatusTone(StatusTones.Success)]
+        Active = 1,
 
+        [Display(Name = "尚未開始", Description = "已建立，但支援起日尚未到，目前還不能進入支援實驗室。")]
+        [StatusTone(StatusTones.Info)]
+        Upcoming = 2,
+
+        [Display(Name = "已到期", Description = "支援迄日已過，已自動失效。")]
+        [StatusTone(StatusTones.Neutral)]
+        Expired = 3,
+
+        [Display(Name = "已撤銷", Description = "已由管理者撤銷，立即失效。")]
+        [StatusTone(StatusTones.Danger)]
+        Revoked = 4
+    }
+
+    /// <summary>實驗室支援規則常數</summary>
+    public static class LabSupportRules
+    {
         /// <summary>「即將到期」：支援中且迄日在此天數內（統計與篩選共用）</summary>
         public const int ExpiringSoonDays = 7;
+    }
 
+    /// <summary>實驗室支援狀態清單（由 <see cref="LabSupportStatus"/> 的 [Display] 組成；通用清單見 GET api/v1/statuses/org.labSupport）</summary>
+    public static class LabSupportStatuses
+    {
         /// <summary>全部狀態（固定順序：支援中、尚未開始、已到期、已撤銷）</summary>
         public static IReadOnlyList<LabSupportStatusOption> All { get; } =
-        [
-            new(Active, "支援中", "已生效且尚未到期，人員可切換進入支援實驗室。", true),
-            new(Upcoming, "尚未開始", "已建立，但支援起日尚未到，目前還不能進入支援實驗室。", false),
-            new(Expired, "已到期", "支援迄日已過，已自動失效。", false),
-            new(Revoked, "已撤銷", "已由管理者撤銷，立即失效。", false)
-        ];
+            Enum.GetValues<LabSupportStatus>()
+                .OrderBy(s => (int)s)
+                .Select(s =>
+                {
+                    var display = typeof(LabSupportStatus).GetField(s.ToString())!.GetCustomAttribute<DisplayAttribute>();
+                    return new LabSupportStatusOption(s.ToString(), display?.GetName() ?? s.ToString(), display?.GetDescription() ?? string.Empty, s == LabSupportStatus.Active);
+                })
+                .ToList();
 
-        /// <summary>代碼對應的顯示名稱；未知代碼原樣回傳</summary>
-        public static string Label(string status) =>
-            All.FirstOrDefault(o => string.Equals(o.Value, status, StringComparison.OrdinalIgnoreCase))?.Label ?? status;
+        /// <summary>狀態對應的顯示名稱</summary>
+        public static string Label(LabSupportStatus status) =>
+            All.FirstOrDefault(o => o.Value == status.ToString())?.Label ?? status.ToString();
     }
 
     /// <summary>實驗室支援狀態選項（供下拉與標籤顯示）</summary>
@@ -59,9 +86,9 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
         public int? LabCategoryId { get; init; }
         /// <summary>歸屬類別；null＝全部</summary>
         public LabAssignmentType? AssignmentType { get; init; }
-        /// <summary>狀態（LabSupportStatus）；null/空白＝全部</summary>
-        public string? Status { get; init; }
-        /// <summary>true＝只列「即將到期」：支援中且迄日在 LabSupportStatus.ExpiringSoonDays 天內（可與 Status 並用）</summary>
+        /// <summary>狀態（LabSupportStatus：Active / Upcoming / Expired / Revoked）；null＝全部</summary>
+        public LabSupportStatus? Status { get; init; }
+        /// <summary>true＝只列「即將到期」：支援中且迄日在 LabSupportRules.ExpiringSoonDays 天內（可與 Status 並用）</summary>
         public bool ExpiringSoon { get; init; }
         /// <summary>期間起（含）：與歸屬有效期間有交集者</summary>
         public DateTime? DateFrom { get; init; }
@@ -101,8 +128,8 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
         public DateTimeOffset? ExpiryDate { get; init; }
         public bool IsActive { get; init; }
         public LabAssignmentType AssignmentType { get; init; }
-        /// <summary>LabSupportStatus：Active / Upcoming / Expired / Revoked</summary>
-        public string Status { get; init; } = LabSupportStatus.Active;
+        /// <summary>狀態：Active / Upcoming / Expired / Revoked（見 <see cref="LabSupportStatus"/>）</summary>
+        public LabSupportStatus Status { get; init; } = LabSupportStatus.Active;
     }
 
     public sealed record SearchLabSupportsQuery(LabSupportSearchRequest Request)
@@ -122,7 +149,7 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
         public int Upcoming { get; init; }
         public int Expired { get; init; }
         public int Revoked { get; init; }
-        public int ExpiringSoonDays { get; init; } = LabSupportStatus.ExpiringSoonDays;
+        public int ExpiringSoonDays { get; init; } = LabSupportRules.ExpiringSoonDays;
     }
 
     public sealed class SearchLabSupportsQueryHandler
@@ -164,7 +191,7 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
         {
             var now = _clock.GetUtcNow();
             var all = await LoadFilteredAsync(query.Request, applyStatus: false, now, cancellationToken);
-            var soonUntil = now.AddDays(LabSupportStatus.ExpiringSoonDays);
+            var soonUntil = now.AddDays(LabSupportRules.ExpiringSoonDays);
 
             return Result.Success(new LabSupportSummaryDto
             {
@@ -175,7 +202,7 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
                 Upcoming = all.Count(i => i.Status == LabSupportStatus.Upcoming),
                 Expired = all.Count(i => i.Status == LabSupportStatus.Expired),
                 Revoked = all.Count(i => i.Status == LabSupportStatus.Revoked),
-                ExpiringSoonDays = LabSupportStatus.ExpiringSoonDays
+                ExpiringSoonDays = LabSupportRules.ExpiringSoonDays
             });
         }
 
@@ -212,7 +239,7 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
             }
 
             // 狀態（與 UserLabMapping.IsValidAt 同一判斷：生效日起、失效時間止）
-            switch (applyStatus ? req.Status?.Trim() : null)
+            switch (applyStatus ? req.Status : null)
             {
                 case LabSupportStatus.Revoked:
                     mappings = mappings.Where(m => !m.IsActive);
@@ -231,7 +258,7 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
 
             if (applyStatus && req.ExpiringSoon)
             {
-                var soonUntil = now.AddDays(LabSupportStatus.ExpiringSoonDays);
+                var soonUntil = now.AddDays(LabSupportRules.ExpiringSoonDays);
                 mappings = mappings.Where(m => m.IsActive && m.EffectiveDate <= now
                     && m.ExpiryDate != null && m.ExpiryDate >= now && m.ExpiryDate <= soonUntil);
             }
@@ -328,7 +355,7 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
         private static bool Has(string? source, string keyword) =>
             source != null && source.Contains(keyword, StringComparison.OrdinalIgnoreCase);
 
-        private static string ResolveStatus(bool isActive, DateTimeOffset effective, DateTimeOffset? expiry, DateTimeOffset now)
+        private static LabSupportStatus ResolveStatus(bool isActive, DateTimeOffset effective, DateTimeOffset? expiry, DateTimeOffset now)
         {
             if (!isActive) return LabSupportStatus.Revoked;
             if (effective > now) return LabSupportStatus.Upcoming;

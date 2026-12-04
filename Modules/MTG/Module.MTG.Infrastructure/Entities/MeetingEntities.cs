@@ -3,24 +3,38 @@ using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using SGSFramework.Core.Abstractions.Attributes;
 using SGSFramework.Core.Abstractions.Entities.AuditLogs;
+using SGSFramework.Core.Abstractions.Statuses;
 
 namespace SGS.Modules.MTG.Infrastructure.Entities;
 
 /// <summary>會議處理狀態（API 一律以字串傳遞，與 MAN 模組一致）。</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("mtg.meeting", "會議狀態")]
 public enum MeetingStatus
 {
     /// <summary>草稿：尚無逐字稿。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "草稿", Description = "草稿：尚無逐字稿。")]
+    [StatusTone(StatusTones.Neutral)]
     Draft = 0,
     /// <summary>逐字稿已就緒，可產生紀要。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "逐字稿就緒", Description = "逐字稿已就緒，可產生紀要。")]
+    [StatusTone(StatusTones.Info)]
     TranscriptReady = 1,
     /// <summary>紀要產生中（佇列或模型處理）。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "紀要產生中", Description = "紀要產生中（佇列或模型處理）。")]
+    [StatusTone(StatusTones.Info)]
     Summarizing = 2,
     /// <summary>音檔轉錄中（佇列或轉錄服務處理）。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "轉錄中", Description = "音檔轉錄中（佇列或轉錄服務處理）。")]
+    [StatusTone(StatusTones.Info)]
     Transcribing = 4,
     /// <summary>已產生紀要。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "已完成", Description = "已產生紀要。")]
+    [StatusTone(StatusTones.Success)]
     Done = 3,
     /// <summary>處理失敗，可重新產生。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "處理失敗", Description = "處理失敗，可重新產生。")]
+    [StatusTone(StatusTones.Danger)]
     Failed = 9
 }
 
@@ -131,17 +145,28 @@ public class TranscriptSegment
 
 /// <summary>音檔轉錄狀態。</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("mtg.audio", "會議錄音狀態")]
 public enum AudioStatus
 {
     /// <summary>已上傳，排隊等待轉錄。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "排隊中", Description = "已上傳，排隊等待轉錄。")]
+    [StatusTone(StatusTones.Info)]
     Queued = 0,
     /// <summary>轉錄中。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "轉錄中", Description = "轉錄中。")]
+    [StatusTone(StatusTones.Info)]
     Transcribing = 1,
     /// <summary>已轉錄。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "已轉錄", Description = "已轉錄。")]
+    [StatusTone(StatusTones.Success)]
     Transcribed = 2,
     /// <summary>錄音已依保存期限刪除（逐字稿保留）；無法下載或重新轉錄。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "已過保存期限", Description = "錄音已依保存期限刪除（逐字稿保留）；無法下載或重新轉錄。")]
+    [StatusTone(StatusTones.Neutral)]
     Expired = 3,
     /// <summary>轉錄失敗，可重新轉錄。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "轉錄失敗", Description = "轉錄失敗，可重新轉錄。")]
+    [StatusTone(StatusTones.Danger)]
     Failed = 9
 }
 
@@ -363,11 +388,20 @@ public class GlossaryEntry : IAuditable
 
 /// <summary>待辦事項狀態。</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("mtg.actionItem", "會議待辦狀態")]
 public enum ActionItemStatus
 {
+    [System.ComponentModel.DataAnnotations.Display(Name = "未處理")]
+    [StatusTone(StatusTones.Info)]
     Open = 0,
+    [System.ComponentModel.DataAnnotations.Display(Name = "進行中")]
+    [StatusTone(StatusTones.Warning)]
     InProgress = 1,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已完成")]
+    [StatusTone(StatusTones.Success)]
     Done = 2,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已取消")]
+    [StatusTone(StatusTones.Neutral)]
     Cancelled = 3
 }
 

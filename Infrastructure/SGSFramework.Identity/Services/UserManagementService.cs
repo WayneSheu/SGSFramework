@@ -156,7 +156,7 @@ public class UserManagementService<TUser, TRole, TKey> : IUserManagementService<
                     PrimaryLabId = primaryOrg?.TenantLabId,
                     PrimaryLabCode = primaryOrg?.Code,
                     PrimaryLabName = primaryOrg?.Name,
-                    Status = user.Status.ToString(),
+                    Status = user.Status,
 
                     IsLockedOut = isLockedOut,
                     LastLoginAt = user.LastLoginAt,
@@ -269,7 +269,7 @@ public class UserManagementService<TUser, TRole, TKey> : IUserManagementService<
                     PrimaryLabId = primaryOrg?.TenantLabId,
                     PrimaryLabCode = primaryOrg?.Code,
                     PrimaryLabName = primaryOrg?.Name,
-                    Status = u.Status.ToString(),
+                    Status = u.Status,
                     IsLockedOut = isLockedOut,
                     LastLoginAt = u.LastLoginAt,
                     Roles = roles.ToList()

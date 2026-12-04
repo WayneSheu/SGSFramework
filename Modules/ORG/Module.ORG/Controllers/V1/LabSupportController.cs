@@ -71,7 +71,7 @@ public class LabSupportController : ApiControllerBase
     [EndpointSummary("查詢實驗室支援狀態")]
     [EndpointDescription("回傳狀態代碼（Active / Upcoming / Expired / Revoked）、顯示名稱與說明。代碼即「分頁查詢實驗室支援」搜尋條件 Status 的值；狀態由後端依現在時間與有效期間計算。")]
     [ProducesResponseType(typeof(Result<IReadOnlyList<LabSupportStatusOption>>), StatusCodes.Status200OK)]
-    public IActionResult Statuses() => HandleResult(Result.Success(LabSupportStatus.All));
+    public IActionResult Statuses() => HandleResult(Result.Success(LabSupportStatuses.All));
 
     /// <summary>搜尋可指派支援的人員（姓名或員工編號關鍵字）</summary>
     [HttpGet("candidates")]

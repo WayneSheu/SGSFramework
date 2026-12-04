@@ -1,4 +1,5 @@
-﻿using System.Security.Claims;
+﻿using SGSFramework.Core.Abstractions.Statuses;
+using System.Security.Claims;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Microsoft.AspNetCore.Http;
@@ -665,7 +666,7 @@ public sealed partial class ReportCategoryManagementService(
                         StatusOf(g.RevokedAt, g.EffectiveFrom, g.EffectiveTo, now)))
                     .ToList();
 
-                var live = active && labHandles ? sources.Where(s => s.Status == "active").ToList() : [];
+                var live = active && labHandles ? sources.Where(s => s.Status == ValidityStatus.Active).ToList() : [];
                 var effective = live.Aggregate(ReportActions.None, (acc, s) => acc | s.Actions);
                 var qualification = labQualifications
                     .Where(q => string.Equals(q.CategoryCode, code, StringComparison.OrdinalIgnoreCase))
@@ -1186,11 +1187,11 @@ public sealed partial class ReportCategoryManagementService(
         return names;
     }
 
-    private static string StatusOf(DateTimeOffset? revokedAt, DateTimeOffset from, DateTimeOffset? to, DateTimeOffset now) =>
-        revokedAt is not null ? LabAuditStatuses.Revoked
-        : to.HasValue && to.Value < now ? LabAuditStatuses.Expired
-        : from > now ? LabAuditStatuses.Upcoming
-        : LabAuditStatuses.Active;
+    private static ValidityStatus StatusOf(DateTimeOffset? revokedAt, DateTimeOffset from, DateTimeOffset? to, DateTimeOffset now) =>
+        revokedAt is not null ? ValidityStatus.Revoked
+        : to.HasValue && to.Value < now ? ValidityStatus.Expired
+        : from > now ? ValidityStatus.Upcoming
+        : ValidityStatus.Active;
 
     private static ReportCategoryDto ToDto(ReportCategory c, IReadOnlyList<Guid> labIds, bool canManage) => new(
         c.Id, c.Code, c.Name, c.Description, c.DefaultConfidentiality, c.RegulationTags, c.DisplayOrder, c.IsActive,

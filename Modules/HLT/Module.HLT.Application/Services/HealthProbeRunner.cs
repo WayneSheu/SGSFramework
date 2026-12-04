@@ -12,7 +12,7 @@ using SGSFramework.Core.Health;
 namespace SGS.Modules.HLT.Application.Services;
 
 /// <summary>單一探針本次執行結果（Message 僅含摘要，不含例外細節）。</summary>
-public sealed record ProbeRunResult(string Name, int Status, int DurationMs, string? Message, AlertAction Action);
+public sealed record ProbeRunResult(string Name, HealthProbeStatus Status, int DurationMs, string? Message, AlertAction Action);
 
 public interface IHealthProbeRunner
 {
@@ -90,8 +90,8 @@ public sealed class HealthProbeRunner(
     private async Task<ProbeRunResult> ExecuteAsync(IHealthProbe probe, int timeoutSeconds, CancellationToken ct)
     {
         var start = time.GetTimestamp();
-        var failure = probe.FailureIsDegraded ? (int)HealthProbeStatus.Degraded : (int)HealthProbeStatus.Unhealthy;
-        int status;
+        var failure = probe.FailureIsDegraded ? HealthProbeStatus.Degraded : HealthProbeStatus.Unhealthy;
+        HealthProbeStatus status;
         string? message = null;
 
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -99,7 +99,7 @@ public sealed class HealthProbeRunner(
         try
         {
             var r = await probe.CheckAsync(cts.Token).ConfigureAwait(false);
-            status = r.Status == HealthProbeStatus.Unhealthy ? failure : (int)r.Status;
+            status = r.Status == HealthProbeStatus.Unhealthy ? failure : r.Status;
             message = r.Description;
         }
         catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -122,7 +122,7 @@ public sealed class HealthProbeRunner(
     {
         var dispatcher = services.GetService<IAlertDispatcherService>();
         var raise = r.Action != AlertAction.Recover;
-        var statusText = r.Status == 2 ? "Unhealthy" : "Degraded";
+        var statusText = r.Status == HealthProbeStatus.Unhealthy ? "Unhealthy" : "Degraded";
         var detail = r.Message is null ? "" : "：" + r.Message;
         var text = r.Action switch
         {

@@ -2,14 +2,20 @@ using System.ComponentModel;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using SGSFramework.Core.Abstractions.Entities.AuditLogs;
+using SGSFramework.Core.Abstractions.Statuses;
 
 namespace SGS.Modules.MAN.Infrastructure.Entities;
 
 /// <summary>操作手冊主題狀態：草稿（可含 AI 草稿）、已發布（Tooltip 才會對全站生效）。</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("man.manualTopic", "使用手冊主題狀態")]
 public enum ManualTopicStatus : byte
 {
+    [System.ComponentModel.DataAnnotations.Display(Name = "草稿")]
+    [StatusTone(StatusTones.Neutral)]
     Draft = 0,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已發布")]
+    [StatusTone(StatusTones.Success)]
     Published = 1
 }
 
@@ -69,11 +75,20 @@ public class ManualTopic : IAuditable
 
 /// <summary>AI 生成作業狀態。</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("man.generationJob", "手冊產生工作狀態")]
 public enum GenerationJobStatus : byte
 {
+    [System.ComponentModel.DataAnnotations.Display(Name = "等待中")]
+    [StatusTone(StatusTones.Info)]
     Pending = 0,
+    [System.ComponentModel.DataAnnotations.Display(Name = "執行中")]
+    [StatusTone(StatusTones.Info)]
     Running = 1,
+    [System.ComponentModel.DataAnnotations.Display(Name = "成功")]
+    [StatusTone(StatusTones.Success)]
     Succeeded = 2,
+    [System.ComponentModel.DataAnnotations.Display(Name = "失敗")]
+    [StatusTone(StatusTones.Danger)]
     Failed = 3
 }
 

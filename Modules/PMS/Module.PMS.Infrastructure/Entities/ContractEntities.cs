@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using SGSFramework.Core.Abstractions.Entities.AuditLogs;
+using SGSFramework.Core.Abstractions.Statuses;
 
 namespace SGS.Modules.PMS.Infrastructure.Entities;
 
@@ -36,18 +37,41 @@ public enum ContractIndustry
 
 /// <summary>合約狀態：報價評估→審約→談判→待核決→履約中→已驗收→保固中→已結案；另有流標、取消、終止。</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("pms.contract", "合約狀態")]
 public enum ContractStatus
 {
+    [System.ComponentModel.DataAnnotations.Display(Name = "報價中")]
+    [StatusTone(StatusTones.Info)]
     Quoting = 0,
+    [System.ComponentModel.DataAnnotations.Display(Name = "審閱中")]
+    [StatusTone(StatusTones.Info)]
     Reviewing = 1,
+    [System.ComponentModel.DataAnnotations.Display(Name = "議約中")]
+    [StatusTone(StatusTones.Info)]
     Negotiating = 2,
+    [System.ComponentModel.DataAnnotations.Display(Name = "待核准")]
+    [StatusTone(StatusTones.Warning)]
     PendingApproval = 3,
+    [System.ComponentModel.DataAnnotations.Display(Name = "履約中")]
+    [StatusTone(StatusTones.Success)]
     Active = 4,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已驗收")]
+    [StatusTone(StatusTones.Success)]
     Accepted = 5,
+    [System.ComponentModel.DataAnnotations.Display(Name = "保固中")]
+    [StatusTone(StatusTones.Success)]
     Warranty = 6,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已結案")]
+    [StatusTone(StatusTones.Neutral)]
     Closed = 7,
+    [System.ComponentModel.DataAnnotations.Display(Name = "未得標")]
+    [StatusTone(StatusTones.Neutral)]
     Lost = 8,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已取消")]
+    [StatusTone(StatusTones.Neutral)]
     Cancelled = 9,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已終止")]
+    [StatusTone(StatusTones.Danger)]
     Terminated = 10
 }
 

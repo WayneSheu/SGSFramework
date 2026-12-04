@@ -1,4 +1,5 @@
 using System.Text.Json.Serialization;
+using SGSFramework.Core.Abstractions.Statuses;
 
 namespace SGS.Modules.QTN.Infrastructure.Entities;
 
@@ -38,11 +39,20 @@ public enum ProjectCategory : byte
 
 /// <summary>商機狀態。</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("qtn.opportunity", "商機狀態")]
 public enum OpportunityStatus : byte
 {
+    [System.ComponentModel.DataAnnotations.Display(Name = "進行中")]
+    [StatusTone(StatusTones.Info)]
     Open = 0,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已得標")]
+    [StatusTone(StatusTones.Success)]
     Won = 1,
+    [System.ComponentModel.DataAnnotations.Display(Name = "未得標")]
+    [StatusTone(StatusTones.Neutral)]
     Lost = 2,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已取消")]
+    [StatusTone(StatusTones.Neutral)]
     Cancelled = 3
 }
 
@@ -75,24 +85,43 @@ public enum WbsPhase : byte
 
 /// <summary>報價版本狀態機（SOP 6.1 quote_versions.status，另含對外發出與成交結果）。</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("qtn.quote", "報價單狀態")]
 public enum QuoteStatus : byte
 {
+    [System.ComponentModel.DataAnnotations.Display(Name = "草稿")]
+    [StatusTone(StatusTones.Neutral)]
     Draft = 0,
+    [System.ComponentModel.DataAnnotations.Display(Name = "待審批")]
+    [StatusTone(StatusTones.Warning)]
     PendingApproval = 1,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已核准")]
+    [StatusTone(StatusTones.Success)]
     Approved = 2,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已駁回")]
+    [StatusTone(StatusTones.Danger)]
     Rejected = 3,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已被取代")]
+    [StatusTone(StatusTones.Neutral)]
     Superseded = 4,
 
     /// <summary>已對外發出（報價有效期起算）。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "已發出", Description = "已對外發出（報價有效期起算）。")]
+    [StatusTone(StatusTones.Info)]
     Issued = 5,
 
     /// <summary>客戶簽約（得標）。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "已得標", Description = "客戶簽約（得標）。")]
+    [StatusTone(StatusTones.Success)]
     Won = 6,
 
     /// <summary>未得標。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "未得標", Description = "未得標。")]
+    [StatusTone(StatusTones.Neutral)]
     Lost = 7,
 
     /// <summary>逾報價有效期未成交。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "已逾期", Description = "逾報價有效期未成交。")]
+    [StatusTone(StatusTones.Neutral)]
     Expired = 8
 }
 
@@ -198,30 +227,46 @@ public enum ChangeRequester : byte
 
 /// <summary>CR 變更評估單狀態。</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("qtn.changeAssessment", "變更評估狀態")]
 public enum ChangeAssessmentStatus : byte
 {
     /// <summary>評估中（3 個工作日內完成）。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "評估中", Description = "評估中（3 個工作日內完成）。")]
+    [StatusTone(StatusTones.Info)]
     Assessing = 0,
 
     /// <summary>已評估並衍生 CR 報價版本，待內部審批與客戶簽署。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "已評估", Description = "已評估並衍生 CR 報價版本，待內部審批與客戶簽署。")]
+    [StatusTone(StatusTones.Warning)]
     Assessed = 1,
 
     /// <summary>客戶已書面簽署追加費用，可排入開發排程。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "客戶已簽署", Description = "客戶已書面簽署追加費用，可排入開發排程。")]
+    [StatusTone(StatusTones.Success)]
     CustomerSigned = 2,
 
+    [System.ComponentModel.DataAnnotations.Display(Name = "已取消")]
+    [StatusTone(StatusTones.Neutral)]
     Cancelled = 3
 }
 
 /// <summary>結案復盤狀態（SOP 第七章）。</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("qtn.varianceReview", "工時偏差檢討狀態")]
 public enum VarianceReviewStatus : byte
 {
     /// <summary>待填實際工時（結案後 14 個工作日內）。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "待填實際工時", Description = "待填實際工時（結案後 14 個工作日內）。")]
+    [StatusTone(StatusTones.Warning)]
     Open = 0,
 
     /// <summary>已產出偏差報告，有超標項目待復盤會議。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "待復盤", Description = "已產出偏差報告，有超標項目待復盤會議。")]
+    [StatusTone(StatusTones.Warning)]
     PendingRetrospective = 1,
 
     /// <summary>已完成（超標項目皆已記錄原因並校準模組庫）。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "已完成", Description = "已完成（超標項目皆已記錄原因並校準模組庫）。")]
+    [StatusTone(StatusTones.Success)]
     Closed = 2
 }
