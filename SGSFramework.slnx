@@ -32,6 +32,11 @@
     <Project Path="Modules/ORG/Module.ORG/SGS.Modules.ORG.csproj" />
     <Project Path="SGS.Modules.ORG.Contracts/SGS.Modules.ORG.Contracts.csproj" Id="cd6b1c20-9e54-4299-aafb-b905813a2788" />
   </Folder>
+  <Folder Name="/Modules/EXM/">
+    <Project Path="Modules/EXM/Example/Module.Example.Application/SGS.Modules.Example.Application.csproj" Id="ff39cec2-a111-4b3e-8929-33e029e5284c" />
+    <Project Path="Modules/EXM/Example/Module.Example.Infrastructure/SGS.Modules.Example.Infrastructure.csproj" Id="ce9c4b3a-5361-49fd-9fd5-eba5f906aa20" />
+    <Project Path="Modules/EXM/Example/Module.Example/SGS.Modules.Example.csproj" Id="b73fe1dc-5d30-4be4-a8ac-5ac821da13aa" />
+  </Folder>
   <Folder Name="/Modules/FMS/">
     <Project Path="Modules/FMS/Module.FMS.Application/SGS.Modules.FMS.Application.csproj" />
     <Project Path="Modules/FMS/Module.FMS.Infrastructure/SGS.Modules.FMS.Infrastructure.csproj" />
@@ -76,6 +81,10 @@
     <Project Path="Modules/LOG/Module.LOG.Application/SGS.Modules.LOG.Application.csproj" />
     <Project Path="Modules/LOG/Module.LOG.Infrastructure/SGS.Modules.LOG.Infrastructure.csproj" />
     <Project Path="Modules/LOG/Module.LOG/SGS.Modules.LOG.csproj" />
+    <Project Path="Modules/PUR/PUR/Module.PUR.Application/SGS.Modules.PUR.Application.csproj" Id="d59cc907-55a0-45e8-a926-022488f31f55" />
+    <Project Path="Modules/PUR/PUR/Module.PUR.Infrastructure/SGS.Modules.PUR.Infrastructure.csproj" Id="688a383c-57b9-431d-890c-fa6b3d75c252" />
+    <Project Path="Modules/PUR/PUR/Module.PUR.Tests/SGS.Modules.PUR.Tests.csproj" Id="887e3413-2354-49d1-89c4-c7964ed2c274" />
+    <Project Path="Modules/PUR/PUR/Module.PUR/SGS.Modules.PUR.csproj" Id="56ebf062-ca5e-4cb2-a1bf-92a579e37d62" />
   </Folder>
   <Folder Name="/Modules/RPT/">
     <Project Path="Modules/RPT/Module.RPT.Application/SGS.Modules.RPT.Application.csproj" />
@@ -91,12 +100,6 @@
     <Project Path="Modules/MTG/Module.MTG.Application/SGS.Modules.MTG.Application.csproj" />
     <Project Path="Modules/MTG/Module.MTG.Infrastructure/SGS.Modules.MTG.Infrastructure.csproj" />
     <Project Path="Modules/MTG/Module.MTG/SGS.Modules.MTG.csproj" />
-  </Folder>
-  <Folder Name="/Modules/XXX1/">
-    <Project Path="Modules/XXX1/Module.XXX1.Application/SGS.Modules.XXX1.Application.csproj" Id="2f8e29cc-0d56-4828-a3b8-885ce6c02c86" />
-    <Project Path="Modules/XXX1/Module.XXX1.Infrastructure/SGS.Modules.XXX1.Infrastructure.csproj" Id="85320342-c071-4413-b74f-cee1ec09922a" />
-    <Project Path="Modules/XXX1/Module.XXX1.Tests/SGS.Modules.XXX1.Tests.csproj" Id="71079507-eb57-4313-9a73-46f65ff20b6b" />
-    <Project Path="Modules/XXX1/Module.XXX1/SGS.Modules.XXX1.csproj" Id="ab250028-568d-473a-b442-02eb0685a2e7" />
   </Folder>
   <Folder Name="/Shared/">
     <Project Path="Shared/SGSFramework.Core/SGSFramework.Core.csproj" />
@@ -178,6 +181,7 @@
     <File Path="Templates/SgsModule/Module.MODCODE/Initializer/ModuleModPascalInitializer.cs" />
   </Folder>
   <Folder Name="/Tests/">
+    <Project Path="Modules/EXM/Example/Module.Example.Tests/SGS.Modules.Example.Tests.csproj" Id="e845a01b-939c-425d-891d-c1f3e788b19a" />
     <Project Path="Tests/PhysLIMS.Health.Tests/PhysLIMS.Health.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.CAL.Tests/SGS.Modules.CAL.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.FMS.Tests/SGS.Modules.FMS.Tests.csproj" />

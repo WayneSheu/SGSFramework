@@ -1,0 +1,6 @@
+  <Folder Name="/Modules/Example/">
+    <Project Path="Modules/Example/Module.Example.Application/SGS.Modules.Example.Application.csproj" />
+    <Project Path="Modules/Example/Module.Example.Infrastructure/SGS.Modules.Example.Infrastructure.csproj" />
+    <Project Path="Modules/Example/Module.Example/SGS.Modules.Example.csproj" />
+    <Project Path="Modules/Example/Module.Example.Tests/SGS.Modules.Example.Tests.csproj" />
+  </Folder>

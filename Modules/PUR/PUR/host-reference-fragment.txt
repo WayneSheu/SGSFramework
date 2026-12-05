@@ -1,0 +1,10 @@
+<!-- 加入 Host\PhysLIMS.API\PhysLIMS.API.csproj 的 <ItemGroup>（與 ORG、RPT、FMS、PMS... 等模組並列）-->
+<ProjectReference Include="..\..\Modules\PUR\Module.PUR\SGS.Modules.PUR.csproj" />
+
+<!--
+  為什麼要由 Host 參考模組主專案：
+  1. 建置 / 偵錯 PhysLIMS.API 時會連帶建置模組，模組主專案建置後會把 SGS.Modules.PUR*.dll 複製到 Host 的 plugins 目錄。
+  2. 模組使用的第三方套件（如 MediatR、Hangfire）不能放進 plugins（會被當成主模組驗證簽章而隔離），
+     透過 Host 的專案參考，這些套件會輸出到 Host 主程式目錄。
+  路徑以 PhysLIMS.API.csproj 所在位置（Host\PhysLIMS.API）為準；模組不在 Modules\PUR 時請自行調整。
+-->

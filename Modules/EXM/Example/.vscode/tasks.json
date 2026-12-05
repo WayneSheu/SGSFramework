@@ -1,0 +1,35 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "build Example",
+      "command": "dotnet",
+      "type": "process",
+      "args": [ "build", "${workspaceFolder}/Module.Example/SGS.Modules.Example.csproj", "-c", "Release" ],
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "test Example",
+      "command": "dotnet",
+      "type": "process",
+      "args": [ "test", "${workspaceFolder}/Module.Example.Tests/SGS.Modules.Example.Tests.csproj" ],
+      "group": "test",
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "ef migrations add (Example)",
+      "command": "dotnet",
+      "type": "process",
+      "args": [
+        "ef", "migrations", "add", "${input:migrationName}",
+        "--project", "${workspaceFolder}/Module.Example.Infrastructure",
+        "--output-dir", "Migrations"
+      ],
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    { "id": "migrationName", "type": "promptString", "description": "Migration 名稱（例如 ExampleDB_Initial）" }
+  ]
+}
