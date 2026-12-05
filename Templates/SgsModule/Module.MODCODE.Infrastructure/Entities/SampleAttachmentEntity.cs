@@ -78,6 +78,17 @@ public class SampleAttachmentEntity : IAuditable, ISoftDeletable
     {
     }
 
+    /// <summary>軟刪除：標記刪除者與時間（時間由呼叫端以 TimeProvider 提供）；重複呼叫不改變首次刪除資訊。</summary>
+    public void MarkDeleted(string deletedBy, DateTimeOffset nowUtc)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(deletedBy);
+        if (IsDeleted) return;
+
+        IsDeleted = true;
+        DeletedBy = deletedBy;
+        DeletedOnUtc = nowUtc;
+    }
+
     /// <summary>工廠方法：以 FMS 上傳結果建立附件紀錄。</summary>
     public static SampleAttachmentEntity Create(
         int sampleId, Guid fileId, string originalFileName, string contentType, long fileSize, string sha256)

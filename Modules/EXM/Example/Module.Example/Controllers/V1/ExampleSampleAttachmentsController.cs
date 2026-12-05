@@ -24,7 +24,7 @@ namespace SGS.Modules.Example.Controllers.V1
     [Authorize]
     [ApiVersion("1")]
     [Route("api/v{version:apiVersion}/example/samples/{sampleId:int}/attachments")]
-    [ControllerTitle("API範例 範例附件", Icon = "fa-solid fa-paperclip", Order = 2, Description = "範例附件的列表、上傳與下載")]
+    [ControllerTitle("API範例 範例附件", Icon = "fa-solid fa-paperclip", Order = 2, Description = "範例附件的列表、上傳、下載與刪除")]
     [RequiresPermission("Example.SAMPLE.READ")]
     [Produces(MediaTypeNames.Application.Json)]
     public sealed class ExampleSampleAttachmentsController(IMediator mediator) : ApiControllerBase
@@ -116,6 +116,20 @@ namespace SGS.Modules.Example.Controllers.V1
             {
                 return StatusCode(499);
             }
+        }
+
+        /// <summary>刪除範例附件（軟刪除；FMS 檔案虛擬刪除，保留期滿後清除）</summary>
+        [HttpDelete("{attachmentId:guid}")]
+        [Function("DeleteSampleAttachment", "刪除範例附件", Icon = "fa-solid fa-trash", Order = 4, Description = "軟刪除附件並通知 FMS 刪除檔案")]
+        [RequiresPermission("Example.SAMPLE.DELETE_ATTACHMENT", "刪除範例附件", ActionCategory.Critical)]
+        [EndpointSummary("刪除範例附件")]
+        [ProducesResponseType(StatusCodes.Status204NoContent)]
+        [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+        public async Task<IActionResult> DeleteAttachment(
+            [FromRoute] int sampleId, [FromRoute] Guid attachmentId, CancellationToken cancellationToken)
+        {
+            var result = await mediator.Send(new DeleteSampleAttachmentCommand(sampleId, attachmentId, CurrentUserId), cancellationToken).ConfigureAwait(false);
+            return result.IsSuccess ? NoContent() : HandleResult(result);
         }
 
         /// <summary>下載範例附件原檔（FMS 記憶體內串流解密）</summary>

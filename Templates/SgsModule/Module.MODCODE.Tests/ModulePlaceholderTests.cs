@@ -147,6 +147,20 @@ public class SampleAttachmentTests
         noName.Should().Throw<ArgumentException>();
     }
 
+    [Fact]
+    public void Attachment_MarkDeleted_SetsFields_AndIsIdempotent()
+    {
+        var entity = SampleAttachmentEntity.Create(1, Guid.NewGuid(), "a.pdf", "application/pdf", 1, new string('a', 64));
+        var first = new DateTimeOffset(2026, 12, 5, 0, 0, 0, TimeSpan.Zero);
+
+        entity.MarkDeleted("first", first);
+        entity.MarkDeleted("second", first.AddDays(1));
+
+        entity.IsDeleted.Should().BeTrue();
+        entity.DeletedBy.Should().Be("first");
+        entity.DeletedOnUtc.Should().Be(first);
+    }
+
     [Theory]
     [InlineData(0, 20)]
     [InlineData(1, 0)]

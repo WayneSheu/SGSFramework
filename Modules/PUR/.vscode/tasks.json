@@ -1,0 +1,35 @@
+{
+  "version": "2.0.0",
+  "tasks": [
+    {
+      "label": "build PUR",
+      "command": "dotnet",
+      "type": "process",
+      "args": [ "build", "${workspaceFolder}/Module.PUR/SGS.Modules.PUR.csproj", "-c", "Release" ],
+      "group": { "kind": "build", "isDefault": true },
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "test PUR",
+      "command": "dotnet",
+      "type": "process",
+      "args": [ "test", "${workspaceFolder}/Module.PUR.Tests/SGS.Modules.PUR.Tests.csproj" ],
+      "group": "test",
+      "problemMatcher": "$msCompile"
+    },
+    {
+      "label": "ef migrations add (PUR)",
+      "command": "dotnet",
+      "type": "process",
+      "args": [
+        "ef", "migrations", "add", "${input:migrationName}",
+        "--project", "${workspaceFolder}/Module.PUR.Infrastructure",
+        "--output-dir", "Migrations"
+      ],
+      "problemMatcher": []
+    }
+  ],
+  "inputs": [
+    { "id": "migrationName", "type": "promptString", "description": "Migration 名稱（例如 PURDB_Initial）" }
+  ]
+}
