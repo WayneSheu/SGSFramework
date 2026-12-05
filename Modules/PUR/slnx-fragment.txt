@@ -1,6 +1,0 @@
-  <Folder Name="/Modules/PUR/">
-    <Project Path="Modules/PUR/Module.PUR.Application/SGS.Modules.PUR.Application.csproj" />
-    <Project Path="Modules/PUR/Module.PUR.Infrastructure/SGS.Modules.PUR.Infrastructure.csproj" />
-    <Project Path="Modules/PUR/Module.PUR/SGS.Modules.PUR.csproj" />
-    <Project Path="Modules/PUR/Module.PUR.Tests/SGS.Modules.PUR.Tests.csproj" />
-  </Folder>
