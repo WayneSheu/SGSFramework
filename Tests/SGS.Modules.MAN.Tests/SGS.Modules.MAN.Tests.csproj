@@ -18,6 +18,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\Modules\MAN\Module.MAN.Application\SGS.Modules.MAN.Application.csproj" />
+    <ProjectReference Include="..\SGS.Modules.MTG.Tests\SGS.Modules.MTG.Tests.csproj" />
   </ItemGroup>
 
 </Project>
