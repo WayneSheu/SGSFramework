@@ -20,6 +20,8 @@ public class MODCODEDbContext : BaseDbContext<MODCODEDbContext>
 
     public DbSet<SampleEntity> Samples { get; set; } = null!;
 
+    public DbSet<SampleAttachmentEntity> SampleAttachments { get; set; } = null!;
+
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)
     {
         ArgumentNullException.ThrowIfNull(optionsBuilder);

@@ -2,6 +2,8 @@ using FluentAssertions;
 using SGS.Modules.MODCODE.Application.Features.Samples.Commands;
 using SGS.Modules.MODCODE.Application.Features.Samples.Dtos;
 using SGS.Modules.MODCODE.Infrastructure.Entities;
+using SGSFramework.Core.Errors;
+using SGSFramework.Core.FileManagement;
 using System.ComponentModel.DataAnnotations;
 using Xunit;
 
@@ -114,5 +116,60 @@ public class SampleValidationTests
     public void SearchRequest_Defaults_AreValid()
     {
         Validate(new SampleSearchRequest()).Should().BeEmpty();
+    }
+}
+
+public class SampleAttachmentTests
+{
+    [Fact]
+    public void Create_TrimsFileName_AndAssignsNewId()
+    {
+        var fileId = Guid.NewGuid();
+
+        var entity = SampleAttachmentEntity.Create(1, fileId, "  報告.pdf ", "application/pdf", 1024, new string('a', 64));
+
+        entity.Id.Should().NotBe(Guid.Empty);
+        entity.SampleId.Should().Be(1);
+        entity.FileId.Should().Be(fileId);
+        entity.OriginalFileName.Should().Be("報告.pdf");
+        entity.IsDeleted.Should().BeFalse();
+    }
+
+    [Fact]
+    public void Create_RequiresSampleAndFile()
+    {
+        var noSample = () => SampleAttachmentEntity.Create(0, Guid.NewGuid(), "a.pdf", "application/pdf", 1, "x");
+        var noFile = () => SampleAttachmentEntity.Create(1, Guid.Empty, "a.pdf", "application/pdf", 1, "x");
+        var noName = () => SampleAttachmentEntity.Create(1, Guid.NewGuid(), " ", "application/pdf", 1, "x");
+
+        noSample.Should().Throw<ArgumentOutOfRangeException>();
+        noFile.Should().Throw<ArgumentException>();
+        noName.Should().Throw<ArgumentException>();
+    }
+
+    [Theory]
+    [InlineData(0, 20)]
+    [InlineData(1, 0)]
+    [InlineData(1, 201)]
+    public void AttachmentSearchRequest_OutOfRangePaging_Fails(int pageIndex, int pageSize)
+    {
+        var model = new SampleAttachmentSearchRequest { PageIndex = pageIndex, PageSize = pageSize };
+        var results = new List<ValidationResult>();
+
+        Validator.TryValidateObject(model, new ValidationContext(model), results, validateAllProperties: true)
+            .Should().BeFalse();
+    }
+
+    [Theory]
+    [InlineData(503, ErrorType.DependencyFailure)]
+    [InlineData(403, ErrorType.Forbidden)]
+    [InlineData(413, ErrorType.Validation)]
+    [InlineData(415, ErrorType.Validation)]
+    [InlineData(400, ErrorType.Validation)]
+    public void MapRejected_MapsFmsStatusToErrorType(int statusCode, ErrorType expected)
+    {
+        var error = UploadSampleAttachmentCommandHandler.MapRejected(new FileRejectedException("rejected", statusCode));
+
+        error.Type.Should().Be(expected);
     }
 }

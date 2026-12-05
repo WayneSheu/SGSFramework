@@ -32,7 +32,7 @@ public sealed class ModPascalSampleController(IMediator mediator) : ApiControlle
 {
     /// <summary>分頁查詢範例資料</summary>
     [HttpPost("search")]
-    [Function("SearchSamples", "查詢範例", Icon = "fa-solid fa-magnifying-glass", Order = 1, Description = "分頁查詢範例資料")]
+    [Function("SearchSamples", "查詢範例", Icon = "fa-solid fa-magnifying-glass", Order = 1, Description = "分頁查詢範例資料", IsMenu = true, Path = "/sgs.modules.modlower/samples")]
     [RequiresPermission("MODCODE.SAMPLE.READ", "查詢範例", ActionCategory.Basic)]
     [EndpointSummary("分頁查詢範例")]
     [ProducesResponseType(typeof(PagedResult<SampleDto>), StatusCodes.Status200OK)]
