@@ -207,7 +207,7 @@ public class StorageInfrastructureTests
     public void Factory_does_not_build_drivers_until_used()
     {
         // 未啟用（組態留白）時，注入 IFileManagementService 的服務（例如 RPT）仍須可建構
-        var options = Options.Create(new FileManagementOptions
+        var options = new TestOptionsMonitor<FileManagementOptions>(new FileManagementOptions
         {
             Enabled = false,
             Targets = { [StorageTarget.LocalPrivate] = new StorageTargetOptions { RootPath = "" } }

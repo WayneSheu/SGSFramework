@@ -27,6 +27,12 @@ namespace SGS.Modules.FMS.Infrastructure.Dbcontexts
 
         public DbSet<FileAccessLog> FileAccessLogs { get; set; } = null!;
 
+        public DbSet<FileSetting> FileSettings { get; set; } = null!;
+
+        public DbSet<FileFolder> FileFolders { get; set; } = null!;
+
+        public DbSet<FileSettingChangeLog> FileSettingChangeLogs { get; set; } = null!;
+
         #endregion
 
         protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)

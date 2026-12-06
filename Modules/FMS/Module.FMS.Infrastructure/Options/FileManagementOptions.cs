@@ -47,6 +47,16 @@ public sealed class FileManagementOptions
 
     public FilePurgeOptions Purge { get; set; } = new();
 
+    /// <summary>
+    /// 機密等級政策（Key = 公開 / 內部 / 機密 / 極機密）。未設定的等級採用內建預設
+    /// （<see cref="FileClassifications.DefaultPolicy"/>），請以 <see cref="PolicyOf"/> 取得生效政策。
+    /// </summary>
+    public Dictionary<FileClassification, ClassificationPolicyOptions> Classifications { get; set; } = [];
+
+    /// <summary>取得某機密等級的生效政策（未設定時用內建預設）</summary>
+    public FileClassificationPolicy PolicyOf(FileClassification level) =>
+        Classifications.TryGetValue(level, out var p) ? new FileClassificationPolicy(p.Encrypt, p.Mask, p.Watermark) : FileClassifications.DefaultPolicy(level);
+
     /// <summary>未設定 AllowedExtensions 時的內建白名單（不含 SVG / HTML / 可執行檔 / 壓縮檔）</summary>
     public static readonly string[] DefaultAllowedExtensions =
     [
@@ -158,6 +168,30 @@ public sealed class FileCategoryOptions
     /// <summary>瀏覽器 / CDN 快取秒數；地端機密資源一律為 private 快取</summary>
     [Range(0, 31536000)]
     public int CacheMaxAgeSeconds { get; set; } = 86400;
+
+    /// <summary>
+    /// 上傳未指定機密等級時採用的預設等級；null 時沿用舊行為推導：加密分類為「內部」、不加密分類（公開資源）為「公開」，
+    /// 使既有未加密分類（例如公開圖片）在導入機密等級後行為不變。請以 <see cref="EffectiveDefaultClassification"/> 取得生效值。
+    /// </summary>
+    public FileClassification? DefaultClassification { get; set; }
+
+    public FileClassification EffectiveDefaultClassification => DefaultClassification ?? (Encrypt ? FileClassification.Internal : FileClassification.Public);
+
+    /// <summary>此分類允許的最低機密等級（上傳時指定的等級不可低於它）；例如合約分類可設為「機密」</summary>
+    public FileClassification MinClassification { get; set; } = FileClassification.Public;
+}
+
+/// <summary>某機密等級的資安處理政策（區段 FileManagement:Classifications:{Level}）</summary>
+public sealed class ClassificationPolicyOptions
+{
+    /// <summary>儲存加密（AES-256-GCM）；與分類的加密設定取聯集</summary>
+    public bool Encrypt { get; set; } = true;
+
+    /// <summary>遮蔽檔名 / 不提供縮圖 / 稽核明細不記錄原檔名（通用端點）</summary>
+    public bool Mask { get; set; }
+
+    /// <summary>通用端點不提供原檔下載，僅能經 /view 取得動態浮水印內容</summary>
+    public bool Watermark { get; set; }
 }
 
 /// <summary>上傳（區段 FileManagement:Upload）：無本機暫存，需完整內容的格式於記憶體緩衝並限制併發</summary>

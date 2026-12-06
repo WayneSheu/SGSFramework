@@ -16,6 +16,9 @@ public static class ServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
 
+        // 宣告本模組擁有的檔案分類（FMS 併入組態，不在「檔案管理配置」頁維護）
+        services.AddSingleton<SGSFramework.Core.FileManagement.IFileCategoryContributor, RPTFileCategories>();
+
         services.AddScoped<IReportAccessGuard, ReportAccessGuard>();
         services.AddScoped<ReportAccessLogger>();
         // 框架報表下載（ReportEngine 基底控制器）亦寫入同一份不可竄改的存取紀錄

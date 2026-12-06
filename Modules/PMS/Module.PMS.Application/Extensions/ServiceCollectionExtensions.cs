@@ -13,6 +13,9 @@ public static class ServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
 
+        // 宣告本模組擁有的檔案分類（FMS 併入組態，不在「檔案管理配置」頁維護）
+        services.AddSingleton<SGSFramework.Core.FileManagement.IFileCategoryContributor, PMSFileCategories>();
+
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<ProjectService>();
         // IFileManagementService 由 Core 預設（NullFileManagementService，503）或 FMS 外掛提供

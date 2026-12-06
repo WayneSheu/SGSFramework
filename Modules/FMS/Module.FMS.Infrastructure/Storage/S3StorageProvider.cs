@@ -168,7 +168,11 @@ public sealed class S3StorageProvider : IStorageProvider, IDisposable
             BucketName = containerName,
             Key = fileKey,
             Verb = HttpVerb.GET,
-            Expires = DateTime.UtcNow.Add(expiry)
+            Expires = DateTime.UtcNow.Add(expiry),
+            // SDK 預設簽出 https；自訂端點（本機 / 內網）為 http 時須沿用，否則網址無法連線
+            Protocol = _options.ServiceUrl is { } serviceUrl && serviceUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                ? Protocol.HTTP
+                : Protocol.HTTPS
         };
         if (!string.IsNullOrWhiteSpace(downloadFileName))
             request.ResponseHeaderOverrides.ContentDisposition = $"attachment; filename*=UTF-8''{Uri.EscapeDataString(downloadFileName)}";
@@ -196,6 +200,31 @@ public sealed class S3StorageProvider : IStorageProvider, IDisposable
 
         await _client.DeleteObjectAsync(containerName, fileKey, cancellationToken).ConfigureAwait(false);
         return true;
+    }
+
+    public async IAsyncEnumerable<StorageObjectInfo> ListAsync(string containerName, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        string? token = null;
+        do
+        {
+            ListObjectsV2Response page;
+            try
+            {
+                page = await _client.ListObjectsV2Async(new ListObjectsV2Request { BucketName = containerName, ContinuationToken = token }, cancellationToken).ConfigureAwait(false);
+            }
+            catch (AmazonS3Exception ex) when (ex.StatusCode == HttpStatusCode.NotFound)
+            {
+                yield break;
+            }
+
+            foreach (var o in page.S3Objects ?? [])
+            {
+                yield return new StorageObjectInfo(o.Key, o.Size ?? 0, new DateTimeOffset(DateTime.SpecifyKind(o.LastModified ?? DateTime.UtcNow, DateTimeKind.Utc)));
+            }
+
+            token = page.IsTruncated == true ? page.NextContinuationToken : null;
+        }
+        while (token is not null);
     }
 
     public void Dispose() => _client.Dispose();

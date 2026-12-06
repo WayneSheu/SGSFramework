@@ -110,6 +110,61 @@ namespace SGS.Modules.FMS.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SGS.Modules.FMS.Infrastructure.Entities.FileFolder", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasComment("識別主鍵");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset")
+                        .HasComment("建立時間");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)")
+                        .HasComment("建立人員");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasComment("目錄名稱（不含路徑分隔字元）");
+
+                    b.Property<Guid?>("ParentId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasComment("上層目錄；根目錄為 null");
+
+                    b.Property<string>("Path")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasComment("完整路徑（以 / 串接各層名稱），用於子樹查詢與唯一性；改名時連同子孫一併更新");
+
+                    b.Property<DateTimeOffset?>("UpdatedAtUtc")
+                        .HasColumnType("datetimeoffset")
+                        .HasComment("最後異動時間");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)")
+                        .HasComment("最後異動人員");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ParentId");
+
+                    b.HasIndex("Path")
+                        .IsUnique();
+
+                    b.ToTable("FileFolders", "fms", t =>
+                        {
+                            t.HasComment("虛擬檔案目錄：資料庫中的樹狀整理結構，不影響實體儲存位置");
+                        });
+                });
+
             modelBuilder.Entity("SGS.Modules.FMS.Infrastructure.Entities.FileMetadata", b =>
                 {
                     b.Property<Guid>("Id")
@@ -122,6 +177,12 @@ namespace SGS.Modules.FMS.Infrastructure.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)")
                         .HasComment("業務分類（對應 FileManagement:Categories，決定儲存目標與允許格式）");
+
+                    b.Property<string>("Classification")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasComment("機密等級：Public 公開 / Internal 內部 / Confidential 機密 / TopSecret 極機密；決定加密、遮蔽、浮水印政策");
 
                     b.Property<string>("ContainerName")
                         .IsRequired()
@@ -154,6 +215,11 @@ namespace SGS.Modules.FMS.Infrastructure.Migrations
                         .HasColumnType("nvarchar(256)")
                         .HasComment("執行刪除的人員");
 
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasComment("檔案說明（上傳時填寫，選填）");
+
                     b.Property<int?>("EncryptionVersion")
                         .HasColumnType("int")
                         .HasComment("儲存加密格式版本（1 = SGSE 分塊 AES-256-GCM）；null 表示未加密（舊資料或公開分類）");
@@ -167,6 +233,10 @@ namespace SGS.Modules.FMS.Infrastructure.Migrations
                     b.Property<long>("FileSize")
                         .HasColumnType("bigint")
                         .HasComment("實際儲存的檔案大小（位元組，圖片為重新編碼後大小）");
+
+                    b.Property<Guid?>("FolderId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasComment("虛擬檔案目錄（fms.FileFolders）；未歸類為 null。僅整理用，不影響實體儲存位置");
 
                     b.Property<int?>("ImageHeight")
                         .HasColumnType("int")
@@ -238,6 +308,10 @@ namespace SGS.Modules.FMS.Infrastructure.Migrations
 
                     b.HasKey("Id");
 
+                    b.HasIndex("Classification");
+
+                    b.HasIndex("FolderId");
+
                     b.HasIndex("Category", "CreatedAtUtc");
 
                     b.HasIndex("ReferenceType", "ReferenceId");
@@ -250,6 +324,75 @@ namespace SGS.Modules.FMS.Infrastructure.Migrations
                     b.ToTable("FileMetadatas", "fms", t =>
                         {
                             t.HasComment("檔案中繼資料：業務屬性與實體儲存屬性分離，刪除為虛擬刪除，實體檔案由排程批次清除");
+                        });
+                });
+
+            modelBuilder.Entity("SGS.Modules.FMS.Infrastructure.Entities.FileSetting", b =>
+                {
+                    b.Property<string>("Key")
+                        .HasMaxLength(64)
+                        .HasColumnType("nvarchar(64)")
+                        .HasComment("設定鍵");
+
+                    b.Property<DateTimeOffset>("UpdatedAtUtc")
+                        .HasColumnType("datetimeoffset")
+                        .HasComment("最後更新時間（UTC）；多節點以此判斷是否需重新載入");
+
+                    b.Property<string>("UpdatedBy")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)")
+                        .HasComment("最後更新者");
+
+                    b.Property<string>("Value")
+                        .IsRequired()
+                        .HasColumnType("nvarchar(max)")
+                        .HasComment("設定內容（JSON）");
+
+                    b.HasKey("Key");
+
+                    b.ToTable("FileSettings", "fms", t =>
+                        {
+                            t.HasComment("檔案管理配置覆蓋：JSON 文件（非機密），優先於 appsettings；機密仍走環境變數");
+                        });
+                });
+
+            modelBuilder.Entity("SGS.Modules.FMS.Infrastructure.Entities.FileSettingChangeLog", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasComment("識別主鍵");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasComment("動作：Update / Reset");
+
+                    b.Property<DateTimeOffset>("ChangedAtUtc")
+                        .HasColumnType("datetimeoffset")
+                        .HasComment("異動時間（UTC）");
+
+                    b.Property<string>("ChangedBy")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)")
+                        .HasComment("異動者");
+
+                    b.Property<string>("Summary")
+                        .IsRequired()
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)")
+                        .HasComment("異動摘要（欄位：舊值 → 新值）");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ChangedAtUtc");
+
+                    b.ToTable("FileSettingChangeLogs", "fms", t =>
+                        {
+                            t.HasComment("檔案管理配置異動紀錄：每次儲存或還原預設的差異摘要");
                         });
                 });
 

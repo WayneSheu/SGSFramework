@@ -45,6 +45,14 @@ public static class ServiceCollectionExtensions
             services.AddValidatedOptions<FileManagementOptions>(FileManagementOptions.SectionName);
             services.TryAddEnumerable(ServiceDescriptor.Singleton<IValidateOptions<FileManagementOptions>, FileManagementOptionsValidator>());
             services.TryAddSingleton(TimeProvider.System);
+            // 執行期配置覆蓋：資料庫自訂配置以 PostConfigure 疊加於 appsettings 之上，儲存後即時生效（多節點由 FileSettingsLoader 輪詢）
+            // 各模組以 IFileCategoryContributor 宣告自己的分類；繫結 appsettings 之後補入（同代碼以 appsettings 為準）
+            services.AddSingleton<ModuleFileCategories>();
+            services.AddSingleton<IConfigureOptions<FileManagementOptions>>(sp => sp.GetRequiredService<ModuleFileCategories>());
+            services.AddSingleton<FileSettingsRuntime>();
+            services.AddSingleton<IPostConfigureOptions<FileManagementOptions>>(sp => sp.GetRequiredService<FileSettingsRuntime>());
+            services.AddSingleton<IOptionsChangeTokenSource<FileManagementOptions>>(sp => sp.GetRequiredService<FileSettingsRuntime>());
+            services.AddHostedService<FileSettingsLoader>();
             services.TryAddSingleton<IStorageFactory, StorageFactory>();
             return services;
         }

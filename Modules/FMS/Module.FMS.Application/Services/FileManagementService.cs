@@ -69,16 +69,34 @@ public sealed class FileManagementService(
             if (scope == FileAccessScope.GenericApi && !category.AllowGenericApi)
                 throw new FileRejectedException($"檔案分類「{category.Code}」僅限業務模組上傳。", 403);
 
-            // 業務模組可強制加密（只能加強分類政策，不能關閉）；資料夾僅限 Internal 指定
-            if (request.ForceEncryption && !category.Encrypt) category = category with { Encrypt = true };
+            // 機密等級：未指定時用分類預設；不得低於分類最低等級；等級政策與分類 / 業務模組的加密要求取聯集（只能加強，不能關閉）
+            var classification = request.Classification ?? category.DefaultClassification;
+            if (!Enum.IsDefined(classification)) throw new FileRejectedException("檔案機密等級不正確。", 400);
+            if (classification < category.MinClassification)
+                throw new FileRejectedException($"檔案分類「{category.Code}」的機密等級不得低於「{FileClassifications.Label(category.MinClassification)}」。", 400);
+
+            var policy = Settings.PolicyOf(classification);
+            if ((request.ForceEncryption || policy.Encrypt) && !category.Encrypt) category = category with { Encrypt = true };
             var folder = scope == FileAccessScope.Internal ? NormalizeFolder(request.Folder) : null;
+
+            if (request.FolderId is { } folderId)
+            {
+                if (!category.AllowGenericApi) throw new FileRejectedException($"檔案分類「{category.Code}」不開放通用端點，無法歸入檔案目錄。", 400);
+                if (!await dbContext.FileFolders.AsNoTracking().AnyAsync(f => f.Id == folderId, cancellationToken).ConfigureAwait(false))
+                    throw new FileRejectedException("指定的檔案目錄不存在。", 400);
+            }
+
+            var description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
+            if (description is { Length: > 500 }) throw new FileRejectedException("檔案說明不可超過 500 字元。", 400);
 
             var expectedSha256 = NormalizeSha256(request.ExpectedSha256);
             var originalFileName = SanitizeFileName(request.FileName);
-            var result = await UploadCoreAsync(request, category, folder, originalFileName, expectedSha256, cancellationToken).ConfigureAwait(false);
+            var result = await UploadCoreAsync(request, category, classification, description, scope == FileAccessScope.GenericApi && policy.Watermark, folder, originalFileName, expectedSha256, cancellationToken).ConfigureAwait(false);
 
+            // 遮蔽等級：稽核明細不記錄原檔名（檔案識別碼仍可追溯）
+            var auditName = policy.Mask ? FileClassifications.MaskFileName(result.OriginalFileName) : result.OriginalFileName;
             await auditor.RecordAsync(FileAccessActions.Upload, true, result.Id, result.Category,
-                $"{result.OriginalFileName}（{result.FileSize:N0} 位元組{(result.IsEncrypted ? "，已加密" : string.Empty)}）", cancellationToken).ConfigureAwait(false);
+                $"{auditName}（{FileClassifications.Label(classification)}、{result.FileSize:N0} 位元組{(result.IsEncrypted ? "，已加密" : string.Empty)}）", cancellationToken).ConfigureAwait(false);
             return result;
         }
         catch (FileRejectedException ex)
@@ -89,7 +107,7 @@ public sealed class FileManagementService(
         }
     }
 
-    private async Task<FileMetadataDto> UploadCoreAsync(FileUploadRequest request, ResolvedCategory category, string? folder, string originalFileName, string? expectedSha256, CancellationToken cancellationToken)
+    private async Task<FileMetadataDto> UploadCoreAsync(FileUploadRequest request, ResolvedCategory category, FileClassification classification, string? description, bool requireWatermarkViewable, string? folder, string originalFileName, string? expectedSha256, CancellationToken cancellationToken)
     {
         var settings = Settings;
 
@@ -168,6 +186,10 @@ public sealed class FileManagementService(
 
             var format = inspection.Format!;
 
+            // 浮水印等級在通用端點不提供原檔下載：格式若無法浮水印檢視，上傳後將完全無法取用，故於上傳時即拒絕
+            if (requireWatermarkViewable && !watermarkRenderer.Supports(format.ContentType))
+                throw new FileRejectedException($"機密等級「{FileClassifications.Label(classification)}」僅支援可浮水印檢視的格式（PDF、圖片）；此檔案格式（{format.Extension}）請改選較低的機密等級。", 415);
+
             // 4. 傳輸簽章：串流模式於上傳完成後比對；緩衝模式可先比對，避免無謂寫入
             if (expectedSha256 is not null && originalSha256 is not null && !string.Equals(expectedSha256, originalSha256, StringComparison.Ordinal))
                 throw new FileRejectedException("傳輸完整性驗證失敗：內容雜湊與 X-Content-SHA256 不符。", 400);
@@ -186,6 +208,9 @@ public sealed class FileManagementService(
                 ReferenceId = NullIfEmpty(request.ReferenceId),
                 ImageWidth = width,
                 ImageHeight = height,
+                FolderId = request.FolderId,
+                Classification = classification,
+                Description = description,
                 CreatedBy = CurrentActor(),
                 CreatedAtUtc = now
             };
@@ -298,7 +323,9 @@ public sealed class FileManagementService(
     {
         EnsureEnabled();
         var entity = await Files.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, cancellationToken).ConfigureAwait(false);
-        return entity is null || (entity.IsDeleted && !includeDeleted) || IsHidden(entity.Category, scope) ? null : entity.ToDto();
+        if (entity is null || (entity.IsDeleted && !includeDeleted) || IsHidden(entity.Category, scope)) return null;
+
+        return (await ToDtosAsync([entity], scope, cancellationToken).ConfigureAwait(false))[0];
     }
 
     public async Task<PagedResult<FileMetadataDto>> SearchAsync(FileQueryRequest request, FileAccessScope scope = FileAccessScope.Internal, CancellationToken cancellationToken = default)
@@ -319,8 +346,26 @@ public sealed class FileManagementService(
         if (!string.IsNullOrWhiteSpace(request.SearchTerm)) query = query.Where(x => x.OriginalFileName.Contains(request.SearchTerm));
         if (!string.IsNullOrWhiteSpace(filter.Category)) query = query.Where(x => x.Category == filter.Category);
         if (filter.StorageTarget.HasValue) query = query.Where(x => x.StorageTarget == filter.StorageTarget.Value);
+        if (filter.Classification.HasValue) query = query.Where(x => x.Classification == filter.Classification.Value);
         if (!string.IsNullOrWhiteSpace(filter.ReferenceType)) query = query.Where(x => x.ReferenceType == filter.ReferenceType);
         if (!string.IsNullOrWhiteSpace(filter.ReferenceId)) query = query.Where(x => x.ReferenceId == filter.ReferenceId);
+        if (!string.IsNullOrWhiteSpace(filter.Folder))
+        {
+            var folder = NormalizeFolder(filter.Folder);
+            if (folder is not null) query = query.Where(x => x.StoredKey.StartsWith(folder + "/"));
+        }
+        if (filter.Unfiled) query = query.Where(x => x.FolderId == null);
+        else if (filter.FolderId is { } folderFilter)
+        {
+            // 含子目錄：以完整路徑前綴取得整棵子樹的目錄識別碼
+            var root = await dbContext.FileFolders.AsNoTracking().Where(f => f.Id == folderFilter).Select(f => f.Path).FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+            var prefix = root + "/";
+            var ids = root is null
+                ? new List<Guid>()
+                : await dbContext.FileFolders.AsNoTracking().Where(f => f.Id == folderFilter || f.Path.StartsWith(prefix)).Select(f => f.Id).ToListAsync(cancellationToken).ConfigureAwait(false);
+            query = query.Where(x => x.FolderId != null && ids.Contains(x.FolderId.Value));
+        }
+
         if (!string.IsNullOrWhiteSpace(filter.CreatedBy)) query = query.Where(x => x.CreatedBy == filter.CreatedBy);
         if (!string.IsNullOrWhiteSpace(filter.ContentTypePrefix)) query = query.Where(x => x.ContentType.StartsWith(filter.ContentTypePrefix));
         if (filter.StartTimestamp.HasValue) query = query.Where(x => x.CreatedAtUtc >= filter.StartTimestamp.Value);
@@ -331,6 +376,7 @@ public sealed class FileManagementService(
             .Register("OriginalFileName", new ExpressionSortStrategy<FileMetadata>(x => x.OriginalFileName))
             .Register("FileSize", new ExpressionSortStrategy<FileMetadata>(x => x.FileSize))
             .Register("Category", new ExpressionSortStrategy<FileMetadata>(x => x.Category))
+            .Register("Classification", new ExpressionSortStrategy<FileMetadata>(x => x.Classification))
             .Register("Id", new ExpressionSortStrategy<FileMetadata>(x => x.Id));
 
         var parameters = new PagedQueryParameters<object>
@@ -346,7 +392,7 @@ public sealed class FileManagementService(
         };
 
         var paged = await query.ToPagedResultAsync(parameters, sortContext, x => x.Id, cancellationToken).ConfigureAwait(false);
-        return new PagedResult<FileMetadataDto>(paged.Items.Select(FileMetadataMapping.ToDto).ToList(), paged.TotalCount, paged.PageIndex, paged.PageSize);
+        return new PagedResult<FileMetadataDto>(await ToDtosAsync(paged.Items.ToList(), scope, cancellationToken).ConfigureAwait(false), paged.TotalCount, paged.PageIndex, paged.PageSize);
     }
 
     // ===== 下載 / 檢視 / 縮圖 =====
@@ -357,14 +403,15 @@ public sealed class FileManagementService(
         var entity = await FindActiveAsync(id, cancellationToken).ConfigureAwait(false);
         if (entity is null || IsHidden(entity.Category, scope)) return null;
 
-        if (scope == FileAccessScope.GenericApi && IsViewOnly(entity.Category))
+        if (scope == FileAccessScope.GenericApi && (IsViewOnly(entity.Category) || Settings.PolicyOf(entity.Classification).Watermark))
         {
-            await auditor.RecordAsync(FileAccessActions.Denied, false, entity.Id, entity.Category, "僅供檢視的分類不提供原檔下載", cancellationToken).ConfigureAwait(false);
+            var reason = IsViewOnly(entity.Category) ? "僅供檢視的分類不提供原檔下載" : $"機密等級「{FileClassifications.Label(entity.Classification)}」須浮水印檢視，不提供原檔下載";
+            await auditor.RecordAsync(FileAccessActions.Denied, false, entity.Id, entity.Category, reason, cancellationToken).ConfigureAwait(false);
             throw new FileRejectedException("此檔案僅供線上檢視（含浮水印），不提供原檔下載。", 403);
         }
 
         var provider = storageFactory.GetProvider(entity.StorageTarget);
-        var dto = entity.ToDto();
+        var dto = Dto(entity, scope);
         var maxAge = CacheMaxAgeOf(entity.Category);
 
         // 未加密的公開資源且儲存體支援預簽名網址：302 導向直連儲存體 / CDN（加密內容一律經 API 解密）
@@ -413,11 +460,18 @@ public sealed class FileManagementService(
             plain = buffer.ToArray();
         }
 
+        // 通用端點：機密等級未要求浮水印且分類非僅供檢視時，檢視不加浮水印（直接回傳原內容）；業務模組（Internal）一律加浮水印
+        if (scope == FileAccessScope.GenericApi && !IsViewOnly(entity.Category) && !Settings.PolicyOf(entity.Classification).Watermark)
+        {
+            await auditor.RecordAsync(FileAccessActions.View, true, entity.Id, entity.Category, "檢視（機密等級不要求浮水印）", cancellationToken).ConfigureAwait(false);
+            return new FileViewContent(Dto(entity, scope), plain, entity.ContentType);
+        }
+
         try
         {
             var (content, contentType) = await watermarkRenderer.RenderAsync(plain, entity.ContentType, watermarkText, cancellationToken).ConfigureAwait(false);
             await auditor.RecordAsync(FileAccessActions.View, true, entity.Id, entity.Category, $"浮水印：{watermarkText}", cancellationToken).ConfigureAwait(false);
-            return new FileViewContent(entity.ToDto(), content, contentType);
+            return new FileViewContent(Dto(entity, scope), content, contentType);
         }
         finally
         {
@@ -439,6 +493,14 @@ public sealed class FileManagementService(
 
         var entity = await FindActiveAsync(id, cancellationToken).ConfigureAwait(false);
         if (entity is null || IsHidden(entity.Category, scope) || !entity.ContentType.StartsWith("image/", StringComparison.Ordinal)) return null;
+
+        // 遮蔽 / 浮水印等級的圖片：縮圖會洩漏未加浮水印的內容，通用端點一律不提供（改用 /view）
+        if (scope == FileAccessScope.GenericApi && Settings.PolicyOf(entity.Classification) is { Mask: true } or { Watermark: true })
+        {
+            await auditor.RecordAsync(FileAccessActions.Denied, false, entity.Id, entity.Category,
+                $"機密等級「{FileClassifications.Label(entity.Classification)}」不提供縮圖", cancellationToken).ConfigureAwait(false);
+            throw new FileRejectedException("此檔案的機密等級不提供縮圖，請改用浮水印檢視。", 403);
+        }
 
         var provider = storageFactory.GetProvider(entity.StorageTarget);
         var missing = false;
@@ -462,7 +524,7 @@ public sealed class FileManagementService(
             if (missing) return null;
 
             await auditor.RecordAsync(FileAccessActions.Thumbnail, true, entity.Id, entity.Category, $"{w}x{h} {resizeMode}", cancellationToken).ConfigureAwait(false);
-            return new FileImageContent(entity.ToDto(), new MemoryStream(content, writable: false), $"\"{entity.Sha256[..16]}-{w}x{h}-{resizeMode}\"", CacheMaxAgeOf(entity.Category));
+            return new FileImageContent(Dto(entity, scope), new MemoryStream(content, writable: false), $"\"{entity.Sha256[..16]}-{w}x{h}-{resizeMode}\"", CacheMaxAgeOf(entity.Category));
         }
         catch (ImageValidationException ex)
         {
@@ -635,11 +697,38 @@ public sealed class FileManagementService(
             Math.Min(category.MaxFileSizeBytes ?? settings.MaxFileSizeBytes, settings.MaxFileSizeBytes),
             category.CacheMaxAgeSeconds,
             category.AllowGenericApi,
-            category.Encrypt);
+            category.Encrypt,
+            category.EffectiveDefaultClassification,
+            category.MinClassification);
     }
 
     internal sealed record ResolvedCategory(string Code, StorageTarget Target, string Container, string[] AllowedExtensions,
-        long MaxFileSizeBytes, int CacheMaxAgeSeconds, bool AllowGenericApi, bool Encrypt);
+        long MaxFileSizeBytes, int CacheMaxAgeSeconds, bool AllowGenericApi, bool Encrypt,
+        FileClassification DefaultClassification = FileClassification.Internal, FileClassification MinClassification = FileClassification.Public);
+
+    /// <summary>實體 → DTO；通用端點下，遮蔽等級的檔名以 *** 取代、說明不回傳（業務模組 Internal 存取不遮蔽）</summary>
+    private FileMetadataDto Dto(FileMetadata entity, FileAccessScope scope)
+    {
+        var dto = entity.ToDto();
+        return scope == FileAccessScope.GenericApi && Settings.PolicyOf(entity.Classification).Mask
+            ? dto with { OriginalFileName = FileClassifications.MaskFileName(dto.OriginalFileName), Description = null, IsMasked = true }
+            : dto;
+    }
+
+    /// <summary>批次轉 DTO 並補上虛擬目錄的完整路徑（一次查詢，不逐筆查）</summary>
+    private async Task<List<FileMetadataDto>> ToDtosAsync(IReadOnlyCollection<FileMetadata> items, FileAccessScope scope, CancellationToken cancellationToken)
+    {
+        var folderIds = items.Where(i => i.FolderId.HasValue).Select(i => i.FolderId!.Value).Distinct().ToList();
+        var paths = folderIds.Count == 0
+            ? []
+            : await dbContext.FileFolders.AsNoTracking().Where(f => folderIds.Contains(f.Id)).ToDictionaryAsync(f => f.Id, f => f.Path, cancellationToken).ConfigureAwait(false);
+
+        return items.Select(i =>
+        {
+            var dto = Dto(i, scope);
+            return i.FolderId is { } id && paths.TryGetValue(id, out var path) ? dto with { FolderPath = path } : dto;
+        }).ToList();
+    }
 
     public IReadOnlyList<FileStorageCategoryInfo> GetStorageCategories()
     {
@@ -652,7 +741,8 @@ public sealed class FileManagementService(
             .OrderBy(c => c.Key, StringComparer.OrdinalIgnoreCase)
             .Select(c => new FileStorageCategoryInfo(
                 c.Key, c.Value.Target, c.Value.Encrypt, c.Value.ViewOnly, c.Value.AllowGenericApi,
-                c.Key.Equals(settings.DefaultCategory, StringComparison.OrdinalIgnoreCase)))
+                c.Key.Equals(settings.DefaultCategory, StringComparison.OrdinalIgnoreCase),
+                c.Value.EffectiveDefaultClassification, c.Value.MinClassification))
             .ToList();
     }
 
@@ -729,7 +819,7 @@ public sealed class FileManagementService(
     }
 
     /// <summary>原始檔名僅保留檔名部分（去除路徑與控制字元），超長時保留副檔名截斷</summary>
-    internal static string SanitizeFileName(string? fileName)
+    public static string SanitizeFileName(string? fileName)
     {
         var name = Path.GetFileName((fileName ?? string.Empty).Replace('\\', '/').Split('/').Last());
         name = new string(name.Where(c => !char.IsControl(c)).ToArray()).Trim();

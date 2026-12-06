@@ -99,8 +99,20 @@ public sealed record FileUploadRequest(
     /// </summary>
     public string? Folder { get; init; }
 
+    /// <summary>歸入的虛擬檔案目錄（fms.FileFolders）；須為已存在目錄且分類開放通用端點，與實體儲存位置無關</summary>
+    public Guid? FolderId { get; init; }
+
     /// <summary>強制加密：分類未設定加密時仍以 AES-256-GCM 加密（只能加強，不能關閉分類的加密政策）</summary>
     public bool ForceEncryption { get; init; }
+
+    /// <summary>
+    /// 檔案機密等級；null 時採用分類的預設等級。不得低於分類的最低等級。
+    /// 等級決定加密 / 遮蔽 / 浮水印政策（於檔案管理配置維護）。
+    /// </summary>
+    public FileClassification? Classification { get; init; }
+
+    /// <summary>檔案說明（選填，最多 500 字元）</summary>
+    public string? Description { get; init; }
 }
 
 /// <summary>儲存分類摘要（不含容器等實體儲存屬性）</summary>
@@ -110,7 +122,8 @@ public sealed record FileUploadRequest(
 /// <param name="ViewOnly">通用端點是否僅供檢視</param>
 /// <param name="AllowGenericApi">是否開放通用端點存取</param>
 /// <param name="IsDefault">是否為預設分類</param>
-public sealed record FileStorageCategoryInfo(string Code, StorageTarget Target, bool Encrypt, bool ViewOnly, bool AllowGenericApi, bool IsDefault);
+public sealed record FileStorageCategoryInfo(string Code, StorageTarget Target, bool Encrypt, bool ViewOnly, bool AllowGenericApi, bool IsDefault,
+    FileClassification DefaultClassification = FileClassification.Internal, FileClassification MinClassification = FileClassification.Public);
 
 /// <summary>檔案中繼資料（不含實體儲存屬性：容器、儲存鍵不對外揭露）</summary>
 public sealed record FileMetadataDto(
@@ -130,7 +143,13 @@ public sealed record FileMetadataDto(
     DateTimeOffset? DeletedAtUtc,
     string CreatedBy,
     DateTimeOffset CreatedAtUtc,
-    bool IsEncrypted = false);
+    bool IsEncrypted = false,
+    string? Folder = null,
+    Guid? FolderId = null,
+    FileClassification Classification = FileClassification.Internal,
+    bool IsMasked = false,
+    string? Description = null,
+    string? FolderPath = null);
 
 /// <summary>檔案查詢條件</summary>
 public record FileQueryFilter
@@ -140,11 +159,23 @@ public record FileQueryFilter
     public string? ReferenceType { get; init; }
     public string? ReferenceId { get; init; }
 
+    /// <summary>儲存資料夾（前綴比對，含子資料夾；例如 reports/FOOD）</summary>
+    public string? Folder { get; init; }
+
+    /// <summary>虛擬檔案目錄（含子目錄）；僅整理用，與實體儲存位置無關</summary>
+    public Guid? FolderId { get; init; }
+
+    /// <summary>只查未歸入任何虛擬目錄的檔案</summary>
+    public bool Unfiled { get; init; }
+
     /// <summary>上傳人員（精確比對）</summary>
     public string? CreatedBy { get; init; }
 
     /// <summary>內容類型前綴（例如 image/）</summary>
     public string? ContentTypePrefix { get; init; }
+
+    /// <summary>機密等級（精確比對）</summary>
+    public FileClassification? Classification { get; init; }
 
     /// <summary>是否包含已刪除檔案</summary>
     public bool IncludeDeleted { get; init; }

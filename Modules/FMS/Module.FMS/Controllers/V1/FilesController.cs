@@ -27,7 +27,16 @@ namespace SGS.Modules.FMS.Controllers.V1;
 /// <param name="MaxFileSizeBytes">單檔大小上限（位元組）</param>
 /// <param name="Encrypt">是否加密儲存</param>
 /// <param name="ViewOnly">是否僅供線上檢視（不提供原檔下載）</param>
-public sealed record FileCategoryDto(string Code, bool IsDefault, string[] AllowedExtensions, long MaxFileSizeBytes, bool Encrypt, bool ViewOnly);
+/// <param name="DefaultClassification">上傳未指定時的預設機密等級</param>
+/// <param name="MinClassification">允許的最低機密等級</param>
+public sealed record FileCategoryDto(string Code, bool IsDefault, string[] AllowedExtensions, long MaxFileSizeBytes, bool Encrypt, bool ViewOnly,
+    FileClassification DefaultClassification = FileClassification.Internal, FileClassification MinClassification = FileClassification.Public);
+
+/// <summary>機密等級及其資安政策（供上傳介面顯示各等級的處理方式）</summary>
+public sealed record FileClassificationDto(FileClassification Level, string Label, string Description, bool Encrypt, bool Mask, bool Watermark);
+
+/// <summary>目前使用者對檔案管理各功能的權限（供前端隱藏無權限的按鈕；實際授權仍由各端點的權限點把關）</summary>
+public sealed record FileCapabilitiesDto(bool CanRead, bool CanUpload, bool CanDelete, bool CanAudit, bool CanPurge, bool CanViewConfig = false, bool CanUpdateConfig = false);
 
 /// <summary>
 /// 檔案管理（無狀態安全儲存）：串流上傳（Magic Number 驗證、圖片二次編碼、AES-256-GCM 加密、傳輸簽章）、
@@ -41,7 +50,7 @@ public sealed record FileCategoryDto(string Code, bool IsDefault, string[] Allow
 [ControllerTitle("檔案管理", Icon = "fa-solid fa-folder-open", Order = 27, Description = "上傳、下載、浮水印檢視、縮圖與刪除系統檔案（加密儲存、存取稽核）")]
 [Produces(MediaTypeNames.Application.Json)]
 [FileRejectedExceptionFilter]
-public sealed class FilesController(
+public sealed partial class FilesController(
     IFileManagementService fileService,
     IFileAccessLogQueryService accessLogQuery,
     IFileMaintenanceService maintenanceService,
@@ -70,6 +79,9 @@ public sealed class FilesController(
         [FromQuery] string? category,
         [FromQuery] string? referenceType,
         [FromQuery] string? referenceId,
+        [FromQuery] Guid? folderId,
+        [FromQuery] FileClassification? classification,
+        [FromQuery] string? description,
         [FromHeader(Name = ContentSha256Header)] string? contentSha256,
         CancellationToken cancellationToken = default)
     {
@@ -95,7 +107,7 @@ public sealed class FilesController(
                     // 檔案內容直接以請求串流交給服務：邊收邊驗證、雜湊、加密並寫入儲存體
                     var fileName = disposition.FileNameStar.HasValue ? disposition.FileNameStar.Value : disposition.FileName.Value;
                     var result = await fileService.UploadAsync(
-                        new FileUploadRequest(section.Body, fileName ?? string.Empty, category, referenceType, referenceId, contentSha256),
+                        new FileUploadRequest(section.Body, fileName ?? string.Empty, category, referenceType, referenceId, contentSha256) { FolderId = folderId, Classification = classification, Description = description },
                         FileAccessScope.GenericApi, cancellationToken).ConfigureAwait(false);
 
                     return CreatedAtAction(nameof(Get), new { id = result.Id, version = "1" }, result);
@@ -109,6 +121,9 @@ public sealed class FilesController(
                         case "category": category ??= value; break;
                         case "referencetype": referenceType ??= value; break;
                         case "referenceid": referenceId ??= value; break;
+                        case "classification": classification ??= Enum.TryParse<FileClassification>(value, ignoreCase: true, out var parsedLevel) && Enum.IsDefined(parsedLevel) ? parsedLevel : null; break;
+                        case "description": description ??= value; break;
+                        case "folderid": folderId ??= Guid.TryParse(value, out var parsedFolder) ? parsedFolder : null; break;
                     }
                 }
             }
@@ -151,10 +166,50 @@ public sealed class FilesController(
                     : FileManagementOptions.DefaultAllowedExtensions,
                 Math.Min(c.Value.MaxFileSizeBytes ?? settings.MaxFileSizeBytes, settings.MaxFileSizeBytes),
                 c.Value.Encrypt,
-                c.Value.ViewOnly))
+                c.Value.ViewOnly,
+                c.Value.EffectiveDefaultClassification,
+                c.Value.MinClassification))
             .OrderByDescending(c => c.IsDefault).ThenBy(c => c.Code, StringComparer.OrdinalIgnoreCase)
             .ToList();
         return Ok(result);
+    }
+
+    /// <summary>機密等級清單與各等級的資安政策（加密 / 遮蔽 / 浮水印）</summary>
+    [HttpGet("classifications")]
+    [Function("GetFileClassifications", "機密等級", Icon = "fa-solid fa-shield-halved", Order = 12, Description = "取得檔案機密等級與各等級的加密、遮蔽、浮水印政策")]
+    [RequiresPermission("FMS.FILE.UPLOAD", "上傳檔案", ActionCategory.Operational)]
+    [ProducesResponseType(typeof(IReadOnlyList<FileClassificationDto>), StatusCodes.Status200OK)]
+    public IActionResult GetClassifications([FromServices] IOptionsMonitor<FileManagementOptions> options)
+    {
+        var settings = options.CurrentValue;
+        IReadOnlyList<FileClassificationDto> result = Enum.GetValues<FileClassification>()
+            .OrderBy(l => l)
+            .Select(l =>
+            {
+                var policy = settings.PolicyOf(l);
+                return new FileClassificationDto(l, FileClassifications.Label(l), FileClassifications.Description(l), policy.Encrypt, policy.Mask, policy.Watermark);
+            })
+            .ToList();
+        return Ok(result);
+    }
+
+    /// <summary>目前使用者的檔案功能權限（僅需登入；前端據此顯示 / 隱藏上傳、刪除、清除等按鈕）</summary>
+    [HttpGet("capabilities")]
+    [AuthenticatedOnly]
+    [EndpointSummary("功能權限")]
+    [ProducesResponseType(typeof(FileCapabilitiesDto), StatusCodes.Status200OK)]
+    public async Task<IActionResult> GetCapabilities([FromServices] SGSFramework.AuthTokenBucket.Abstractions.IPermissionAuthorizationService permissions, CancellationToken cancellationToken = default)
+    {
+        async Task<bool> Has(string key) => await permissions.HasPermissionAsync(User, key, cancellationToken).ConfigureAwait(false);
+
+        return Ok(new FileCapabilitiesDto(
+            await Has("FMS.FILE.READ").ConfigureAwait(false),
+            await Has("FMS.FILE.UPLOAD").ConfigureAwait(false),
+            await Has("FMS.FILE.DELETE").ConfigureAwait(false),
+            await Has("FMS.FILE.AUDIT").ConfigureAwait(false),
+            await Has("FMS.FILE.PURGE").ConfigureAwait(false),
+            await Has("FMS.CONFIG.READ").ConfigureAwait(false),
+            await Has("FMS.CONFIG.UPDATE").ConfigureAwait(false)));
     }
 
     /// <summary>分頁查詢檔案中繼資料</summary>

@@ -100,6 +100,18 @@ namespace SGS.Modules.FMS.Infrastructure.Entities
         [Comment("儲存體上的實際大小（位元組，加密時為密文大小）")]
         public long StoredSize { get; set; }
 
+        [DisplayName("機密等級")]
+        [Comment("機密等級：Public 公開 / Internal 內部 / Confidential 機密 / TopSecret 極機密；決定加密、遮蔽、浮水印政策")]
+        public FileClassification Classification { get; set; } = FileClassification.Internal;
+
+        [DisplayName("檔案說明")]
+        [Comment("檔案說明（上傳時填寫，選填）")]
+        public string? Description { get; set; }
+
+        [DisplayName("所屬目錄")]
+        [Comment("虛擬檔案目錄（fms.FileFolders）；未歸類為 null。僅整理用，不影響實體儲存位置")]
+        public Guid? FolderId { get; set; }
+
         [DisplayName("建立人員")]
         [Comment("上傳人員")]
         public string CreatedBy { get; set; } = string.Empty;
@@ -143,6 +155,11 @@ namespace SGS.Modules.FMS.Infrastructure.Entities
             builder.HasIndex(x => new { x.StorageTarget, x.ContainerName, x.StoredKey }).IsUnique();
             builder.HasIndex(x => new { x.ReferenceType, x.ReferenceId });
             builder.HasIndex(x => new { x.Category, x.CreatedAtUtc });
+            builder.HasIndex(x => x.FolderId);
+            // 不可設定 HasDefaultValue：EF 會把「CLR 預設值」(Public = 0) 視為未設定而省略寫入，導致選「公開」卻存成資料庫預設的「內部」
+            builder.Property(x => x.Classification).HasConversion<string>().HasMaxLength(20).IsRequired();
+            builder.Property(x => x.Description).HasMaxLength(500);
+            builder.HasIndex(x => x.Classification);
 
             // 實體清除排程：已刪除且尚未清除者
             builder.HasIndex(x => new { x.IsDeleted, x.PurgedAtUtc, x.DeletedAtUtc });

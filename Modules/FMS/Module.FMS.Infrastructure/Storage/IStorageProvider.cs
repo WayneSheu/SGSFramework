@@ -6,6 +6,12 @@ namespace SGS.Modules.FMS.Infrastructure.Storage;
 /// 儲存體抽象：每個 <see cref="StorageTarget"/> 對應一個實作（由 <see cref="IStorageFactory"/> 依組態建立）。
 /// fileKey 一律由系統產生（yyyy/MM/{Guid}{副檔名}），實作仍須自行防範路徑遍歷。
 /// </summary>
+/// <summary>儲存體上的物件資訊（供一致性掃描）</summary>
+/// <param name="Key">容器內的儲存鍵（以 / 分隔）</param>
+/// <param name="Size">物件大小（位元組）</param>
+/// <param name="LastModifiedUtc">最後修改時間</param>
+public sealed record StorageObjectInfo(string Key, long Size, DateTimeOffset LastModifiedUtc);
+
 public interface IStorageProvider
 {
     StorageTarget Target { get; }
@@ -26,6 +32,9 @@ public interface IStorageProvider
 
     /// <summary>刪除實體檔案（冪等：不存在時回傳 false，不拋例外）</summary>
     Task<bool> DeleteAsync(string containerName, string fileKey, CancellationToken cancellationToken = default);
+
+    /// <summary>列舉容器內所有物件（遞迴、串流式分頁，不整批載入記憶體）；容器不存在時回傳空序列</summary>
+    IAsyncEnumerable<StorageObjectInfo> ListAsync(string containerName, CancellationToken cancellationToken = default);
 }
 
 /// <summary>依儲存目標取得儲存體實作（工廠動態分流）</summary>

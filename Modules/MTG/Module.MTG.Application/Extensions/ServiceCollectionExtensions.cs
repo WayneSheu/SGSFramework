@@ -17,6 +17,9 @@ public static class ServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
 
+        // 宣告本模組擁有的檔案分類（FMS 併入組態，不在「檔案管理配置」頁維護）
+        services.AddSingleton<SGSFramework.Core.FileManagement.IFileCategoryContributor, MTGFileCategories>();
+
         services.TryAddSingleton(TimeProvider.System);
 
         // AI 紀要：組態啟用時才強制檢查 Ollama 位址與切塊參數（預設關閉，不影響會議與逐字稿維護）

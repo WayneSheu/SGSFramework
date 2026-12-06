@@ -18,7 +18,7 @@ public sealed class FileManagementOptionsValidator(IHostEnvironment environment)
         var errors = new[]
             {
                 ValidateTargets(options, environment), ValidateCategories(options),
-                ValidateNested(options), ValidateSizes(options.Image)
+                ValidateNested(options), ValidateSizes(options.Image), ValidateClassifications(options)
             }
             .Where(e => e is not null)
             .Cast<string>()
@@ -27,7 +27,7 @@ public sealed class FileManagementOptionsValidator(IHostEnvironment environment)
         return errors.Count == 0 ? ValidateOptionsResult.Success : ValidateOptionsResult.Fail(errors);
     }
 
-    internal static string? ValidateTargets(FileManagementOptions o, IHostEnvironment env)
+    public static string? ValidateTargets(FileManagementOptions o, IHostEnvironment env)
     {
         if (o.Targets.Count == 0) return "FileManagement:Targets 至少需設定一個儲存目標。";
 
@@ -94,6 +94,10 @@ public sealed class FileManagementOptionsValidator(IHostEnvironment environment)
                 return $"FileManagement:Categories:{code} 的儲存目標 {category.Target} 未設定於 Targets。";
             if (category.MaxFileSizeBytes > o.MaxFileSizeBytes)
                 return $"FileManagement:Categories:{code}:MaxFileSizeBytes 不可超過全域上限 MaxFileSizeBytes。";
+            if (!Enum.IsDefined(category.EffectiveDefaultClassification) || !Enum.IsDefined(category.MinClassification))
+                return $"FileManagement:Categories:{code} 的機密等級不正確。";
+            if (category.EffectiveDefaultClassification < category.MinClassification)
+                return $"FileManagement:Categories:{code}:DefaultClassification 不可低於 MinClassification。";
             if (category.AllowedExtensions.Any(e => e.Trim().TrimStart('.').ToLowerInvariant() is "svg" or "html" or "htm" or "exe" or "dll" or "js" or "bat" or "cmd" or "ps1"))
                 return $"FileManagement:Categories:{code}:AllowedExtensions 含有不允許的高風險副檔名。";
         }
@@ -122,6 +126,26 @@ public sealed class FileManagementOptionsValidator(IHostEnvironment environment)
         return o.Upload.MaxInMemoryBufferBytes <= o.MaxFileSizeBytes
             ? null
             : "FileManagement:Upload:MaxInMemoryBufferBytes 不可超過全域上限 MaxFileSizeBytes。";
+    }
+
+    /// <summary>機密等級政策：越敏感的等級保護不可比低一級更弱（避免「極機密」反而比「機密」寬鬆）</summary>
+    public static string? ValidateClassifications(FileManagementOptions o)
+    {
+        foreach (var key in o.Classifications.Keys)
+        {
+            if (!Enum.IsDefined(key)) return $"FileManagement:Classifications 含有未定義的等級 {key}。";
+        }
+
+        var levels = Enum.GetValues<FileClassification>().OrderBy(l => l).ToArray();
+        for (var i = 1; i < levels.Length; i++)
+        {
+            var low = o.PolicyOf(levels[i - 1]);
+            var high = o.PolicyOf(levels[i]);
+            if ((low.Encrypt && !high.Encrypt) || (low.Mask && !high.Mask) || (low.Watermark && !high.Watermark))
+                return $"機密等級「{FileClassifications.Label(levels[i])}」的保護措施不可比「{FileClassifications.Label(levels[i - 1])}」更弱（加密 / 遮蔽 / 浮水印）。";
+        }
+
+        return null;
     }
 
     internal static string? ValidateSizes(ImageProcessingOptions image)
