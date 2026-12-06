@@ -639,13 +639,36 @@ public class UserManagementService<TUser, TRole, TKey> : IUserManagementService<
             var user = await _userManager.FindByEmailAsync(identifier).ConfigureAwait(false)
                        ?? await _userManager.FindByNameAsync(identifier).ConfigureAwait(false);
 
-            if (user == null
-                || user.IsDeleted
-                || user.Status is UserStatus.Disabled or UserStatus.Pending
-                || string.IsNullOrWhiteSpace(user.Email)
-                || !await _userManager.IsEmailConfirmedAsync(user).ConfigureAwait(false))
+            // 一律回覆相同訊息以防帳號列舉，但略過原因必須留在日誌供管理者排查（日誌不寫入 Email / 輸入內容）
+            string? skipReason = null;
+            if (user == null)
             {
+                skipReason = "找不到對應帳號";
+            }
+            else if (user.IsDeleted)
+            {
+                skipReason = "帳號已刪除";
+            }
+            else if (user.Status is UserStatus.Disabled or UserStatus.Pending)
+            {
+                skipReason = $"帳號狀態為 {user.Status}";
+            }
+            else if (string.IsNullOrWhiteSpace(user.Email))
+            {
+                skipReason = "帳號未設定 Email";
+            }
+
+            if (skipReason is not null)
+            {
+                _logger.LogInformation("[ForgotPassword] 未寄送重設密碼信件：{Reason}。UserId: {UserId}", skipReason, user?.Id.ToString() ?? "-");
                 return genericResponse;
+            }
+
+            // Email 尚未驗證不再擋信：能收到並點擊重設連結即證明信箱屬於本人，重設成功後會一併標記為已驗證
+            // （管理者建立的帳號預設為未驗證，且目前沒有其他驗證信流程）
+            if (!user!.EmailConfirmed)
+            {
+                _logger.LogInformation("[ForgotPassword] 帳號 Email 尚未驗證，仍寄送重設信件（重設成功後將標記為已驗證）。UserId: {UserId}", user.Id);
             }
 
             string resetToken = await _userManager.GeneratePasswordResetTokenAsync(user).ConfigureAwait(false);
@@ -1121,6 +1144,23 @@ public class UserManagementService<TUser, TRole, TKey> : IUserManagementService<
             if (user.Status != UserStatus.Locked)
             {
                 await _userManager.SetLockoutEndDateAsync(user, null).ConfigureAwait(false);
+            }
+
+            // 使用者已用寄到該信箱的連結完成重設，等同證明信箱屬於本人：補標 Email 已驗證
+            if (!user.EmailConfirmed)
+            {
+                user.EmailConfirmed = true;
+                var confirmResult = await _userManager.UpdateAsync(user).ConfigureAwait(false);
+                if (confirmResult.Succeeded)
+                {
+                    _logger.LogInformation("[ResetPassword] 已因重設連結驗證成功而標記 Email 為已驗證。UserId: {UserId}", user.Id);
+                }
+                else
+                {
+                    // 不影響密碼重設結果，僅記錄
+                    _logger.LogWarning("[ResetPassword] 標記 Email 已驗證失敗：{Errors}。UserId: {UserId}",
+                        string.Join("; ", confirmResult.Errors.Select(e => e.Code)), user.Id);
+                }
             }
 
             string userIdStr = user.Id.ToString() ?? string.Empty;

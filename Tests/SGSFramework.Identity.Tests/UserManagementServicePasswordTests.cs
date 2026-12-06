@@ -78,6 +78,7 @@ public sealed class UserManagementServicePasswordTests
     private ApplicationUser GivenConfirmedUser(UserStatus status = UserStatus.Active)
     {
         var user = NewUser(status);
+        user.EmailConfirmed = true;
         _users.FindByEmailAsync(user.Email!).Returns(user);
         _users.FindByNameAsync(user.UserName!).Returns(user);
         _users.FindByIdAsync(user.Id.ToString()).Returns(user);
@@ -148,14 +149,67 @@ public sealed class UserManagementServicePasswordTests
     }
 
     [Fact]
-    public async Task ForgotPassword_EmailNotConfirmed_SendsNothing()
+    public async Task ForgotPassword_EmailNotConfirmed_StillSendsMail()
+    {
+        // 管理者建立的帳號 Email 預設未驗證；能收到並點擊連結即證明信箱屬於本人，故不擋信
+        var user = GivenConfirmedUser();
+        user.EmailConfirmed = false;
+
+        var result = await _sut.ForgotPasswordAsync(new ForgotPasswordRequest { Email = user.Email!, ClientOrigin = AllowedOrigin });
+
+        result.IsSuccess.Should().BeTrue();
+        await _mail.Received(1).SendAsync(Arg.Any<MailRequest>(), Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task ForgotPassword_NoEmail_SendsNothing()
     {
         var user = GivenConfirmedUser();
-        _users.IsEmailConfirmedAsync(user).Returns(false);
+        user.Email = null;
+        _users.FindByNameAsync(user.UserName!).Returns(user);
 
-        await _sut.ForgotPasswordAsync(new ForgotPasswordRequest { Email = user.Email!, ClientOrigin = AllowedOrigin });
+        await _sut.ForgotPasswordAsync(new ForgotPasswordRequest { Email = user.UserName!, ClientOrigin = AllowedOrigin });
 
         await _mail.DidNotReceiveWithAnyArgs().SendAsync(default!, default);
+    }
+
+    [Fact]
+    public async Task ResetWithToken_Success_MarksUnconfirmedEmailAsConfirmed()
+    {
+        var user = GivenConfirmedUser();
+        user.EmailConfirmed = false;
+        _users.ResetPasswordAsync(user, "good", "Aa1!aaaa").Returns(IdentityResult.Success);
+        _users.UpdateAsync(user).Returns(IdentityResult.Success);
+
+        var result = await _sut.ResetPasswordWithTokenAsync(new ResetPasswordRequest { Email = user.Email!, Token = "good", NewPassword = "Aa1!aaaa" });
+
+        result.IsSuccess.Should().BeTrue();
+        user.EmailConfirmed.Should().BeTrue();
+        await _users.Received(1).UpdateAsync(user);
+    }
+
+    [Fact]
+    public async Task ResetWithToken_Success_AlreadyConfirmed_DoesNotUpdateUser()
+    {
+        var user = GivenConfirmedUser();
+        _users.ResetPasswordAsync(user, "good", "Aa1!aaaa").Returns(IdentityResult.Success);
+
+        await _sut.ResetPasswordWithTokenAsync(new ResetPasswordRequest { Email = user.Email!, Token = "good", NewPassword = "Aa1!aaaa" });
+
+        await _users.DidNotReceiveWithAnyArgs().UpdateAsync(default!);
+    }
+
+    [Fact]
+    public async Task ResetWithToken_ConfirmUpdateFails_StillSucceeds()
+    {
+        var user = GivenConfirmedUser();
+        user.EmailConfirmed = false;
+        _users.ResetPasswordAsync(user, "good", "Aa1!aaaa").Returns(IdentityResult.Success);
+        _users.UpdateAsync(user).Returns(IdentityResult.Failed(new IdentityError { Code = "X" }));
+
+        var result = await _sut.ResetPasswordWithTokenAsync(new ResetPasswordRequest { Email = user.Email!, Token = "good", NewPassword = "Aa1!aaaa" });
+
+        result.IsSuccess.Should().BeTrue();
     }
 
     [Fact]
