@@ -51,7 +51,6 @@
     <ProjectReference Include="..\..\Modules\EXM\Example\Module.Example.Infrastructure\SGS.Modules.Example.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Modules\ORG\Module.ORG.Infrastructure\SGS.Modules.ORG.Infrastructure.csproj" />
     <ProjectReference Include="..\..\Modules\ORG\Module.ORG\SGS.Modules.ORG.csproj" />
-    <ProjectReference Include="..\..\Modules\PUR\PUR\Module.PUR\SGS.Modules.PUR.csproj" />
     <ProjectReference Include="..\..\Modules\RPT\Module.RPT\SGS.Modules.RPT.csproj" />
     <ProjectReference Include="..\..\Modules\FMS\Module.FMS\SGS.Modules.FMS.csproj" />
     <ProjectReference Include="..\..\Modules\PMS\Module.PMS\SGS.Modules.PMS.csproj" />

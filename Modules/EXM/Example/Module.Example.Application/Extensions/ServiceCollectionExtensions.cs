@@ -1,5 +1,6 @@
 using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
+using SGS.Modules.Example.Application.Auditing;
 using System.Reflection;
 
 namespace SGS.Modules.Example.Application.Extensions
@@ -15,6 +16,8 @@ namespace SGS.Modules.Example.Application.Extensions
             try
             {
                 services.AddMediatR(cfg => cfg.RegisterServicesFromAssembly(Assembly.GetExecutingAssembly()));
+                services.AddHttpContextAccessor();
+                services.AddScoped<ISampleOperationAuditor, SampleOperationAuditor>();
                 return services;
             }
             catch (Exception ex)

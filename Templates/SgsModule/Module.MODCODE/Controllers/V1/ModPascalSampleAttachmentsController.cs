@@ -5,6 +5,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Net.Http.Headers;
+using SGS.Modules.MODCODE.Application.Auditing;
 using SGS.Modules.MODCODE.Application.Features.Samples.Commands;
 using SGS.Modules.MODCODE.Application.Features.Samples.Dtos;
 using SGS.Modules.MODCODE.Application.Features.Samples.Queries;
@@ -27,7 +28,7 @@ namespace SGS.Modules.MODCODE.Controllers.V1;
 [ControllerTitle("MODNAME 範例附件", Icon = "fa-solid fa-paperclip", Order = 2, Description = "範例附件的列表、上傳、下載與刪除")]
 [RequiresPermission("MODCODE.SAMPLE.READ")]
 [Produces(MediaTypeNames.Application.Json)]
-public sealed class ModPascalSampleAttachmentsController(IMediator mediator) : ApiControllerBase
+public sealed class ModPascalSampleAttachmentsController(IMediator mediator, ISampleOperationAuditor auditor) : ApiControllerBase
 {
     /// <summary>單檔上限 20MB（需與 FMS 分類 MaxFileSizeBytes 一致）加 multipart 開銷。</summary>
     private const long MaxUploadBytes = 22L * 1024 * 1024;
@@ -98,6 +99,9 @@ public sealed class ModPascalSampleAttachmentsController(IMediator mediator) : A
                     string.IsNullOrWhiteSpace(contentSha256) ? null : contentSha256.Trim());
 
                 var result = await mediator.Send(command, cancellationToken).ConfigureAwait(false);
+                // 操作稽核：成功與被拒絕的上傳都留下軌跡（記錄檔名，不記錄檔案內容）
+                auditor.Record(SampleAuditActions.AttachmentUpload, result.IsSuccess, sampleId, result.IsSuccess ? result.Value.Id : null,
+                    result.IsSuccess ? fileName : $"{fileName}：{result.Error.Code}");
                 if (!result.IsSuccess)
                 {
                     return HandleResult(result);
@@ -129,6 +133,7 @@ public sealed class ModPascalSampleAttachmentsController(IMediator mediator) : A
         [FromRoute] int sampleId, [FromRoute] Guid attachmentId, CancellationToken cancellationToken)
     {
         var result = await mediator.Send(new DeleteSampleAttachmentCommand(sampleId, attachmentId, CurrentUserId), cancellationToken).ConfigureAwait(false);
+        auditor.Record(SampleAuditActions.AttachmentDelete, result.IsSuccess, sampleId, attachmentId, result.IsSuccess ? null : result.Error.Code);
         return result.IsSuccess ? NoContent() : HandleResult(result);
     }
 
@@ -144,6 +149,7 @@ public sealed class ModPascalSampleAttachmentsController(IMediator mediator) : A
         [FromRoute] int sampleId, [FromRoute] Guid attachmentId, CancellationToken cancellationToken)
     {
         var result = await mediator.Send(new DownloadSampleAttachmentQuery(sampleId, attachmentId), cancellationToken).ConfigureAwait(false);
+        auditor.Record(SampleAuditActions.AttachmentDownload, result.IsSuccess, sampleId, attachmentId, result.IsSuccess ? result.Value.Metadata.OriginalFileName : result.Error.Code);
         if (!result.IsSuccess)
         {
             return HandleResult(result);

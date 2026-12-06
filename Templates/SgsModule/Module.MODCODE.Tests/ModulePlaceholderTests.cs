@@ -1,7 +1,10 @@
 using FluentAssertions;
+using Microsoft.AspNetCore.Http;
+using SGS.Modules.MODCODE.Application.Auditing;
 using SGS.Modules.MODCODE.Application.Features.Samples.Commands;
 using SGS.Modules.MODCODE.Application.Features.Samples.Dtos;
 using SGS.Modules.MODCODE.Infrastructure.Entities;
+using SGSFramework.Core.Abstractions.Logings;
 using SGSFramework.Core.Errors;
 using SGSFramework.Core.FileManagement;
 using System.ComponentModel.DataAnnotations;
@@ -185,5 +188,73 @@ public class SampleAttachmentTests
         var error = UploadSampleAttachmentCommandHandler.MapRejected(new FileRejectedException("rejected", statusCode));
 
         error.Type.Should().Be(expected);
+    }
+}
+
+public class SampleOperationAuditorTests
+{
+    private sealed class FakeSecurityLogger : ISecurityLogger
+    {
+        public List<(string EventCode, string Category, string? UserId, string ClientIp)> Calls { get; } = [];
+        public bool ThrowOnLog { get; init; }
+
+        public void LogSecurity(string eventCode, string eventCategory, string? userId, string clientIp, string messageTemplate, params object?[] propertyValues)
+        {
+            if (ThrowOnLog) throw new InvalidOperationException("log failure");
+            Calls.Add((eventCode, eventCategory, userId, clientIp));
+        }
+    }
+
+    [Fact]
+    public void Record_Success_UsesActionAsEventCode_AndFallbackIpWithoutHttpContext()
+    {
+        var logger = new FakeSecurityLogger();
+        var auditor = new SampleOperationAuditor(new HttpContextAccessor(), logger);
+
+        auditor.Record(SampleAuditActions.AttachmentDownload, true, 1, Guid.NewGuid(), "a.pdf");
+
+        logger.Calls.Should().ContainSingle();
+        logger.Calls[0].EventCode.Should().Be(SampleAuditActions.AttachmentDownload);
+        logger.Calls[0].Category.Should().Be(SampleAuditActions.Category);
+        logger.Calls[0].ClientIp.Should().Be("unknown");
+    }
+
+    [Fact]
+    public void Record_Failure_AppendsFailedSuffix()
+    {
+        var logger = new FakeSecurityLogger();
+        var auditor = new SampleOperationAuditor(new HttpContextAccessor(), logger);
+
+        auditor.Record(SampleAuditActions.SampleDelete, false, 1, null, "NOT_FOUND");
+
+        logger.Calls.Should().ContainSingle().Which.EventCode.Should().EndWith("-FAILED");
+    }
+
+    [Fact]
+    public void Record_WithoutLogger_OrWhenLoggerThrows_DoesNotThrow()
+    {
+        var noLogger = new SampleOperationAuditor(new HttpContextAccessor());
+        var throwing = new SampleOperationAuditor(new HttpContextAccessor(), new FakeSecurityLogger { ThrowOnLog = true });
+
+        var act = () =>
+        {
+            noLogger.Record(SampleAuditActions.AttachmentUpload, true, 1);
+            throwing.Record(SampleAuditActions.AttachmentUpload, true, 1);
+        };
+
+        act.Should().NotThrow();
+    }
+
+    [Theory]
+    [InlineData(0, 20)]
+    [InlineData(1, 0)]
+    [InlineData(1, 201)]
+    public void HistorySearchRequest_OutOfRangePaging_Fails(int pageIndex, int pageSize)
+    {
+        var model = new SampleHistorySearchRequest { PageIndex = pageIndex, PageSize = pageSize };
+        var results = new List<ValidationResult>();
+
+        Validator.TryValidateObject(model, new ValidationContext(model), results, validateAllProperties: true)
+            .Should().BeFalse();
     }
 }

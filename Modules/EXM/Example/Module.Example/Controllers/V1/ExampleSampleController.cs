@@ -2,6 +2,7 @@ using MediatR;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using SGS.Modules.Example.Application.Auditing;
 using SGS.Modules.Example.Application.Features.Samples.Commands;
 using SGS.Modules.Example.Application.Features.Samples.Dtos;
 using SGS.Modules.Example.Application.Features.Samples.Queries;
@@ -28,7 +29,7 @@ namespace SGS.Modules.Example.Controllers.V1
     [RequiresPermission("Example.SAMPLE.READ")]
     [Produces(MediaTypeNames.Application.Json)]
     [Consumes(MediaTypeNames.Application.Json)]
-    public sealed class ExampleSampleController(IMediator mediator) : ApiControllerBase
+    public sealed class ExampleSampleController(IMediator mediator, ISampleOperationAuditor auditor) : ApiControllerBase
     {
         /// <summary>分頁查詢範例資料</summary>
         [HttpPost("search")]
@@ -109,7 +110,23 @@ namespace SGS.Modules.Example.Controllers.V1
         public async Task<IActionResult> Delete([FromRoute] int id, CancellationToken cancellationToken)
         {
             var result = await mediator.Send(new DeleteSampleCommand(id, CurrentUserId), cancellationToken).ConfigureAwait(false);
+            auditor.Record(SampleAuditActions.SampleDelete, result.IsSuccess, id, null, result.IsSuccess ? null : result.Error.Code);
             return result.IsSuccess ? NoContent() : HandleResult(result);
+        }
+
+        /// <summary>分頁查詢範例變更歷程（資料日誌：範例本身與其附件的新增 / 修改 / 刪除，含新舊值）</summary>
+        [HttpPost("{id:int}/history/search")]
+        [Function("SearchSampleHistory", "範例變更歷程", Icon = "fa-solid fa-clock-rotate-left", Order = 6, Description = "檢視範例與其附件的資料異動歷程")]
+        [RequiresPermission("Example.SAMPLE.HISTORY", "檢視範例變更歷程", ActionCategory.Operational)]
+        [EndpointSummary("分頁查詢範例變更歷程")]
+        [ProducesResponseType(typeof(PagedResult<SampleHistoryDto>), StatusCodes.Status200OK)]
+        [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+        public async Task<IActionResult> SearchHistory(
+            [FromRoute] int id, [FromBody] SampleHistorySearchRequest request, CancellationToken cancellationToken)
+        {
+            ArgumentNullException.ThrowIfNull(request);
+            var result = await mediator.Send(new SearchSampleHistoryQuery(id, request), cancellationToken).ConfigureAwait(false);
+            return HandleResult(result);
         }
     }
 }
