@@ -18,6 +18,9 @@ public static class RuleSeeder
 
     public const string MaRegionMembersOnlyName = "各區實驗室管理員僅能維護同區域實驗室的成員";
 
+    public const string MeLabReportAccessName = "ME實驗室報表僅限ME類別實驗室";
+    public const string MeReportCategoryAccessName = "ME實驗室報表類別授權（ENV／ISO14064／CARBON）";
+
     public const string NoSelfRolesName = "不得指派自己的角色";
     public const string NoSelfPermissionsName = "不得指派自己的直接權限";
     public const string GrantCeilingName = "不得授與超過自己的權限";
@@ -50,6 +53,42 @@ public static class RuleSeeder
             ConditionExpr = "user.RegionMemberUserIds.Contains(row.Id)",
             ReadAccess = FieldAccessLevel.Allow,
             WriteAccess = FieldAccessLevel.Allow,
+            Priority = 100
+        }, ct).ConfigureAwait(false);
+
+        // 端點存取：ME 實驗室報表只允許 ME 類別的實驗室（取代 [RequireLaboratory("ME")] 寫死的類別）。
+        // 比對語意與舊行為相同：Category、DepartmentCode 相符，或 Code 以類別開頭；實驗室須為啟用。
+        await EnsureAsync(db, clock, new RuleDefinition
+        {
+            Name = MeLabReportAccessName,
+            Description = "ME 實驗室報表（ORG.MELABORATORYREPORT）僅允許 ME 類別的實驗室使用；目前實驗室類別不符時拒絕。停用或刪除所有此鍵規則會使該功能一律拒絕（fail-closed）。",
+            Domain = RuleDomain.EndpointAccess,
+            Kind = RuleKind.Access,
+            TargetEntity = "LaboratoryContext",
+            FieldName = "ORG.MELABORATORYREPORT",
+            RoleName = "GlobalPolicy",
+            ConditionExpr = "target.IsActive && (target.Category == \"ME\" || target.DepartmentCode == \"ME\" || (target.Code != null && target.Code.StartsWith(\"ME\")))",
+            OutputPayload = "{\"errorMessage\":\"實驗室類別未符合當前功能操作的授權要求範圍。\"}",
+            ReadAccess = FieldAccessLevel.Allow,
+            WriteAccess = FieldAccessLevel.Deny,
+            Priority = 100
+        }, ct).ConfigureAwait(false);
+
+        // 報告類別端點：ME 實驗室報表「依類別查詢」需具 ENV／ISO14064／CARBON 任一類別的檢視授權（取代 [RequireReportCategory] 寫死的類別）。
+        // 語意與舊行為相同：超級管理員通過；否則該類別須為實驗室承作且使用者具檢視授權（類別集合不分大小寫）。
+        await EnsureAsync(db, clock, new RuleDefinition
+        {
+            Name = MeReportCategoryAccessName,
+            Description = "ME 實驗室報表『依類別查詢』（ORG.MELABORATORYREPORT.CATEGORY）需具 ENV、ISO14064 或 CARBON 任一類別的檢視授權，且目前實驗室須承作該類別；超級管理員通過。停用或刪除所有此鍵規則會使該端點一律拒絕（fail-closed）。",
+            Domain = RuleDomain.EndpointAccess,
+            Kind = RuleKind.Access,
+            TargetEntity = "ReportCategoryAccessContext",
+            FieldName = "ORG.MELABORATORYREPORT.CATEGORY",
+            RoleName = "GlobalPolicy",
+            ConditionExpr = "target.IsSuperAdmin || target.AuthorizedCategories.Contains(\"ENV\") || target.AuthorizedCategories.Contains(\"ISO14064\") || target.AuthorizedCategories.Contains(\"CARBON\")",
+            OutputPayload = "{\"errorMessage\":\"不具此報告類別於目前實驗室之授權，或該實驗室未承作此類別。\"}",
+            ReadAccess = FieldAccessLevel.Allow,
+            WriteAccess = FieldAccessLevel.Deny,
             Priority = 100
         }, ct).ConfigureAwait(false);
 

@@ -167,7 +167,7 @@ public static class ModuleLoaderExtensions
                         string fullDllPath = Path.GetFullPath(mainDllPath);
                         services.AddHostedService(sp => new ModuleDatabaseInitializerHostedService(sp, assembly, initializer.ModuleName, fullDllPath, isHostBuiltin: false));
 
-                        Log.Information("模組 {Name} 依賴註冊設定完成。實體路徑: {Path}", initializer.ModuleName, fullDllPath);
+                        Log.Information("模組 {ModuleName} 依賴註冊設定完成。實體路徑: {Path}", initializer.ModuleName, fullDllPath);
                     }
 
                     services.AddSingleton(currentContext);

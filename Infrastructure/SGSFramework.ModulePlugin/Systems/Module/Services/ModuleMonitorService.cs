@@ -48,18 +48,18 @@ public class ModuleMonitorService : BackgroundService
 
                         if (!isSuppressed)
                         {
-                            _logger.LogError("[ALARM FLOOD CLEAR] 模組相依性異常告警分發：Module: {Name}, LoadTime: {Time}ms",
+                            _logger.LogError("[ALARM FLOOD CLEAR] 模組相依性異常告警分發：Module: {ModuleName}, LoadTime: {Time}ms",
                                 report.ModuleName,
                                 report.LoadDuration.TotalMilliseconds);
                         }
                         else
                         {
-                            _logger.LogWarning("[ALARM SUPPRESSED] 抑制重複告警分發：Module: {Name}", report.ModuleName);
+                            _logger.LogWarning("[ALARM SUPPRESSED] 抑制重複告警分發：Module: {ModuleName}", report.ModuleName);
                         }
                     }
                     else
                     {
-                        _logger.LogInformation("Module: {Name}, LoadTime: {Time}ms, Memory: {Mem}bytes, DepsOk: {Deps}",
+                        _logger.LogDebug("Module: {ModuleName}, LoadTime: {Time}ms, Memory: {Mem}bytes, DepsOk: {Deps}",
                             report.ModuleName,
                             report.LoadDuration.TotalMilliseconds,
                             report.MemoryUsageBytes,

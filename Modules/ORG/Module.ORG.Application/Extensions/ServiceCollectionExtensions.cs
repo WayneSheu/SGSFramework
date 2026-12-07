@@ -1,13 +1,17 @@
-﻿using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using SGS.Modules.ORG.Application.Abstractions;
+using SGS.Modules.ORG.Application.Reports.Security;
 using SGS.Modules.ORG.Application.Services;
 using SGS.Modules.ORG.Infrastructure.Services;
 using SGSFramework.AuthTokenBucket.RuleEngine.Abstractions;
 using SGSFramework.AuthTokenBucket.RuleEngine.Rules.Laboratory;
 using SGSFramework.Core.Abstractions.Adapters;
 using SGSFramework.Core.Abstractions.Permissions.Contract;
+using SGSFramework.ReportEngine.Abstractions;
+using SGSFramework.ReportEngine.Security;
+using SGSFramework.ReportEngine.Services;
 using System;
 using System.Reflection;
 
@@ -15,6 +19,20 @@ namespace SGS.Modules.ORG.Application.Extensions;
 
 public static class ServiceCollectionExtensions
 {
+    /// <summary>
+    /// 註冊報表控制器基底（<c>ReportDownloadControllerBase</c>）所需的服務：報表快取與報表層授權。
+    /// 使用 TryAdd，其他模組已註冊時不覆蓋。缺少這些服務時，ME 實驗室報表控制器無法啟用（DI 無法解析）。
+    /// </summary>
+    public static IServiceCollection AddMeLaboratoryReportServices(this IServiceCollection services)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+
+        services.AddMemoryCache();
+        services.TryAddSingleton<IReportCacheService, ReportCacheService>();
+        services.TryAddScoped<IReportAuthorizationService, AuthenticatedReportAuthorizationService>();
+        return services;
+    }
+
     /// <summary>
     /// 註冊 Application 層之核心服務、跨模組適配器與 MediatR 管線
     /// </summary>
@@ -51,6 +69,7 @@ public static class ServiceCollectionExtensions
             }
 
             services.AddScoped<ILaboratoryQueryService, LaboratoryQueryService>();
+            services.AddMeLaboratoryReportServices();
 
             return services;
         }

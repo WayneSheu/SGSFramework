@@ -59,6 +59,8 @@ public static class ServiceCollectionExtensions
         // 動態規則引擎（引擎本體由 Host 載入；規則來源由 RUL 外掛覆寫）
         services.AddDynamicRuleEngine();
         services.AddRuleTarget<SGSFramework.Core.Abstractions.Entities.Identities.ApplicationUser>("使用者（使用者管理的成員範圍）");
+        services.AddRuleTarget<SGSFramework.Core.Rules.LaboratoryContext>("實驗室情境（端點存取規則）");
+        services.AddRuleTarget<SGSFramework.Core.Rules.ReportCategoryAccessContext>("報告類別授權情境（端點存取規則）");
         services.AddSingleton<IdentityPolicyRuntime>();
         services.AddHostedService<IdentityPolicyStartupLoader>();
         services.TryAddSingleton(TimeProvider.System);

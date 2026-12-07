@@ -62,3 +62,25 @@ ORG 的「使用者→主管」關係與主管維護成員、`[SensitiveField]` 
 
 ## 成員定義修正（2026-11-27）
 - MO（全區）：成員＝與自己歸屬同一上層類別（`ParentLabId`，例：ME）底下所有區域實驗室的使用者（含自己）；原先「共同歸屬同一實驗室」過窄（只在同一實驗室的人才看得到）。MA（各區）維持同一區域實驗室（`TenantLabId`）。
+
+## 階段一：端點存取規則（取代 [RequireLaboratory("ME")] 寫死的類別）
+- 新規則領域 `EndpointAccess`／種類 `Access`：`FieldName` 存規則鍵（可用 `ORG.*` 前綴），目標實體 `LaboratoryContext`（Category、DepartmentCode、Code、IsActive、LabId、TenantLabId），讀取 `Allow` 允許／`ForceDeny` 強制拒絕，酬載 `errorMessage` 為拒絕訊息。
+- 端點寫 `[RequireLaboratory(RuleKey = "ORG.MELABORATORYREPORT")]`：類別條件由規則決定，**fail-closed**（該鍵沒有任何有效規則、引擎不存在或實驗室資料缺漏一律 403）。只寫舊參數的端點行為不變；屬性仍會啟用「實驗室隔離」。
+- `EndpointAccessRule`（AuthTokenBucket，順序 5）先驗使用者可存取該實驗室，再評估規則；`LaboratoryCategoryRule` 在有 RuleKey 時略過舊類別比對。`RuleKey` 也寫入 `ControllerMetadata.AttributesJson`（`requireLaboratoryRuleKey`）。
+- 預設規則「ME實驗室報表僅限ME類別實驗室」複製舊語意（Category／DepartmentCode 相符或 Code 以 ME 開頭，且實驗室啟用）。MELaboratoryReportController 為試點。
+- 尚未做：`[RequireReportCategory]` 改規則（階段二）。
+
+## 階段二：報告類別端點規則（取代 [RequireReportCategory] 寫死的類別）
+- 端點寫 `[RequireReportCategory(ReportActions.View, RuleKey = "ORG.MELABORATORYREPORT.CATEGORY")]`：「需要哪些報告類別」由 Access 規則決定（目標實體 `ReportCategoryAccessContext`：Action、IsSuperAdmin、IsLabMember、TenantLabId、LabCategories、AuthorizedCategories；類別集合不分大小寫）。**fail-closed**，所需動作仍在屬性。舊參數用法行為不變。
+- `ReportCategoryAccessRule`（順序 25）取 `IReportAccessAuthorizationService.GetSubjectAsync`（含快取）→ `ReportAccessPolicy.AuthorizedCategoryCodes` → `EvaluateAccess`；`ReportCategoryRule` 在有 RuleKey 時略過。`HasCategoryAction` 改用 `AuthorizedCategoryCodes`（行為不變）。
+- 預設規則「ME實驗室報表類別授權（ENV／ISO14064／CARBON）」複製舊語意。**單筆報告授權 `ReportAccessPolicy.Evaluate`（職能分立、簽署資格、承作實驗室、密級等）刻意維持程式碼，不規則化。**
+- 測試：`Tests/SGSFramework.AuthRules.Tests`（屬性引數、`EndpointAccessRule` 與 `ReportCategoryAccessRule` 的 fail-closed 與規則判定）。
+
+## ME 實驗室報表範例頁
+- 前端：`/sgs.modules.org/melaboratoryreport`（`FrontendFrameWork.RCL.Feature` Organization 的 `MELaboratoryReport` 頁）：授權狀態卡（目前實驗室＋兩條動態規則的檢查結果，被拒絕時顯示規則訊息）、依類別（ENV／ISO14064／CARBON）的報告清單、實驗室清單查詢與 PDF 下載（prepare-cache → download）。
+- 後端：`MELaboratorySampleData`（記憶體範例資料：8 間實驗室、10 筆報告）為資料來源，`LaboratoryQueryService` 目前不再查 ORG 組織表（類別／負責人欄位不存在）；新增 `POST api/v1/reports/laboratories/search`，類別端點回傳 `items`。日後換真實資料只需替換服務。
+- 測試：`Tests/SGS.Modules.ORG.Tests`（範例資料篩選、服務一致性）。
+
+- 範例資料腳本：`docs/sql/20261207_sample_me_report_categories.sql`（建立 ENV／ISO14064／CARBON 類別、指定區域實驗室承作、對實驗室有效成員授與檢視；可重複執行，僅供開發展示）。ME 實驗室報表頁顯示「報告類別」被拒絕時，多半是這三項資料未設定。
+
+- 逐筆下載：`GET api/v1/reports/laboratories/reports/{reportNo}/download`。端點層仍受兩條動態規則保護；控制器再逐筆檢查「該報告的類別」是否在使用者授權內（防跨類別下載），且僅已發行（Published）報告可下載，否則 409 與原因；成功時寫入下載稽核。前端報告表新增「下載」欄。

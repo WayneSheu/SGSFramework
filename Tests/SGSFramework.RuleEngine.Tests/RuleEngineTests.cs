@@ -164,6 +164,71 @@ public class DynamicRuleEngineTests
     }
 
     [Fact]
+    public void CombineAccess_ForceDeny_Wins_And_Requires_Allow()
+    {
+        RuleCombiner.CombineAccess([FieldAccessLevel.Allow]).Should().BeTrue();
+        RuleCombiner.CombineAccess([FieldAccessLevel.Allow, FieldAccessLevel.ForceDeny]).Should().BeFalse();
+        RuleCombiner.CombineAccess([]).Should().BeFalse();
+    }
+
+    private static RuleSnapshot AccessRule(string key, string cond, FieldAccessLevel level, string? msg = null, string role = "GlobalPolicy") => new()
+    {
+        Domain = RuleDomain.EndpointAccess, Kind = RuleKind.Access, TargetEntity = nameof(LaboratoryContext), FieldName = key,
+        RoleName = role, ConditionExpr = cond, ReadAccess = level, OutputPayload = msg is null ? null : "{\"errorMessage\":\"" + msg + "\"}"
+    };
+
+    private static readonly string MeCondition =
+        "target.IsActive && (target.Category == \"ME\" || target.DepartmentCode == \"ME\" || (target.Code != null && target.Code.StartsWith(\"ME\")))";
+
+    [Fact]
+    public void EvaluateAccess_LabCategory_Rule_ME_vs_SL_and_Inactive()
+    {
+        var engine = new DynamicRuleEngine(new FakeProvider(AccessRule("ORG.MELABORATORYREPORT", MeCondition, FieldAccessLevel.Allow, "類別不符")));
+        var user = new RuleUserContext { Roles = ["X"] };
+        LaboratoryContext Lab(string? cat, string? dept, string? code, bool active = true) =>
+            new() { Category = cat, DepartmentCode = dept, Code = code, IsActive = active };
+
+        engine.EvaluateAccess(user, Lab("ME", null, null), "ORG.MELABORATORYREPORT").Allowed.Should().BeTrue();
+        engine.EvaluateAccess(user, Lab(null, "ME", null), "ORG.MELABORATORYREPORT").Allowed.Should().BeTrue();
+        engine.EvaluateAccess(user, Lab(null, null, "ME-KS01"), "ORG.MELABORATORYREPORT").Allowed.Should().BeTrue();
+
+        var sl = engine.EvaluateAccess(user, Lab("SL", "SL", "SL-KS01"), "ORG.MELABORATORYREPORT");
+        sl.HasRules.Should().BeTrue();
+        sl.Allowed.Should().BeFalse();
+        sl.Message.Should().Be("類別不符");
+
+        engine.EvaluateAccess(user, Lab("ME", null, null, active: false), "ORG.MELABORATORYREPORT").Allowed.Should().BeFalse();
+    }
+
+    [Fact]
+    public void EvaluateAccess_NoRulesForKey_ReturnsNoRules_AndPrefixKeyMatches()
+    {
+        var engine = new DynamicRuleEngine(new FakeProvider(AccessRule("ORG.*", "true", FieldAccessLevel.Allow)));
+        var user = new RuleUserContext();
+        var lab = new LaboratoryContext { IsActive = true };
+
+        engine.EvaluateAccess(user, lab, "ORG.MELABORATORYREPORT").Allowed.Should().BeTrue();   // 前綴比對
+        engine.EvaluateAccess(user, lab, "RPT.SOMETHING").HasRules.Should().BeFalse();          // 沒有規則 → 呼叫端 fail-closed
+        engine.EvaluateAccess(user, lab, "").HasRules.Should().BeFalse();
+    }
+
+    [Fact]
+    public void EvaluateAccess_ForceDeny_Overrides_Allow_And_Role_Filter()
+    {
+        var engine = new DynamicRuleEngine(new FakeProvider(
+            AccessRule("ORG.X", "true", FieldAccessLevel.Allow),
+            AccessRule("ORG.X", "true", FieldAccessLevel.ForceDeny, "禁止", role: "Blocked")));
+        var lab = new LaboratoryContext { IsActive = true };
+
+        engine.EvaluateAccess(new RuleUserContext { Roles = ["Blocked"] }, lab, "ORG.X").Should().Match<AccessDecision>(d => !d.Allowed && d.Message == "禁止");
+        engine.EvaluateAccess(new RuleUserContext { Roles = ["Other"] }, lab, "ORG.X").Allowed.Should().BeTrue();
+    }
+
+    [Fact]
+    public void NullEngine_Access_HasNoRules() =>
+        new NullRuleEngine().EvaluateAccess(new RuleUserContext(), new LaboratoryContext(), "ORG.X").HasRules.Should().BeFalse();
+
+    [Fact]
     public void Row_RegionScope_Uses_RegionMembers_Not_Members()
     {
         var rule = new RuleSnapshot

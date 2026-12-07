@@ -107,7 +107,7 @@ namespace SGSFramework.ModulePlugin.Systems.Module.Services
             if (!_partManager.ApplicationParts.Any(p => p.Name == controllerAssemblyPart.Name))
             {
                 _partManager.ApplicationParts.Add(controllerAssemblyPart);
-                _logger.LogInformation(">>> [Runtime Heat-Load] 已將 AssemblyPart 加入 ApplicationPartManager: {Name}", controllerAssemblyPart.Name);
+                _logger.LogInformation(">>> [Runtime Heat-Load] 已將 AssemblyPart 加入 ApplicationPartManager: {AssemblyName}", controllerAssemblyPart.Name);
             }
 
             // 6. 寫入 DB 中繼資料與 ControllerMetadata

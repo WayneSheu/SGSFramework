@@ -197,5 +197,7 @@
     <Project Path="Tests/SGSFramework.Core.Tests/SGSFramework.Core.Tests.csproj" />
     <Project Path="Tests/SGSFramework.Identity.Tests/SGSFramework.Identity.Tests.csproj" />
     <Project Path="Tests/SGSFramework.RuleEngine.Tests/SGSFramework.RuleEngine.Tests.csproj" />
+    <Project Path="Tests/SGSFramework.AuthRules.Tests/SGSFramework.AuthRules.Tests.csproj" />
+    <Project Path="Tests/SGS.Modules.ORG.Tests/SGS.Modules.ORG.Tests.csproj" />
   </Folder>
 </Solution>

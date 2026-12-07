@@ -14,7 +14,9 @@ public enum RuleDomain
     /// <summary>風險控管（Pass / ManualReview / Block）。</summary>
     RiskControl = 2,
     /// <summary>計價折扣。</summary>
-    Pricing = 3
+    Pricing = 3,
+    /// <summary>端點存取：決定某個功能端點（RuleKey）在目前情境下是否可使用，例如實驗室類別限制。</summary>
+    EndpointAccess = 4
 }
 
 /// <summary>規則種類：Row 轉 SQL 過濾；其餘於記憶體評估。</summary>
@@ -25,7 +27,9 @@ public enum RuleKind
     Column = 1,
     Validation = 2,
     Risk = 3,
-    Pricing = 4
+    Pricing = 4,
+    /// <summary>端點存取：FieldName 存 RuleKey；ReadAccess 的 Allow 代表允許、ForceDeny 代表強制拒絕。</summary>
+    Access = 5
 }
 
 /// <summary>欄位存取等級。Allow &gt; Mask &gt; Deny；ForceDeny 為合規強制黑名單，短路覆蓋所有正向權限。</summary>
@@ -121,6 +125,45 @@ public sealed record FormFieldState(string Field, bool Visible, bool Required, I
 /// <summary>寫入被規則明確禁止的資訊；Message 取自規則酬載 errorMessage（可為 null）。</summary>
 public sealed record RuleDenial(long RuleId, string? RuleName, string? Message);
 
+/// <summary>
+/// 端點存取規則可引用的「實驗室情境」（運算式中以 <c>target.</c> 存取）。
+/// </summary>
+public sealed class LaboratoryContext
+{
+    public int LabId { get; init; }
+    public Guid TenantLabId { get; init; }
+    public string? Category { get; init; }
+    public string? DepartmentCode { get; init; }
+    public string? Code { get; init; }
+    public bool IsActive { get; init; }
+}
+
+/// <summary>
+/// 報告類別端點規則可引用的情境（運算式中以 <c>target.</c> 存取）。類別集合為不分大小寫的 <see cref="HashSet{T}"/>，
+/// 例：<c>target.IsSuperAdmin || target.AuthorizedCategories.Contains("ENV")</c>。
+/// </summary>
+public sealed class ReportCategoryAccessContext
+{
+    /// <summary>端點要求的報告動作名稱（例：View、Edit）。</summary>
+    public string Action { get; init; } = string.Empty;
+    public bool IsSuperAdmin { get; init; }
+    public bool IsLabMember { get; init; }
+    public Guid TenantLabId { get; init; }
+    /// <summary>目前實驗室承作的報告類別代碼。</summary>
+    public HashSet<string> LabCategories { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+    /// <summary>實驗室承作且使用者對指定動作具授權的報告類別代碼。</summary>
+    public HashSet<string> AuthorizedCategories { get; init; } = new(StringComparer.OrdinalIgnoreCase);
+}
+
+/// <summary>
+/// 端點存取評估結果：<paramref name="HasRules"/> 為 false 代表該 RuleKey 沒有任何有效規則（呼叫端應 fail-closed）；
+/// 有規則時 <paramref name="Allowed"/> 表示是否通過，<paramref name="Message"/> 為規則酬載 errorMessage（可為 null）。
+/// </summary>
+public sealed record AccessDecision(bool HasRules, bool Allowed, string? Message)
+{
+    public static AccessDecision NoRules { get; } = new(false, false, null);
+}
+
 /// <summary>風控評估結果。</summary>
 public sealed record RiskVerdict(RiskDecision Decision, IReadOnlyList<string> Reasons);
 
@@ -169,6 +212,10 @@ public interface IRuleEngine
     /// <summary>此使用者（依其角色）對該實體是否有任何 Row 規則；沒有代表不受 Row 限制。</summary>
     bool HasRowRules<TTarget>(RuleUserContext user);
     IReadOnlyList<FormFieldState> EvaluateForm<TTarget>(RuleUserContext user, TTarget target);
+    /// <summary>
+    /// 端點存取評估：以 RuleKey（精確或 "前綴.*"）找出 Access 規則並合併；沒有規則時 HasRules=false。
+    /// </summary>
+    AccessDecision EvaluateAccess<TTarget>(RuleUserContext user, TTarget target, string ruleKey);
     RiskVerdict EvaluateRisk<TTarget>(RuleUserContext user, TTarget target);
     PricingVerdict EvaluatePricing<TTarget>(RuleUserContext user, TTarget target, PricingMergeStrategy strategy);
 }
@@ -182,6 +229,7 @@ public sealed class NullRuleEngine : IRuleEngine
     public IQueryable<TTarget> ApplyRowSecurity<TTarget>(IQueryable<TTarget> query, RuleUserContext user) => query.Where(_ => false);
     public bool HasRowRules<TTarget>(RuleUserContext user) => false;
     public IReadOnlyList<FormFieldState> EvaluateForm<TTarget>(RuleUserContext user, TTarget target) => [];
+    public AccessDecision EvaluateAccess<TTarget>(RuleUserContext user, TTarget target, string ruleKey) => AccessDecision.NoRules;
     public RiskVerdict EvaluateRisk<TTarget>(RuleUserContext user, TTarget target) => new(RiskDecision.Pass, []);
     public PricingVerdict EvaluatePricing<TTarget>(RuleUserContext user, TTarget target, PricingMergeStrategy strategy) => new(1m, []);
 }

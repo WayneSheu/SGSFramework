@@ -30,6 +30,15 @@ public class RuleInputRulesTests
     [Fact] public void Column_Requires_Field() =>
         RuleInputRules.Validate(Valid() with { Domain = RuleDomain.Permission, Kind = RuleKind.Column, FieldName = null }).Should().Contain("欄位");
 
+    [Fact] public void Access_Requires_RuleKey_And_AllowOrForceDeny()
+    {
+        var a = Valid() with { Domain = RuleDomain.EndpointAccess, Kind = RuleKind.Access, TargetEntity = "LaboratoryContext", FieldName = null, ReadAccess = FieldAccessLevel.Allow, OutputPayload = null };
+        RuleInputRules.Validate(a).Should().Contain("規則鍵");
+        RuleInputRules.Validate(a with { FieldName = "ORG.X", ReadAccess = FieldAccessLevel.Mask }).Should().NotBeNull();
+        RuleInputRules.Validate(a with { FieldName = "ORG.X" }).Should().BeNull();
+        RuleInputRules.Validate(a with { FieldName = "ORG.X", Domain = RuleDomain.Permission }).Should().Contain("不支援");
+    }
+
     [Fact] public void Row_Read_Must_Be_Allow_Or_ForceDeny() =>
         RuleInputRules.Validate(Valid() with { Domain = RuleDomain.Permission, Kind = RuleKind.Row, ReadAccess = FieldAccessLevel.Mask }).Should().NotBeNull();
 
@@ -68,10 +77,23 @@ public class RuleSeederTests
         await RuleSeeder.SeedAsync(db, TimeProvider.System);
         await RuleSeeder.SeedAsync(db, TimeProvider.System);
 
-        (await db.Rules.CountAsync()).Should().Be(5);
-        (await db.Versions.CountAsync()).Should().Be(5);
+        (await db.Rules.CountAsync()).Should().Be(7);
+        (await db.Versions.CountAsync()).Should().Be(7);
         var rule = await db.Rules.SingleAsync(r => r.Name == RuleSeeder.MoMembersOnlyName);
         rule.RoleName.Should().Be("全區實驗室管理員");
+
+        // 端點存取規則：條件須通過白名單（目標實體為 LaboratoryContext）
+        var me = await db.Rules.SingleAsync(r => r.Name == RuleSeeder.MeLabReportAccessName);
+        me.Kind.Should().Be(SGSFramework.Core.Rules.RuleKind.Access);
+        me.FieldName.Should().Be("ORG.MELABORATORYREPORT");
+        new RuleExpressionValidator(new RuleTargetCatalog().Register(typeof(SGSFramework.Core.Rules.LaboratoryContext)))
+            .Validate("LaboratoryContext", me.Kind, me.ConditionExpr).IsValid.Should().BeTrue();
+
+        // 報告類別端點規則：條件須通過白名單（目標實體為 ReportCategoryAccessContext）
+        var catRule = await db.Rules.SingleAsync(r => r.Name == RuleSeeder.MeReportCategoryAccessName);
+        catRule.FieldName.Should().Be("ORG.MELABORATORYREPORT.CATEGORY");
+        new RuleExpressionValidator(new RuleTargetCatalog().Register(typeof(SGSFramework.Core.Rules.ReportCategoryAccessContext)))
+            .Validate("ReportCategoryAccessContext", catRule.Kind, catRule.ConditionExpr).IsValid.Should().BeTrue();
 
         // MA 規則：條件須通過白名單
         var ma = await db.Rules.SingleAsync(r => r.Name == RuleSeeder.MaRegionMembersOnlyName);

@@ -59,6 +59,28 @@ public sealed class DynamicRuleEngine(IRuleSnapshotProvider provider) : IRuleEng
         return query.Where(Expression.Lambda<Func<TTarget, bool>>(body, it));
     }
 
+    /// <summary>RuleKey 比對：精確（不分大小寫）或規則以 ".*" 結尾的前綴比對。</summary>
+    private static bool KeyMatches(string? ruleField, string key) =>
+        !string.IsNullOrWhiteSpace(ruleField) &&
+        (string.Equals(ruleField, key, StringComparison.OrdinalIgnoreCase) ||
+         (ruleField.EndsWith(".*", StringComparison.Ordinal) && key.StartsWith(ruleField[..^1], StringComparison.OrdinalIgnoreCase)));
+
+    public AccessDecision EvaluateAccess<TTarget>(RuleUserContext user, TTarget target, string ruleKey)
+    {
+        if (string.IsNullOrWhiteSpace(ruleKey)) return AccessDecision.NoRules;
+
+        var rules = Candidates<TTarget>(user, RuleKind.Access).Where(r => KeyMatches(r.FieldName, ruleKey)).ToList();
+        if (rules.Count == 0) return AccessDecision.NoRules;
+
+        var hits = rules.Where(r => Matches(r, user, target)).ToList();
+        var allowed = RuleCombiner.CombineAccess(hits.Select(r => r.ReadAccess));
+
+        // 拒絕訊息：優先取命中 ForceDeny 的規則，其次取優先序最高的規則酬載
+        var source = hits.Where(r => r.ReadAccess == FieldAccessLevel.ForceDeny).OrderByDescending(r => r.Priority).FirstOrDefault()
+                     ?? rules.OrderByDescending(r => r.Priority).First();
+        return new AccessDecision(true, allowed, allowed ? null : Str(Payload(source), "errorMessage"));
+    }
+
     public IReadOnlyList<FormFieldState> EvaluateForm<TTarget>(RuleUserContext user, TTarget target) =>
         Candidates<TTarget>(user, RuleKind.Validation)
             .Where(r => !string.IsNullOrEmpty(r.FieldName) && Matches(r, user, target))

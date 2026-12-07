@@ -34,7 +34,7 @@ namespace SGSFramework.ModulePlugin.Systems.Module.Loaders
         {
             using var scope = _serviceProvider.CreateScope();
             await ModuleLoaderExtensions.RegisterModuleToDbAsync(_assembly, _moduleName, _dllPath, scope.ServiceProvider, _isHostBuiltin);
-            Log.Information("模組 {Name} 依賴註冊與資料庫同步完成。", _moduleName);
+            Log.Information("模組 {ModuleName} 依賴註冊與資料庫同步完成。", _moduleName);
         }
 
         public Task StopAsync(CancellationToken cancellationToken) => Task.CompletedTask;

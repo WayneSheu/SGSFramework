@@ -30,7 +30,7 @@ namespace SGSFramework.ModulePlugin.Systems.Module.Services
 
             try
             {
-                _logger.LogInformation("Initializing module: {Name}", module.ModuleName);
+                _logger.LogInformation("Initializing module: {ModuleName}", module.ModuleName);
 
                 // 1. 執行初始化邏輯
                 await module.OnApplicationConfigureAsync(app);
@@ -49,13 +49,13 @@ namespace SGSFramework.ModulePlugin.Systems.Module.Services
                     GC.GetTotalMemory(false)
                 );
 
-                _logger.LogInformation("Module {Name} initialized successfully in {Elapsed}ms",
+                _logger.LogInformation("Module {ModuleName} initialized successfully in {Elapsed}ms",
                     module.ModuleName, sw.ElapsedMilliseconds);
             }
             catch (Exception ex)
             {
                 sw.Stop();
-                _logger.LogError(ex, "Failed to initialize module: {Name}", module.ModuleName);
+                _logger.LogError(ex, "Failed to initialize module: {ModuleName}", module.ModuleName);
                 throw; // 依據企業級規範，初始化失敗通常應阻斷啟動流程
             }
         }

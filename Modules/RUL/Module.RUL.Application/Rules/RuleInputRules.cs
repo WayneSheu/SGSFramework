@@ -18,6 +18,7 @@ public static class RuleInputRules
         (RuleDomain.DynamicForm, RuleKind.Validation) => true,
         (RuleDomain.RiskControl, RuleKind.Risk) => true,
         (RuleDomain.Pricing, RuleKind.Pricing) => true,
+        (RuleDomain.EndpointAccess, RuleKind.Access) => true,
         _ => false
     };
 
@@ -54,6 +55,10 @@ public static class RuleInputRules
                 break;
             case RuleKind.Risk:
                 if (r.Risk is null && string.IsNullOrWhiteSpace(r.OutputPayload)) return "風控規則須指定決策（Risk 或酬載 decision）。";
+                break;
+            case RuleKind.Access:
+                if (string.IsNullOrWhiteSpace(r.FieldName)) return "端點存取規則必須指定規則鍵（例：ORG.MELABORATORYREPORT，可用 ORG.* 前綴）。";
+                if (r.ReadAccess is not (FieldAccessLevel.Allow or FieldAccessLevel.ForceDeny)) return "端點存取規則的讀取等級只能是 Allow（允許）或 ForceDeny（強制拒絕）。";
                 break;
             case RuleKind.Pricing:
                 if (string.IsNullOrWhiteSpace(r.ActionExpr)) return "計價規則必須提供折扣倍率運算式。";

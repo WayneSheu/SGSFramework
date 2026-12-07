@@ -107,13 +107,25 @@ namespace SGSFramework.Core.Abstractions.ReportAccess
                 return true;
             }
 
-            return categoryCodes
-                .Where(code => subject.LabCategoryCodes.Contains(code, StringComparer.OrdinalIgnoreCase))
-                .Any(code => subject.Grants.Any(g =>
+            var authorized = AuthorizedCategoryCodes(subject, action);
+            return categoryCodes.Any(code => authorized.Contains(code, StringComparer.OrdinalIgnoreCase));
+        }
+
+        /// <summary>
+        /// 類別層級可用的類別代碼（無特定報告）：實驗室承作，且使用者對該類別具指定動作之授權
+        /// （授權的實驗室範圍相符，資料範圍為 Global 或本人為實驗室成員）。不含超級管理員的短路，供端點存取規則引用。
+        /// </summary>
+        public static IReadOnlyCollection<string> AuthorizedCategoryCodes(ReportAccessSubject subject, ReportActions action)
+        {
+            ArgumentNullException.ThrowIfNull(subject);
+
+            return subject.LabCategoryCodes
+                .Where(code => subject.Grants.Any(g =>
                     string.Equals(g.CategoryCode, code, StringComparison.OrdinalIgnoreCase) &&
                     (g.TenantLabId is null || g.TenantLabId == subject.TenantLabId) &&
                     g.Actions.HasFlag(action) &&
-                    (g.DataScope == ReportDataScope.Global || subject.IsLabMember)));
+                    (g.DataScope == ReportDataScope.Global || subject.IsLabMember)))
+                .ToList();
         }
 
         private static IEnumerable<EffectiveReportGrant> MatchGrants(

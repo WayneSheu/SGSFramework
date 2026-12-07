@@ -29,6 +29,18 @@ public static class RuleCombiner
         return allow;
     }
 
+    /// <summary>端點存取：任一 ForceDeny 即拒絕；至少一筆 Allow 才通過；沒有命中視為拒絕。</summary>
+    public static bool CombineAccess(IEnumerable<FieldAccessLevel> matched)
+    {
+        var allow = false;
+        foreach (var m in matched)
+        {
+            if (m == FieldAccessLevel.ForceDeny) return false;
+            if (m == FieldAccessLevel.Allow) allow = true;
+        }
+        return allow;
+    }
+
     /// <summary>風控：Block 短路；否則 ManualReview &gt; Pass；沒有命中為 Pass。</summary>
     public static RiskDecision CombineRisk(IEnumerable<RiskDecision> matched)
     {

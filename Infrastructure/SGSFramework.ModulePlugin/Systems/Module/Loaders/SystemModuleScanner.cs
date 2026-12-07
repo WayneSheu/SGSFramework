@@ -38,7 +38,7 @@ namespace SGSFramework.ModulePlugin.Systems.Module.Loaders
                     }
                     catch (Exception ex)
                     {
-                        Log.Warning(ex, ">>> [SystemModuleScanner] 無法載入框架組件: {Name}", library.Name);
+                        Log.Warning(ex, ">>> [SystemModuleScanner] 無法載入框架組件: {AssemblyName}", library.Name);
                     }
                 }
             }
