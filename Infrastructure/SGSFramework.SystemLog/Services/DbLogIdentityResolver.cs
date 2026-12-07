@@ -40,10 +40,14 @@ namespace SGSFramework.SystemLog.Services
                         if (!string.IsNullOrEmpty(u.Id) && !string.IsNullOrEmpty(u.Name)) users[u.Id] = u.Name;
                 }
 
-                if (tenantIds.Count > 0)
+                // TenantId 為 Guid 字串，對應 org.Organization.TenantLabId（Id 為 int，不可直接比對）
+                var tenantGuids = tenantIds
+                    .Select(id => Guid.TryParse(id, out var g) ? g : (Guid?)null)
+                    .Where(g => g.HasValue).Select(g => g!.Value).Distinct().ToList();
+                if (tenantGuids.Count > 0)
                 {
-                    var ps = tenantIds.Select((id, i) => new SqlParameter($"@t{i}", id)).ToArray();
-                    var sql = $"SELECT CAST(Id AS NVARCHAR(36)) AS Id, COALESCE(Name, Id) AS Name FROM org.Organization WHERE Id IN ({string.Join(", ", ps.Select(p => p.ParameterName))})";
+                    var ps = tenantGuids.Select((id, i) => new SqlParameter($"@t{i}", id)).ToArray();
+                    var sql = $"SELECT CAST(TenantLabId AS NVARCHAR(36)) AS Id, Name FROM org.Organization WHERE TenantLabId IN ({string.Join(", ", ps.Select(p => p.ParameterName))})";
                     foreach (var t in await db.Database.SqlQueryRaw<Lookup>(sql, ps.Cast<object>().ToArray()).ToListAsync(cancellationToken))
                         if (!string.IsNullOrEmpty(t.Id) && !string.IsNullOrEmpty(t.Name)) tenants[t.Id] = t.Name;
                 }
