@@ -221,9 +221,9 @@ public class PermissionManagementService<TDbContext> : IPermissionManagementServ
                         .Select(x => x.First())
                         .FirstOrDefault()
                 })
-                .OrderBy(x => x.Section?.SectionOrder ?? resolver.ModuleOrder(x.Group.Key) ?? int.MaxValue)
-                .ThenBy(x => x.Section?.GroupOrder ?? int.MaxValue)
-                .ThenBy(x => x.Section?.GroupTitle ?? ModuleTitleOf(x.Group.First()), StringComparer.CurrentCulture)
+                // 模組檢視的排序與標題與「系統功能管理」的功能樹一致（不隨選單變動）：模組自訂順序 → 標題
+                .OrderBy(x => resolver.ModuleOrder(x.Group.Key) ?? int.MaxValue)
+                .ThenBy(x => ModuleTitleOf(x.Group.First()), StringComparer.CurrentCulture)
                 .ToList();
 
             foreach (var moduleEntry in moduleGroups)
@@ -235,10 +235,8 @@ public class PermissionManagementService<TDbContext> : IPermissionManagementServ
                 var moduleDto = new PermissionModuleDto
                 {
                     ModuleName = moduleGroup.Key,
-                    // 模組標題 = 選單群組名稱（區段下第一層，例如 系統管理）；領域類另存 SectionTitle
-                    ModuleTitle = moduleEntry.Section?.GroupTitle ?? moduleEntry.Section?.SectionTitle ?? ModuleTitleOf(moduleGroup.First()),
-                    SectionTitle = moduleEntry.Section?.SectionTitle,
-                    MenuItemCount = moduleEntry.Section?.TopChildCount,
+                    // 模組標題取自功能管理（含自訂名稱），與選單分組無關；領域類 / 選單項目數僅出現在選單檢視
+                    ModuleTitle = ModuleTitleOf(moduleGroup.First()),
                     Description = moduleGroup.FirstOrDefault()?.Description,
                     Functions = new List<PermissionFunctionDto>()
                 };
@@ -260,8 +258,6 @@ public class PermissionManagementService<TDbContext> : IPermissionManagementServ
                         FunctionName = controllerGroup.Key,
                         FunctionTitle = controllerTitle,
                         ModuleName = moduleGroup.Key,
-                        GroupTitle = FunctionGroupTitle(menu.Find(moduleGroup.Key, controllerGroup.Key), moduleEntry.Section),
-                        GroupItemCount = FunctionGroupItemCount(menu.Find(moduleGroup.Key, controllerGroup.Key), moduleEntry.Section),
                         Description = first.Description,
                         ActionPermissions = new List<PermissionActionDto>()
                     };
@@ -929,19 +925,6 @@ public class PermissionManagementService<TDbContext> : IPermissionManagementServ
     }
 
     /// <summary>
-    /// 功能在權限樹中的群組標題：與模組同一個選單群組 → 只顯示子群組；位於其他選單群組 → 「群組 › 子群組」
-    /// </summary>
-    private static string? FunctionGroupTitle(MenuPlacement? function, MenuPlacement? moduleHome)
-    {
-        if (function is null) return null;
-        var sameTop = moduleHome is not null && string.Equals(function.TopKey, moduleHome.TopKey, StringComparison.Ordinal);
-        if (sameTop) return function.SubGroupTitle;
-        return string.IsNullOrWhiteSpace(function.SubGroupTitle)
-            ? function.GroupTitle
-            : (string.IsNullOrWhiteSpace(function.GroupTitle) ? function.SubGroupTitle : $"{function.GroupTitle} › {function.SubGroupTitle}");
-    }
-
-    /// <summary>
     /// 選單檢視：節點 = 選單群組（區段下第一層），依選單順序排列；
     /// 不在選單中的功能併入其所屬模組的主要選單群組（排在最後），模組完全不在選單時以模組自成一個節點（排在所有選單群組之後）。
     /// ModuleName 為選單節點 Key（唯一），實際模組名稱記於各功能的 ModuleName。
@@ -1086,15 +1069,6 @@ public class PermissionManagementService<TDbContext> : IPermissionManagementServ
         }
 
         return result;
-    }
-
-    /// <summary>與 <see cref="FunctionGroupTitle"/> 對應的選單項目數</summary>
-    private static int? FunctionGroupItemCount(MenuPlacement? function, MenuPlacement? moduleHome)
-    {
-        if (function is null) return null;
-        var sameTop = moduleHome is not null && string.Equals(function.TopKey, moduleHome.TopKey, StringComparison.Ordinal);
-        if (!string.IsNullOrWhiteSpace(function.SubGroupTitle)) return function.SubGroupChildCount;
-        return sameTop ? null : function.TopChildCount;
     }
 
     private List<PermissionAuditInfoItemDto> EnrichPermissionDetails(IEnumerable<string> permissionKeys, MenuLookup? menu = null)
