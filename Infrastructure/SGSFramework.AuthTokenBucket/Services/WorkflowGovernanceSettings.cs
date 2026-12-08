@@ -21,6 +21,12 @@ public sealed class WorkflowGovernanceSettings(
 
     public bool DefaultCrDualSignoffRequired => configuration.GetValue("PmsGovernance:CrDualSignoffRequired", true);
 
+    public bool DefaultDfmApprovalRequired => configuration.GetValue("Dfm:RequireApproval", true);
+
+    /// <remarks>舊資料列沒有 DfmApprovalRequired 屬性時（null）採用 appsettings 預設。</remarks>
+    public async Task<bool> IsDfmApprovalRequiredAsync(CancellationToken cancellationToken = default) =>
+        (await LoadAsync(cancellationToken).ConfigureAwait(false))?.DfmApprovalRequired ?? DefaultDfmApprovalRequired;
+
     public async Task<bool> IsContractSeparationRequiredAsync(CancellationToken cancellationToken = default) =>
         (await LoadAsync(cancellationToken).ConfigureAwait(false))?.ContractSeparationRequired ?? DefaultContractSeparationRequired;
 

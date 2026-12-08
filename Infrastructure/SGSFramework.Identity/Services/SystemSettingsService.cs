@@ -78,13 +78,15 @@ namespace SGSFramework.Identity.Services
                 {
                     ContractSeparationRequired = await _workflowGovernance.IsContractSeparationRequiredAsync(cancellationToken),
                     CrDualSignoffRequired = await _workflowGovernance.IsCrDualSignoffRequiredAsync(cancellationToken),
+                    DfmApprovalRequired = await _workflowGovernance.IsDfmApprovalRequiredAsync(cancellationToken),
                     UpdatedAt = workflowRow?.UpdatedAt,
                     UpdatedBy = workflowRow?.UpdatedByName
                 },
                 WorkflowGovernanceDefaults = new WorkflowGovernanceSettingsDto
                 {
                     ContractSeparationRequired = _workflowGovernance.DefaultContractSeparationRequired,
-                    CrDualSignoffRequired = _workflowGovernance.DefaultCrDualSignoffRequired
+                    CrDualSignoffRequired = _workflowGovernance.DefaultCrDualSignoffRequired,
+                    DfmApprovalRequired = _workflowGovernance.DefaultDfmApprovalRequired
                 }
             };
         }
@@ -168,6 +170,7 @@ namespace SGSFramework.Identity.Services
 
             var previousSeparation = await _workflowGovernance.IsContractSeparationRequiredAsync(cancellationToken);
             var previousDual = await _workflowGovernance.IsCrDualSignoffRequiredAsync(cancellationToken);
+            var previousDfm = await _workflowGovernance.IsDfmApprovalRequiredAsync(cancellationToken);
             var changes = new List<string>();
 
             if (previousSeparation != settings.ContractSeparationRequired)
@@ -188,9 +191,19 @@ namespace SGSFramework.Identity.Services
                 }
             }
 
+            if (previousDfm != settings.DfmApprovalRequired)
+            {
+                changes.Add($"動態表單版本須核准：{Format(previousDfm)} → {Format(settings.DfmApprovalRequired)}");
+                if (!settings.DfmApprovalRequired)
+                {
+                    changes.Add("已停用動態表單版本核准：設計者送審即發佈（既有待審版本仍須核准或撤回）");
+                }
+            }
+
             // 與 appsettings 預設相同時不保留自訂設定，讓 appsettings 持續作為預設來源
             var isDefault = settings.ContractSeparationRequired == _workflowGovernance.DefaultContractSeparationRequired &&
-                            settings.CrDualSignoffRequired == _workflowGovernance.DefaultCrDualSignoffRequired;
+                            settings.CrDualSignoffRequired == _workflowGovernance.DefaultCrDualSignoffRequired &&
+                            settings.DfmApprovalRequired == _workflowGovernance.DefaultDfmApprovalRequired;
             var hasRow = await FindAsync(SystemSettingKeys.WorkflowGovernance, tracking: false, cancellationToken) is not null;
 
             if (changes.Count == 0)
@@ -206,7 +219,7 @@ namespace SGSFramework.Identity.Services
                 if (isDefault) changes.Add("已恢復為 appsettings 預設值");
 
                 await SaveAsync(SystemSettingKeys.WorkflowGovernance,
-                    isDefault ? null : new SGSFramework.Core.Abstractions.Governance.WorkflowGovernanceSettingValue(settings.ContractSeparationRequired, settings.CrDualSignoffRequired),
+                    isDefault ? null : new SGSFramework.Core.Abstractions.Governance.WorkflowGovernanceSettingValue(settings.ContractSeparationRequired, settings.CrDualSignoffRequired, settings.DfmApprovalRequired),
                     changes, clientIp, cancellationToken);
 
                 _logger.LogInformation("專案 / 合約審批設定已更新並立即生效：{Changes}", string.Join("；", changes));
@@ -218,6 +231,7 @@ namespace SGSFramework.Identity.Services
             {
                 ContractSeparationRequired = settings.ContractSeparationRequired,
                 CrDualSignoffRequired = settings.CrDualSignoffRequired,
+                DfmApprovalRequired = settings.DfmApprovalRequired,
                 UpdatedAt = row?.UpdatedAt,
                 UpdatedBy = row?.UpdatedByName
             };

@@ -91,6 +91,11 @@
     <Project Path="Modules/RPT/Module.RPT.Infrastructure/SGS.Modules.RPT.Infrastructure.csproj" />
     <Project Path="Modules/RPT/Module.RPT/SGS.Modules.RPT.csproj" />
   </Folder>
+  <Folder Name="/Modules/DFM/">
+    <Project Path="Modules/DFM/Module.DFM.Application/SGS.Modules.DFM.Application.csproj" />
+    <Project Path="Modules/DFM/Module.DFM.Infrastructure/SGS.Modules.DFM.Infrastructure.csproj" />
+    <Project Path="Modules/DFM/Module.DFM/SGS.Modules.DFM.csproj" />
+  </Folder>
   <Folder Name="/Modules/RUL/">
     <Project Path="Modules/RUL/Module.RUL.Application/SGS.Modules.RUL.Application.csproj" />
     <Project Path="Modules/RUL/Module.RUL.Infrastructure/SGS.Modules.RUL.Infrastructure.csproj" />
@@ -103,6 +108,7 @@
   </Folder>
   <Folder Name="/Shared/">
     <Project Path="Shared/SGSFramework.Core/SGSFramework.Core.csproj" />
+    <Project Path="Shared/SGSFramework.DynamicForms/SGSFramework.DynamicForms.csproj" />
   </Folder>
   <Folder Name="/Template/" />
   <Folder Name="/Template/SgsModule/">
@@ -192,11 +198,13 @@
     <Project Path="Tests/SGS.Modules.PMS.Tests/SGS.Modules.PMS.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.QTN.Tests/SGS.Modules.QTN.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.RPT.Tests/SGS.Modules.RPT.Tests.csproj" />
+    <Project Path="Tests/SGS.Modules.DFM.Tests/SGS.Modules.DFM.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.RUL.Tests/SGS.Modules.RUL.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.SCH.Tests/SGS.Modules.SCH.Tests.csproj" />
     <Project Path="Tests/SGSFramework.Core.Tests/SGSFramework.Core.Tests.csproj" />
     <Project Path="Tests/SGSFramework.Identity.Tests/SGSFramework.Identity.Tests.csproj" />
     <Project Path="Tests/SGSFramework.RuleEngine.Tests/SGSFramework.RuleEngine.Tests.csproj" />
+    <Project Path="Tests/SGSFramework.DynamicForms.Tests/SGSFramework.DynamicForms.Tests.csproj" />
     <Project Path="Tests/SGSFramework.AuthRules.Tests/SGSFramework.AuthRules.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.ORG.Tests/SGS.Modules.ORG.Tests.csproj" />
   </Folder>

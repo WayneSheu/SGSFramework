@@ -1,0 +1,55 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <NoWarn>$(NoWarn);1591</NoWarn>
+    <!-- SGSFramework 根目錄：自本專案往上尋找 MyModuleKey.snk；模組放在 SGSFramework 底下任何層級皆可（含 Visual Studio 建立的多一層資料夾） -->
+    <SgsRoot>$([MSBuild]::EnsureTrailingSlash('$([MSBuild]::GetDirectoryNameOfFileAbove($(MSBuildThisFileDirectory), MyModuleKey.snk))'))</SgsRoot>
+  </PropertyGroup>
+
+  <!-- 不在 SGSFramework 底下建立時，給出明確訊息，而非一串「找不到專案」 -->
+  <Target Name="CheckSgsRoot" BeforeTargets="Restore;Build">
+    <Error Condition="'$(SgsRoot)' == '' Or '$(SgsRoot)' == '\'" Text="找不到 SGSFramework 根目錄（往上層搜尋不到 MyModuleKey.snk）。請將本模組放在 SGSFramework 資料夾底下，建議 SGSFramework\Modules\{CODE}。" />
+  </Target>
+
+  <PropertyGroup>
+    <GeneratePackageOnBuild>false</GeneratePackageOnBuild>
+    <PackageId>SES.Modules.DFM</PackageId>
+    <Version>1.0.0</Version>
+    <Company>SES</Company>
+    <Description>動態表單引擎：表單設計器、版本發佈（Maker-Checker）、填寫與提交紀錄</Description>
+    <SignAssembly>True</SignAssembly>
+    <AssemblyOriginatorKeyFile>$(SgsRoot)MyModuleKey.snk</AssemblyOriginatorKeyFile>
+    <!-- 外掛部署目錄：不依賴 $(SolutionDir)，單獨建置專案亦可正確複製 -->
+    <HostPluginDir>$(SgsRoot)Host\PhysLIMS.API\bin\$(Configuration)\net10.0\plugins\</HostPluginDir>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+  <ItemGroup>
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="$(SgsRoot)Infrastructure\SGSFramework.AuthTokenBucket\SGSFramework.AuthTokenBucket.csproj" />
+    <ProjectReference Include="..\Module.DFM.Application\SGS.Modules.DFM.Application.csproj" />
+    <ProjectReference Include="..\Module.DFM.Infrastructure\SGS.Modules.DFM.Infrastructure.csproj" />
+  </ItemGroup>
+
+  <!-- 建置後將模組主程式與附屬組件複製至 API 主專案的 plugins 目錄（由 ModuleLoader 以獨立 ALC 載入）；
+       第三方套件不得放入 plugins（會被當成主模組驗證簽章而隔離），由 Host 主程式目錄提供 -->
+  <Target Name="CopyModuleDllToHost" AfterTargets="Build">
+    <ItemGroup>
+      <ModuleFiles Include="$(TargetDir)SGS.Modules.DFM*.dll;$(TargetDir)SGS.Modules.DFM*.pdb" />
+    </ItemGroup>
+    <Copy SourceFiles="@(ModuleFiles)" DestinationFolder="$(HostPluginDir)" SkipUnchangedFiles="true" />
+  </Target>
+
+  <Target Name="PostBuild" AfterTargets="PostBuildEvent">
+    <Exec Command="powershell -Command &quot;&amp; { Set-AuthenticodeSignature -FilePath '$(TargetPath)' -Certificate (Get-ChildItem -Path Cert:\CurrentUser\My\DB22B4CE33AE64287F9392F3025EBCB7880BE213) -TimestampServer 'http://timestamp.digicert.com' }&quot;" />
+  </Target>
+
+</Project>

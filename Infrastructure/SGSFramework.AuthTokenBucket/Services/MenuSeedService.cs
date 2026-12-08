@@ -408,8 +408,9 @@ public class MenuSeedService<TDbContext> : IMenuSeedService
             var processedPageKeys = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
             var vacatedGroupIds = new HashSet<Guid>();
 
-            // 頁面對應的功能仍為選單入口時，其父級視為管理者於「選單管理」手動調整的結果，不再自動搬回預設群組
-            var menuControllerIds = menuTargets.Select(m => m.Id).ToHashSet();
+            // 頁面對應的功能仍為選單入口、且仍以此權限鍵為頁面時，其父級視為管理者於「選單管理」手動調整的結果，不再自動搬回預設群組；
+            // 若該功能的權限鍵已改變（頁面不再屬於它），則依目前擁有此權限鍵的功能重新歸位
+            var menuPageKeys = menuTargets.ToDictionary(m => m.Id, m => m.PermissionKey);
 
             // 領域類別排序：同一領域類別由多個模組宣告時，取最小值
             var domainOrders = menuTargets
@@ -504,7 +505,9 @@ public class MenuSeedService<TDbContext> : IMenuSeedService
                             isModified = true;
                         }
                         else if (pageNode.ParentId != groupNode.Id &&
-                                 !(pageNode.ControllerId.HasValue && menuControllerIds.Contains(pageNode.ControllerId.Value)) &&
+                                 !(pageNode.ControllerId.HasValue &&
+                                   menuPageKeys.TryGetValue(pageNode.ControllerId.Value, out var ownerKey) &&
+                                   string.Equals(ownerKey, pageKey, StringComparison.OrdinalIgnoreCase)) &&
                                  processedPageKeys.Add(pageKey))
                         {
                             // 功能改由其他 Controller 提供（原 Controller 已非選單入口）：既有頁面節點改掛到新的群組
@@ -513,6 +516,8 @@ public class MenuSeedService<TDbContext> : IMenuSeedService
                             pageNode.ControllerId = meta.Id;
                             pageNode.DisplayOrder = meta.DisplayOrder;
                             if (!string.IsNullOrWhiteSpace(meta.Path)) pageNode.Route = meta.Path;
+                            if (!string.IsNullOrWhiteSpace(meta.DisplayName)) pageNode.DisplayName = meta.DisplayName;
+                            if (!string.IsNullOrWhiteSpace(meta.Icon)) pageNode.Icon = meta.Icon;
                             isModified = true;
                             _logger.LogInformation("選單頁面 [{Key}] 已搬移至群組 [{Group}]。", pageKey, groupNode.DisplayName);
                             continue;

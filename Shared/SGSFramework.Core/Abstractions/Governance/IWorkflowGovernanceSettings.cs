@@ -21,11 +21,19 @@ namespace SGSFramework.Core.Abstractions.Governance
         /// </summary>
         Task<bool> IsCrDualSignoffRequiredAsync(CancellationToken cancellationToken = default);
 
+        /// <summary>
+        /// 動態表單（DFM）版本發佈是否須經他人核准（Maker-Checker）：停用時送審即發佈。
+        /// </summary>
+        Task<bool> IsDfmApprovalRequiredAsync(CancellationToken cancellationToken = default);
+
         /// <summary>appsettings 的預設值：合約職責分離</summary>
         bool DefaultContractSeparationRequired { get; }
 
         /// <summary>appsettings 的預設值：CR 雙簽</summary>
         bool DefaultCrDualSignoffRequired { get; }
+
+        /// <summary>appsettings 的預設值：動態表單版本須核准（Dfm:RequireApproval）</summary>
+        bool DefaultDfmApprovalRequired { get; }
     }
 
     /// <summary>core.SystemSettings 中專案 / 合約審批設定的分類鍵</summary>
@@ -35,5 +43,5 @@ namespace SGSFramework.Core.Abstractions.Governance
     }
 
     /// <summary>core.SystemSettings 中 PmsGovernance 設定的 JSON 內容</summary>
-    public sealed record WorkflowGovernanceSettingValue(bool ContractSeparationRequired = true, bool CrDualSignoffRequired = true);
+    public sealed record WorkflowGovernanceSettingValue(bool ContractSeparationRequired = true, bool CrDualSignoffRequired = true, bool? DfmApprovalRequired = null);
 }

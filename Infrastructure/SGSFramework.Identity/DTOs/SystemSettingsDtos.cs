@@ -41,6 +41,9 @@ namespace SGSFramework.Identity.DTOs
         /// <summary>CR 變更單是否須 PM 與 Tech Lead 雙簽（停用時任一人簽核即完成內部簽核）</summary>
         public bool CrDualSignoffRequired { get; set; } = true;
 
+        /// <summary>動態表單版本發佈是否須經他人核准（停用時送審即發佈）</summary>
+        public bool DfmApprovalRequired { get; set; } = true;
+
         public DateTimeOffset? UpdatedAt { get; set; }
 
         public string? UpdatedBy { get; set; }

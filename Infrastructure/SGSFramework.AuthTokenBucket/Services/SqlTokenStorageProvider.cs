@@ -126,6 +126,15 @@ namespace SGSFramework.AuthTokenBucket.Services
                         existingSession.RotatedAt = null;
                         existingSession.IsDead = false;
 
+                        // 重新登入即視為全新工作階段：清除前一次熔斷 / 登出 / 擠出留下的標記，
+                        // 否則此列會「活著但仍被標為凍結」，被線上人數 / 有效 Session 查詢排除，
+                        // 且日後失效時一律被誤判為 AccountLocked
+                        existingSession.IsFrozen = false;
+                        existingSession.RiskReason = null;
+                        existingSession.LastActiveAt = tokenEntity.LastActiveAt;
+                        existingSession.DeviceName = tokenEntity.DeviceName;
+                        existingSession.ClientIp = tokenEntity.ClientIp;
+
                         _context.UserRefreshTokens.Update(existingSession);
                     }
                     else
