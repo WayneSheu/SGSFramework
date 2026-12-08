@@ -1,21 +1,19 @@
-#nullable enable
+﻿#nullable enable
 
-namespace SGSFramework.Identity.Controllers.V1;
+namespace SGS.Modules.ORG.Controllers.V1;
 
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using SGSFramework.Core.Abstractions.Attributes;
-using SGSFramework.Core.Abstractions.Entities.Identities;
-using SGSFramework.Identity.Abstractions;
-using SGSFramework.Identity.Services;
+using SGSFramework.AuthTokenBucket.Services;
 using System;
 using System.Net.Mime;
 using System.Threading;
 using System.Threading.Tasks;
 
 /// <summary>
-/// 區域實驗室名錄：主管、成員與實驗室專屬角色指派（實驗室管理頁使用）
+/// 區域實驗室名錄：主管、成員與實驗室專屬角色指派（實驗室管理頁使用）；屬 ORG 模組，隨模組載入／卸載。
 /// </summary>
 [ApiController]
 [Authorize]
@@ -25,10 +23,10 @@ using System.Threading.Tasks;
 [Produces(MediaTypeNames.Application.Json)]
 public sealed class LabDirectoryController(
     ILabDirectoryService labDirectoryService,
-    IRoleManagementService<ApplicationRole, Guid> roleManagementService) : ControllerBase
+    IRoleLabScopeService roleLabScopeService) : ControllerBase
 {
     private readonly ILabDirectoryService _directory = labDirectoryService ?? throw new ArgumentNullException(nameof(labDirectoryService));
-    private readonly IRoleManagementService<ApplicationRole, Guid> _roles = roleManagementService ?? throw new ArgumentNullException(nameof(roleManagementService));
+    private readonly IRoleLabScopeService _roles = roleLabScopeService ?? throw new ArgumentNullException(nameof(roleLabScopeService));
 
     public sealed record SetManagerRequest(Guid? UserId);
 

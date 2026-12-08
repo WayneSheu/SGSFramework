@@ -59,6 +59,8 @@ namespace SGSFramework.Identity.Extensions
             // 4. 註冊角色與使用者管理服務 (同時支援開放泛型與具體對應)
             services.AddScoped(typeof(IRoleManagementService<,>), typeof(RoleManagementService<,>));
             services.AddScoped<IRoleManagementService<TRole, TKey>, RoleManagementService<TRole, TKey>>();
+            // 實驗室專屬角色的適用實驗室維護：供 ORG 外掛模組的控制器注入（契約位於 AuthTokenBucket）
+            services.AddScoped<SGSFramework.AuthTokenBucket.Services.IRoleLabScopeService>(sp => sp.GetRequiredService<IRoleManagementService<TRole, TKey>>());
 
             // 過渡期角色：期限管理與到期自動回收排程
             services.AddScoped<IRoleExpirationService, RoleExpirationService>();
@@ -66,7 +68,7 @@ namespace SGSFramework.Identity.Extensions
 
             // 定期權限覆核
             services.AddScoped<IAccessReviewService, AccessReviewService>();
-            services.AddScoped<ILabDirectoryService, LabDirectoryService>();
+            services.AddScoped<SGSFramework.AuthTokenBucket.Services.ILabDirectoryService, LabDirectoryService>();
             // 使用者維護範圍（由 RUL Row 規則決定可見成員）
             services.AddScoped<IUserMemberScope, UserMemberScopeService>();
 

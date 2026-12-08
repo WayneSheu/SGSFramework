@@ -429,6 +429,40 @@ public sealed class LabAuditService(
             .ToList();
     }
 
+    /// <summary>
+    /// 稽核員於目標實驗室所屬「實驗室別」（上層組織）下若有歸屬，但歸屬已全部停用／失效，則不得指派稽核；
+    /// 於該實驗室別完全沒有歸屬者不受限（稽核員本來就可跨實驗室別）。
+    /// 僅計入主要／兼任歸屬，支援（Support）歸屬不視為歸屬於該實驗室別。
+    /// </summary>
+    /// <returns>錯誤訊息；通過檢查為 null</returns>
+    private async Task<string?> CheckLabCategoryMembershipAsync(
+        Guid userId, string userDisplay, OrganizationInfoContract lab, CancellationToken cancellationToken)
+    {
+        if (lab.ParentTenantLabId is not { } categoryId) return null;
+
+        var mappings = await dbContext.Set<UserLabMapping>().AsNoTracking()
+            .Where(m => m.UserId == userId && m.AssignmentType != LabAssignmentType.Support)
+            .ToListAsync(cancellationToken).ConfigureAwait(false);
+        if (mappings.Count == 0) return null;
+
+        var now = timeProvider.GetUtcNow();
+        bool hasMembership = false;
+        foreach (var mapping in mappings)
+        {
+            var org = mapping.TenantLabId == lab.TenantLabId
+                ? lab
+                : await orgIntegrationService.GetOrganizationByIdAsync(mapping.TenantLabId, cancellationToken).ConfigureAwait(false);
+            if (org?.ParentTenantLabId != categoryId) continue;
+
+            hasMembership = true;
+            if (mapping.IsValidAt(now)) return null;
+        }
+
+        if (!hasMembership) return null;
+        var category = string.IsNullOrWhiteSpace(lab.ParentLabCode) ? lab.ParentLabName : lab.ParentLabCode;
+        return $"使用者「{userDisplay}」於實驗室別「{category}」的歸屬已全部停用，無法指派稽核該實驗室別。";
+    }
+
     public async Task<(bool Succeeded, string Message, LabAuditAssignmentDto? Assignment)> CreateAsync(
         CreateLabAuditRequest request, CancellationToken cancellationToken = default)
     {
@@ -450,6 +484,10 @@ public sealed class LabAuditService(
         var lab = await orgIntegrationService.GetOrganizationByIdAsync(request.TenantLabId, cancellationToken).ConfigureAwait(false);
         if (lab is null) return (false, "找不到指定的區域實驗室。", null);
         if (!lab.IsActive) return (false, $"實驗室「{lab.Name}」已停用，無法指派稽核。", null);
+        if (await CheckLabCategoryMembershipAsync(user.Id, Display(user), lab, cancellationToken).ConfigureAwait(false) is { } membershipError)
+        {
+            return (false, membershipError, null);
+        }
 
         bool overlaps = await dbContext.Set<LabAuditAssignment>().AsNoTracking()
             .AnyAsync(a => a.UserId == user.Id && a.TenantLabId == request.TenantLabId && a.RevokedAt == null &&
@@ -558,6 +596,14 @@ public sealed class LabAuditService(
             var lab = await GetLabAsync(item.TenantLabId).ConfigureAwait(false);
             if (lab is null) errors[i] = "找不到指定的區域實驗室。";
             else if (!lab.Value.IsActive) errors[i] = $"實驗室「{lab.Value.Name}」已停用，無法指派稽核。";
+            else
+            {
+                var org = await orgIntegrationService.GetOrganizationByIdAsync(item.TenantLabId, cancellationToken).ConfigureAwait(false);
+                if (org is not null)
+                {
+                    errors[i] = await CheckLabCategoryMembershipAsync(user.Id, Display(user), org, cancellationToken).ConfigureAwait(false);
+                }
+            }
         }
 
         // 2) 與資料庫既有（未撤銷）指派比對：單次查詢涵蓋批次內所有稽核員
@@ -684,6 +730,10 @@ public sealed class LabAuditService(
         var lab = await orgIntegrationService.GetOrganizationByIdAsync(request.TenantLabId, cancellationToken).ConfigureAwait(false);
         if (lab is null) return (false, "找不到指定的區域實驗室。", null);
         if (!lab.IsActive) return (false, $"實驗室「{lab.Name}」已停用，無法指派稽核。", null);
+        if (await CheckLabCategoryMembershipAsync(user.Id, Display(user), lab, cancellationToken).ConfigureAwait(false) is { } membershipError)
+        {
+            return (false, membershipError, null);
+        }
 
         bool overlaps = await dbContext.Set<LabAuditAssignment>().AsNoTracking()
             .AnyAsync(a => a.Id != id && a.UserId == user.Id && a.TenantLabId == request.TenantLabId && a.RevokedAt == null &&
@@ -781,6 +831,10 @@ public sealed class LabAuditService(
         var lab = await orgIntegrationService.GetOrganizationByIdAsync(entity.TenantLabId, cancellationToken).ConfigureAwait(false);
         if (lab is null) return (false, "找不到原受稽核的區域實驗室，無法還原。", null);
         if (!lab.IsActive) return (false, $"實驗室「{lab.Name}」已停用，無法還原稽核指派。", null);
+        if (await CheckLabCategoryMembershipAsync(user.Id, Display(user), lab, cancellationToken).ConfigureAwait(false) is { } membershipError)
+        {
+            return (false, membershipError, null);
+        }
 
         // 還原後會再度有效：不可與同稽核員、同實驗室的其他有效指派期間重疊
         bool overlaps = await dbContext.Set<LabAuditAssignment>().AsNoTracking()

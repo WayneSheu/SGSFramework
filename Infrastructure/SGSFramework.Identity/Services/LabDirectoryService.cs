@@ -5,6 +5,7 @@ namespace SGSFramework.Identity.Services
     using Microsoft.AspNetCore.Http;
     using Microsoft.EntityFrameworkCore;
     using Microsoft.Extensions.Logging;
+    using SGSFramework.AuthTokenBucket.Services;
     using SGSFramework.Core.Abstractions.Entities.Identities;
     using System;
     using System.Collections.Generic;
@@ -12,38 +13,6 @@ namespace SGSFramework.Identity.Services
     using System.Security.Claims;
     using System.Threading;
     using System.Threading.Tasks;
-
-    /// <summary>區域實驗室成員（UserLabMapping）</summary>
-    public sealed record LabMemberDto(
-        string UserId,
-        string UserName,
-        string FullName,
-        string? EmployeeNo,
-        string? Email,
-        bool IsPrimary,
-        string? JobTitle,
-        DateTimeOffset EffectiveDate,
-        DateTimeOffset? ExpiryDate,
-        bool IsActive,
-        bool IsManager);
-
-    /// <summary>區域實驗室名錄：主管與成員</summary>
-    public sealed record LabDirectoryDto(
-        Guid TenantLabId,
-        string? ManagerUserId,
-        string? ManagerName,
-        string? ManagerEmail,
-        DateTimeOffset? ManagerUpdatedAt,
-        string? ManagerUpdatedBy,
-        IReadOnlyList<LabMemberDto> Members);
-
-    public interface ILabDirectoryService
-    {
-        Task<LabDirectoryDto> GetAsync(Guid tenantLabId, CancellationToken cancellationToken = default);
-
-        /// <summary>設定或清除（userId 為 null）區域實驗室主管</summary>
-        Task<(bool Succeeded, string Message)> SetManagerAsync(Guid tenantLabId, Guid? userId, CancellationToken cancellationToken = default);
-    }
 
     public sealed class LabDirectoryService(
         DbContext dbContext,

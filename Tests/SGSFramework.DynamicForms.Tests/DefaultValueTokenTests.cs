@@ -1,4 +1,4 @@
-using System.Text.Json.Nodes;
+﻿using System.Text.Json.Nodes;
 using FluentAssertions;
 using SGSFramework.DynamicForms.Builder;
 using SGSFramework.DynamicForms.Engine;
@@ -137,5 +137,15 @@ public class DefaultValueTokenTests
         var result = FormEngine.Process(schema, raw, validate: true, clock: new FixedClock(CrossDay));
 
         result.Data["createdAt"]!.GetValue<string>().Should().Be("2026-03-04");
+    }
+
+    [Fact]
+    public void Condition_leaf_without_field_gives_clear_error()
+    {
+        var model = Model(f => f.RequiredWhen = new ConditionGroup { Conditions = [new ConditionLeaf { Field = "" }] });
+
+        var result = FormBuilderCompiler.Compile(model);
+
+        result.Errors.Should().ContainSingle(e => e.Message.Contains("尚未選擇欄位"));
     }
 }

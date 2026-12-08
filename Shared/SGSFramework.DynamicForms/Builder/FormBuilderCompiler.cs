@@ -271,6 +271,11 @@ public static class FormBuilderCompiler
         var items = new JsonArray();
         foreach (var leaf in group.Conditions)
         {
+            if (string.IsNullOrWhiteSpace(leaf.Field))
+            {
+                error(path, "有一列條件尚未選擇欄位，請選擇欄位或刪除該列條件。");
+                continue;
+            }
             if (!scope.TryResolvePath(leaf.Field, out var left))
             {
                 error(path, $"條件引用的欄位不存在：{leaf.Field}");
@@ -281,6 +286,11 @@ public static class FormBuilderCompiler
             if (leaf.ValueType == ConditionValueType.Field)
             {
                 var other = JsonLogic.ToText(leaf.Value);
+                if (string.IsNullOrWhiteSpace(other))
+                {
+                    error(path, "有一列條件選擇了「比較欄位」，但尚未選擇要比較的欄位。");
+                    continue;
+                }
                 if (!scope.TryResolvePath(other, out var rightPath))
                 {
                     error(path, $"條件比較的欄位不存在：{other}");
