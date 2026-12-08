@@ -25,6 +25,9 @@ public static class ServiceCollectionExtensions
 
             services.AddSingleton<DfmSchemaCache>();
             services.AddScoped<IFormDataSourceProvider, LookupDataSourceProvider>();
+            services.AddScoped<IFormDataSourceProvider, PublishedFormsDataSourceProvider>();
+            services.AddScoped<IAsyncFormFunction, MySubmissionsTotalFunction>();
+            services.AddScoped<IAsyncFormFunction, MySubmissionsTodayFunction>();
             services.AddScoped<DataSourceService>();
             services.AddScoped<FormCatalogService>();
             services.AddScoped<DfmFileService>();
