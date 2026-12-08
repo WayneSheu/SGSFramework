@@ -114,6 +114,13 @@ public static class ServiceCollectionExtensions
             services.AddRecurringJob<MtgAudioRetentionJob>(MtgAudioRetentionJob.JobId, "MTG 過期錄音清除", "30 4 * * *");
         }
 
+        // DFM 排程作業（端點由 SGS.Modules.DFM 外掛提供）：僅於設定未連結上傳保留時數（Dfm:OrphanUploadRetentionHours > 0）時註冊。
+        // 每日 03:50：清除上傳後超過保留時數仍未存入任何填寫紀錄的附件 / 簽名（FMS 虛擬刪除，實體檔由 FMS 保留期排程再清）
+        if (configuration.GetValue<int>("Dfm:OrphanUploadRetentionHours") > 0)
+        {
+            services.AddRecurringJob<DfmOrphanUploadPurgeJob>(DfmOrphanUploadPurgeJob.JobId, "DFM 未連結上傳清除", "50 3 * * *");
+        }
+
         // HLT 健康探針定期執行（端點由 SGS.Modules.HLT 外掛提供）：僅於 HealthMonitor:Enabled 時註冊，每 5 分鐘（排程管理頁可調整，下限 5 分鐘）
         if (configuration.GetValue<bool>("HealthMonitor:Enabled"))
         {

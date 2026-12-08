@@ -23,6 +23,12 @@ public sealed class DfmOptions
 
     /// <summary>填寫資料 JSON 大小上限（位元組）。</summary>
     public int MaxDataBytes { get; set; } = 2_097_152;
+
+    /// <summary>
+    /// 未連結上傳的保留小時數：上傳後超過此時間仍未存入任何填寫紀錄的附件 / 簽名，由排程自檔案管理刪除。
+    /// 須大於使用者合理的填寫時間（草稿可跨日續填）；0 = 不自動清除。
+    /// </summary>
+    public int OrphanUploadRetentionHours { get; set; } = 24;
 }
 
 /// <summary>DFM 錯誤代碼。</summary>

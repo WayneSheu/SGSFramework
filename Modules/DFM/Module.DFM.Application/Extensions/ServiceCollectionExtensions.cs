@@ -28,6 +28,7 @@ public static class ServiceCollectionExtensions
             services.AddScoped<DataSourceService>();
             services.AddScoped<FormCatalogService>();
             services.AddScoped<DfmFileService>();
+            services.AddScoped<OrphanUploadService>();
             services.AddScoped<SubmissionService>();
             services.AddScoped<SubmissionExportService>();
             services.AddSingleton<SGSFramework.Core.FileManagement.IFileCategoryContributor, DfmFileCategories>();
