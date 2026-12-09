@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using MiniExcelLibs;
 using MiniExcelLibs.OpenXml;
@@ -378,7 +379,8 @@ public sealed class SubmissionExportService(
     Infrastructure.Dbcontexts.DFMDbContext db,
     TimeProvider clock,
     IDfmAuditor auditor,
-    IOptions<DfmOptions> options)
+    IOptions<DfmOptions> options,
+    ILogger<SubmissionExportService> logger)
 {
     /// <summary>同一使用者同時只能執行一個 Excel 匯出（節流，避免連續大量匯出耗盡記憶體）。</summary>
     private static readonly ConcurrentDictionary<string, byte> ExportsInProgress = new(StringComparer.Ordinal);
@@ -393,12 +395,7 @@ public sealed class SubmissionExportService(
 
         var links = await files.LinksAsync(s.Id, ct).ConfigureAwait(false);
         var names = links.ToDictionary(l => l.Key, l => l.Value.FileName);
-        var signatures = new Dictionary<Guid, byte[]>();
-        foreach (var link in links.Values.Where(l => string.Equals(l.ContentType, "image/png", StringComparison.OrdinalIgnoreCase) && l.FileSize <= MaxSignatureBytes))
-        {
-            if (!IsSignatureField(s.Schema, link.FieldKey)) continue;
-            if (await files.ReadBytesAsync(link.FileId, MaxSignatureBytes, ct).ConfigureAwait(false) is { } bytes && DfmFileService.IsPng(bytes)) signatures[link.FileId] = bytes;
-        }
+        var signatures = await LoadSignaturesAsync(s.Schema, links, ct).ConfigureAwait(false);
 
         var pdf = SubmissionPdf.Build(s, names, signatures, clock.GetUtcNow(), actor.UserName);
         auditor.Record(DfmAuditActions.ExportPdf, true, actor, "匯出 PDF：{DocumentNo}（{SubmissionId}）", s.DocumentNo, s.Id);
@@ -420,14 +417,16 @@ public sealed class SubmissionExportService(
 
         var links = await files.LinksAsync(s.Id, ct).ConfigureAwait(false);
         var names = links.ToDictionary(l => l.Key, l => l.Value.FileName);
+        var signatures = await LoadSignaturesAsync(s.Schema, links, ct).ConfigureAwait(false);
 
         byte[] bytes;
         try
         {
-            bytes = ReportTemplateRenderer.Render(template.Value.Content, s, names, clock.GetUtcNow(), actor.UserName);
+            bytes = ReportTemplateRenderer.Render(template.Value.Content, s, names, signatures, clock.GetUtcNow(), actor.UserName);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
+            logger.LogError(ex, "[DFM] 套用報告版型失敗：版型 {TemplateId}、紀錄 {SubmissionId}", template.Value.Id, s.Id);
             auditor.Record(DfmAuditActions.ExportReport, false, actor, "報告版型填值失敗：{DocumentNo}（版型 {TemplateId}）", s.DocumentNo, template.Value.Id);
             return Result.Failure<DfmExportFile>(Error.Failure("DFM.REPORT_RENDER_FAILED", "套用報告版型失敗，請確認範本格式。"));
         }
@@ -489,6 +488,18 @@ public sealed class SubmissionExportService(
         auditor.Record(DfmAuditActions.ExportExcel, true, actor, "匯出 Excel：表單 {FormCode} 共 {Count} 筆", def.Code, rows.Count);
         return Result.Success(new DfmExportFile($"{SafeFileName(def.Code)}_{stamp}.xlsx",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes));
+    }
+
+    /// <summary>讀取簽名圖檔（只取簽名欄位、PNG 內容驗證通過、大小在上限內者）。</summary>
+    private async Task<Dictionary<Guid, byte[]>> LoadSignaturesAsync(FormSchema schema, IReadOnlyDictionary<Guid, FormSubmissionFile> links, CancellationToken ct)
+    {
+        var signatures = new Dictionary<Guid, byte[]>();
+        foreach (var link in links.Values.Where(l => string.Equals(l.ContentType, "image/png", StringComparison.OrdinalIgnoreCase) && l.FileSize <= MaxSignatureBytes))
+        {
+            if (!IsSignatureField(schema, link.FieldKey)) continue;
+            if (await files.ReadBytesAsync(link.FileId, MaxSignatureBytes, ct).ConfigureAwait(false) is { } bytes && DfmFileService.IsPng(bytes)) signatures[link.FileId] = bytes;
+        }
+        return signatures;
     }
 
     private static bool IsSignatureField(FormSchema schema, string key) =>

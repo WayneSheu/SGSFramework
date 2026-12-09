@@ -268,3 +268,6 @@ public sealed record ReportTemplateUpdateRequest(string? Name, bool? IsEnabled, 
 
 /// <summary>可在範本中使用的佔位符對照（由發佈版 Schema 產生）。</summary>
 public sealed record ReportPlaceholderDto(string Token, string Label, string Kind);
+
+/// <summary>匯出時可選用的報告版型（僅名稱，不含檔案內容與佔位符）。</summary>
+public sealed record ReportTemplateOptionDto(Guid Id, string Name, bool IsDefault);

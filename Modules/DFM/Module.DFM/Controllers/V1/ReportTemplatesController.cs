@@ -26,6 +26,14 @@ public sealed class ReportTemplatesController(ReportTemplateService reports) : D
     public async Task<ActionResult<IReadOnlyList<ReportTemplateDto>>> List(Guid formId, [FromQuery] bool includeDisabled = false, CancellationToken ct = default) =>
         FromResult(await reports.ListAsync(formId, includeDisabled, ct).ConfigureAwait(false));
 
+    /// <summary>匯出報告可選用的版型（啟用中；只含名稱）——填寫紀錄頁據此決定「Excel 報告」按鈕是否可用</summary>
+    [HttpGet("forms/{formId:guid}/report-templates/available")]
+    [Function("DfmAvailableReportTemplates", "可用報告版型", Order = 7, Description = "匯出報告時可選用的版型名稱清單")]
+    [RequiresPermission(SubmissionExport, "匯出動態表單填寫紀錄")]
+    [ProducesResponseType(typeof(IReadOnlyList<ReportTemplateOptionDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<ReportTemplateOptionDto>>> Available(Guid formId, CancellationToken ct = default) =>
+        Ok(await reports.AvailableAsync(formId, ct).ConfigureAwait(false));
+
     /// <summary>可用佔位符對照（依目前發佈版 Schema）</summary>
     [HttpGet("forms/{formId:guid}/report-placeholders")]
     [Function("DfmReportPlaceholders", "報告版型佔位符", Order = 2, Description = "取得可用佔位符對照")]

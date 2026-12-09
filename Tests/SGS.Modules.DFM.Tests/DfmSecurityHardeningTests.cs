@@ -66,7 +66,8 @@ public sealed partial class DfmSecurityHardeningTests : IAsyncDisposable
             .Returns(ci =>
             {
                 var r = ci.Arg<FileUploadRequest>();
-                var meta = new FileMetadataDto(Guid.NewGuid(), r.FileName, Path.GetExtension(r.FileName), "application/pdf", 3, "00",
+                var meta = new FileMetadataDto(Guid.NewGuid(), r.FileName, Path.GetExtension(r.FileName),
+                    r.FileName.EndsWith(".png", StringComparison.OrdinalIgnoreCase) ? "image/png" : "application/pdf", 3, "00",
                     r.Category!, StorageTarget.LocalPrivate, r.ReferenceType, r.ReferenceId, null, null, false, null, "test", DateTimeOffset.UnixEpoch);
                 _stored[meta.Id] = meta;
                 return meta;
@@ -74,7 +75,7 @@ public sealed partial class DfmSecurityHardeningTests : IAsyncDisposable
         fms.GetAsync(Arg.Any<Guid>(), Arg.Any<bool>(), Arg.Any<FileAccessScope>(), Arg.Any<CancellationToken>())
             .Returns(ci => _stored.GetValueOrDefault(ci.Arg<Guid>()));
         fms.OpenDownloadAsync(Arg.Any<Guid>(), Arg.Any<FileAccessScope>(), Arg.Any<CancellationToken>())
-            .Returns(ci => _stored.TryGetValue(ci.Arg<Guid>(), out var m) ? new FileDownload(m, new MemoryStream([1, 2, 3]), null, 0) : null);
+            .Returns(ci => _stored.TryGetValue(ci.Arg<Guid>(), out var m) ? new FileDownload(m, new MemoryStream(m.ContentType == "image/png" ? DfmFileAndExportTests.TinyPng : [1, 2, 3]), null, 0) : null);
         return fms;
     }
 

@@ -138,12 +138,12 @@ public static partial class ReportTemplateRenderer
             if (f.Component == FieldComponent.Repeater)
             {
                 foreach (var c in (f.Columns ?? []).Where(c => c.HasValue))
-                    list.Add(new ReportPlaceholderDto($"{{{{{f.Key}.{c.Key}}}}}", $"{f.Label}／{c.Label}", "明細欄"));
+                    list.Add(new ReportPlaceholderDto($"{{{{{f.Key}.{c.Key}}}}}", $"{f.Label}／{c.Label}", c.Component == FieldComponent.Signature ? "明細欄（簽名圖）" : "明細欄"));
                 list.Add(new ReportPlaceholderDto($"{{{{{f.Key}._no}}}}", $"{f.Label}／序號", "明細欄"));
             }
             else
             {
-                list.Add(new ReportPlaceholderDto($"{{{{{f.Key}}}}}", f.Label, "欄位"));
+                list.Add(new ReportPlaceholderDto($"{{{{{f.Key}}}}}", f.Label, f.Component == FieldComponent.Signature ? "簽名圖" : "欄位"));
             }
         }
         list.AddRange(SystemFields.Select(s => new ReportPlaceholderDto($"{{{{{s.Token}}}}}", s.Label, "系統")));
@@ -151,8 +151,10 @@ public static partial class ReportTemplateRenderer
     }
 
     /// <summary>把填寫紀錄填入範本。數值欄輸出數字，其餘輸出顯示文字並防公式注入。</summary>
-    public static byte[] Render(byte[] template, SubmissionDto s, IReadOnlyDictionary<Guid, string> fileNames, DateTimeOffset exportedAt, string exportedBy)
+    public static byte[] Render(byte[] template, SubmissionDto s, IReadOnlyDictionary<Guid, string> fileNames, IReadOnlyDictionary<Guid, byte[]> signatures,
+        DateTimeOffset exportedAt, string exportedBy)
     {
+        var sink = new SignatureSink(signatures);
         var values = new Dictionary<string, object?>(StringComparer.Ordinal);
         foreach (var field in s.Schema.AllFields().Where(f => f.HasValue))
         {
@@ -166,7 +168,7 @@ public static partial class ReportTemplateRenderer
                     {
                         var item = items[i] as JsonObject ?? [];
                         var row = new Dictionary<string, object?>(StringComparer.Ordinal) { ["_no"] = i + 1 };
-                        foreach (var c in columns) row[c.Key] = Cell(c, item, fileNames);
+                        foreach (var c in columns) row[c.Key] = Cell(c, item, fileNames, sink);
                         rows.Add(row);
                     }
                 }
@@ -181,7 +183,7 @@ public static partial class ReportTemplateRenderer
             }
             else
             {
-                values[field.Key] = Cell(field, s.Data, fileNames);
+                values[field.Key] = Cell(field, s.Data, fileNames, sink);
             }
         }
 
@@ -197,6 +199,8 @@ public static partial class ReportTemplateRenderer
 
         using var workbook = new XLWorkbook(new MemoryStream(template, writable: false));
         foreach (var ws in workbook.Worksheets) FillSheet(ws, values);
+        // 簽名圖在所有明細列複製完成後才嵌入（插列會使先放的圖片錯位）
+        foreach (var ws in workbook.Worksheets) PlaceSignatures(ws, sink);
         using var output = new MemoryStream();
         workbook.SaveAs(output);
         return output.ToArray();
@@ -277,7 +281,9 @@ public static partial class ReportTemplateRenderer
         var result = RowToken.Replace(text, m =>
         {
             var value = Lookup(m.Groups[1].Value.Trim());
-            return ReferenceEquals(value, Unresolved) ? (final ? string.Empty : m.Value) : Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
+            if (ReferenceEquals(value, Unresolved)) return final ? string.Empty : m.Value;
+            var piece = Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
+            return piece.StartsWith('') ? string.Empty : piece; // 簽名圖只能獨佔一格，混在文字中的標記一律清掉
         });
         if (!string.Equals(result, text, StringComparison.Ordinal)) cell.Value = result;
     }
@@ -295,8 +301,56 @@ public static partial class ReportTemplateRenderer
 
     private static readonly object Unresolved = new();
 
-    private static object Cell(FormFieldBase field, JsonObject container, IReadOnlyDictionary<Guid, string> fileNames)
+    /// <summary>簽名欄位先以標記文字佔位，最後再換成圖片。</summary>
+    private sealed class SignatureSink(IReadOnlyDictionary<Guid, byte[]> available)
     {
+        private const char Mark = '';
+        public List<byte[]> Images { get; } = [];
+
+        public string Register(string? fileId)
+        {
+            if (!Guid.TryParse(fileId, out var id) || !available.TryGetValue(id, out var bytes)) return string.Empty;
+            Images.Add(bytes);
+            return $"{Mark}SIG{Images.Count - 1}{Mark}";
+        }
+
+        public int? Parse(string text) =>
+            text.Length > 5 && text[0] == Mark && text[^1] == Mark && text.AsSpan(4, text.Length - 5) is var n && int.TryParse(n, out var i) && i < Images.Count ? i : null;
+    }
+
+    /// <summary>最小列高（點）：簽名圖需要足夠的高度才看得清楚。</summary>
+    private const double MinSignatureRowHeightPt = 48;
+
+    private static void PlaceSignatures(IXLWorksheet ws, SignatureSink sink)
+    {
+        if (sink.Images.Count == 0) return;
+        foreach (var cell in ws.CellsUsed().Where(IsTextCell).ToList())
+        {
+            if (sink.Parse(cell.GetString()) is not { } index) continue;
+            cell.Value = string.Empty;
+
+            var area = cell.IsMerged() ? cell.MergedRange() : cell.AsRange();
+            var firstRow = area.FirstRow().RowNumber();
+            var heightPt = Enumerable.Range(firstRow, area.RowCount()).Sum(r => ws.Row(r).Height);
+            if (heightPt < MinSignatureRowHeightPt)
+            {
+                ws.Row(firstRow).Height += MinSignatureRowHeightPt - heightPt;
+                heightPt = MinSignatureRowHeightPt;
+            }
+            var widthPx = Enumerable.Range(area.FirstColumn().ColumnNumber(), area.ColumnCount()).Sum(c => ws.Column(c).Width * 7 + 5);
+            var heightPx = heightPt * 96 / 72;
+
+            var picture = ws.AddPicture(new MemoryStream(sink.Images[index], writable: false));
+            picture.Placement = ClosedXML.Excel.Drawings.XLPicturePlacement.Move; // 可自訂尺寸、隨儲存格移動但不隨儲存格縮放
+            var scale = Math.Min(1.0, Math.Min((widthPx - 8) / picture.Width, (heightPx - 8) / picture.Height));
+            if (scale <= 0) scale = 1;
+            picture.WithSize((int)Math.Max(1, picture.Width * scale), (int)Math.Max(1, picture.Height * scale)).MoveTo(area.FirstCell(), 4, 4);
+        }
+    }
+
+    private static object Cell(FormFieldBase field, JsonObject container, IReadOnlyDictionary<Guid, string> fileNames, SignatureSink sink)
+    {
+        if (field.Component == FieldComponent.Signature) return sink.Register(JsonLogic.ToText(container[field.Key]));
         if (field.Component is FieldComponent.Number or FieldComponent.Formula
             && container[field.Key] is JsonValue v && JsonLogic.ToNumber(v) is { } n)
             return n;
@@ -319,6 +373,12 @@ public sealed class ReportTemplateService(DFMDbContext db, DfmSchemaCache schema
             .OrderByDescending(t => t.IsDefault).ThenBy(t => t.Name).ToListAsync(ct).ConfigureAwait(false);
         return Result.Success<IReadOnlyList<ReportTemplateDto>>([.. rows.Select(t => ToDto(t, schema))]);
     }
+
+    /// <summary>匯出報告時可用的版型（啟用中；預設者在前）。只回名稱，供填寫紀錄頁決定按鈕是否可用。</summary>
+    public async Task<IReadOnlyList<ReportTemplateOptionDto>> AvailableAsync(Guid formId, CancellationToken ct) =>
+        await db.ReportTemplates.AsNoTracking().Where(t => t.FormDefinitionId == formId && t.IsEnabled)
+            .OrderByDescending(t => t.IsDefault).ThenBy(t => t.Name)
+            .Select(t => new ReportTemplateOptionDto(t.Id, t.Name, t.IsDefault)).ToListAsync(ct).ConfigureAwait(false);
 
     public async Task<Result<IReadOnlyList<ReportPlaceholderDto>>> PlaceholdersAsync(Guid formId, CancellationToken ct)
     {

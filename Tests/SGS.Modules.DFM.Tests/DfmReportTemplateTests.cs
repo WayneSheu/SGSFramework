@@ -73,13 +73,17 @@ public sealed partial class DfmSecurityHardeningTests
         return output.ToArray();
     }
 
-    private async Task<(Guid FormId, Guid SubmissionId)> ReportFormWithSubmissionAsync(string code, bool submit = true)
+    private async Task<(Guid FormId, Guid SubmissionId)> ReportFormWithSubmissionAsync(string code, bool submit = true, bool withSignature = false)
     {
         var catalog = Get<FormCatalogService>();
         var form = (await catalog.CreateAsync(new CreateFormRequest { Code = code, Name = "請購單" }, Designer, default)).Value;
         var draft = (await catalog.SaveDraftAsync(form.Id, new SaveDraftRequest { Builder = RichBuilder() }, Designer, default)).Value;
         await catalog.SubmitVersionAsync(draft.Summary.Id, new SubmitVersionRequest(null), Designer, default);
         await catalog.ApproveAsync(draft.Summary.Id, new ReviewRequest("ok"), Approver, default);
+
+        string? signatureId = null;
+        if (withSignature)
+            signatureId = (await Get<DfmFileService>().UploadAsync("signature", new MemoryStream(DfmFileAndExportTests.TinyPng), "sig.png", Alice, default)).Value.FileId.ToString();
 
         var created = await Get<SubmissionService>().CreateAsync(new SaveSubmissionRequest
         {
@@ -94,6 +98,7 @@ public sealed partial class DfmSecurityHardeningTests
                     new JsonObject { ["name"] = "=cmd|' /C calc'!A0", ["qty"] = 3 },
                     new JsonObject { ["name"] = "原子筆", ["qty"] = 2.5 }),
                 ["docs"] = new JsonArray(),
+                ["sign"] = signatureId,
             },
         }, submit, Alice, default);
         created.IsSuccess.Should().BeTrue(string.Join(";", created.IsSuccess ? [] : [created.Error.Message]));
@@ -207,6 +212,11 @@ public sealed partial class DfmSecurityHardeningTests
         (await exports.ReportAsync(subId, null, Bob, default)).IsFailure.Should().BeTrue();
         (await exports.ReportAsync(draftId, b.Id, Alice, default)).Error.Code.Should().NotBe(string.Empty);
 
+        // 可用清單：只含啟用中者，預設在前
+        var available = await reports.AvailableAsync(formId, default);
+        available.Select(x => x.Id).Should().Equal(b.Id);
+        available[0].IsDefault.Should().BeTrue();
+
         // 刪除版型
         (await reports.DeleteAsync(b.Id, Reporter, default)).IsSuccess.Should().BeTrue();
         (await reports.DeleteAsync(b.Id, Reporter, default)).Error.Type.Should().Be(ErrorType.NotFound);
@@ -219,5 +229,37 @@ public sealed partial class DfmSecurityHardeningTests
         var list = (await Get<ReportTemplateService>().PlaceholdersAsync(formId, default)).Value;
         list.Select(p => p.Token).Should().Contain(["{{title}}", "{{items.name}}", "{{items.qty}}", "{{items._no}}", "{{_documentNo}}", "{{_exportedBy}}"]);
         list.Should().NotContain(p => p.Token == "{{items}}");
+    }
+
+    [Fact]
+    public async Task Report_Embeds_Signature_Image_In_Its_Cell_And_Leaves_It_Blank_When_Unsigned()
+    {
+        var (formId, subId) = await ReportFormWithSubmissionAsync("REPORT_SIG", withSignature: true);
+        var (formId2, subId2) = await ReportFormWithSubmissionAsync("REPORT_NOSIG");
+        var reports = Get<ReportTemplateService>();
+        // 簽名欄在版型最後一列（插入明細列後下移到第 9 列）；另有「簽名」混在文字中的格子：標記不可殘留
+        var template = MakeTemplate(("簽名", "{{sign}}"), ("備註", "簽名：{{sign}}"));
+        await reports.UploadAsync(formId, "含簽名", "s.xlsx", template, Reporter, default);
+        await reports.UploadAsync(formId2, "含簽名", "s.xlsx", template, Reporter, default);
+
+        var signed = await Get<SubmissionExportService>().ReportAsync(subId, null, Alice, default);
+        signed.IsSuccess.Should().BeTrue(signed.IsSuccess ? string.Empty : signed.Error.Message);
+        using (var wb = new ClosedXML.Excel.XLWorkbook(new MemoryStream(signed.Value.Content)))
+        {
+            var ws = wb.Worksheet(1);
+            ws.Pictures.Count.Should().Be(2, "LOGO + 簽名圖");
+            ws.Pictures.Should().Contain(p => p.TopLeftCell.Address.ToString() == "B9");
+            ws.Cell("B9").GetString().Should().BeEmpty();
+            ws.Row(9).Height.Should().BeGreaterThanOrEqualTo(48);
+            ws.Cell("B10").GetString().Should().Be("簽名：");
+            wb.Worksheets.SelectMany(w => w.CellsUsed()).Select(c => c.GetString()).Should().NotContain(x => x.Contains('') || x.Contains("{{"));
+        }
+
+        var unsigned = await Get<SubmissionExportService>().ReportAsync(subId2, null, Alice, default);
+        using (var wb = new ClosedXML.Excel.XLWorkbook(new MemoryStream(unsigned.Value.Content)))
+        {
+            wb.Worksheet(1).Pictures.Count.Should().Be(1, "只有 LOGO");
+            wb.Worksheet(1).Cell("B9").GetString().Should().BeEmpty();
+        }
     }
 }
