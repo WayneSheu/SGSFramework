@@ -248,6 +248,20 @@ namespace SGS.Modules.DFM.Infrastructure.Migrations
                         .HasMaxLength(256)
                         .HasColumnType("nvarchar(256)");
 
+                    b.Property<string>("VersionCreatedBy")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<DateTimeOffset>("VersionEffectiveFromUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("VersionNote")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<int>("VersionNumber")
+                        .HasColumnType("int");
+
                     b.HasKey("Id");
 
                     b.HasIndex("FormDefinitionId", "Name")
@@ -256,6 +270,66 @@ namespace SGS.Modules.DFM.Infrastructure.Migrations
                     b.ToTable("FormReportTemplates", "dfm", t =>
                         {
                             t.HasComment("動態表單 Excel 報告版型");
+                        });
+                });
+
+            modelBuilder.Entity("SGS.Modules.DFM.Infrastructure.Entities.FormReportTemplateVersion", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("Content")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<DateTimeOffset>("EffectiveFromUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(260)
+                        .HasColumnType("nvarchar(260)");
+
+                    b.Property<string>("Note")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset>("SupersededAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<Guid>("TemplateId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<DateTimeOffset?>("UpdatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<int>("VersionNumber")
+                        .HasColumnType("int");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("TemplateId", "VersionNumber")
+                        .IsUnique();
+
+                    b.ToTable("FormReportTemplateVersions", "dfm", t =>
+                        {
+                            t.HasComment("動態表單報告版型歷史版本");
                         });
                 });
 
@@ -724,6 +798,15 @@ namespace SGS.Modules.DFM.Infrastructure.Migrations
                     b.HasOne("SGS.Modules.DFM.Infrastructure.Entities.FormDefinition", null)
                         .WithMany()
                         .HasForeignKey("FormDefinitionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SGS.Modules.DFM.Infrastructure.Entities.FormReportTemplateVersion", b =>
+                {
+                    b.HasOne("SGS.Modules.DFM.Infrastructure.Entities.FormReportTemplate", null)
+                        .WithMany()
+                        .HasForeignKey("TemplateId")
                         .OnDelete(DeleteBehavior.Cascade)
                         .IsRequired();
                 });

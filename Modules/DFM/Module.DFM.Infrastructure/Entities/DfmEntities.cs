@@ -267,6 +267,36 @@ public class FormReportTemplate : IAuditable
     public bool IsEnabled { get; set; } = true;
     /// <summary>該表單的預設版型（匯出未指定版型時使用）；同一表單至多一個。</summary>
     public bool IsDefault { get; set; }
+    /// <summary>目前版本號（從 1 起算）；內容（<see cref="Content"/>）即此版本，被取代的舊版本存於 <see cref="FormReportTemplateVersion"/>。</summary>
+    public int VersionNumber { get; set; } = 1;
+    /// <summary>目前版本自何時起生效（用於重現「某筆紀錄送出當時」的版型）。</summary>
+    public DateTimeOffset VersionEffectiveFromUtc { get; set; }
+    /// <summary>目前版本的說明與建立者（封存為歷史版本時一併保留）。</summary>
+    public string? VersionNote { get; set; }
+    public string? VersionCreatedBy { get; set; }
+
+    public string CreatedBy { get; set; } = string.Empty;
+    public DateTimeOffset CreatedAtUtc { get; set; }
+    public string? UpdatedBy { get; set; }
+    public DateTimeOffset? UpdatedAtUtc { get; set; }
+}
+
+/// <summary>報告版型的歷史版本（被新版本取代後封存，內容不可變）；用於重現舊紀錄當時的報告版面。</summary>
+[DisplayName("動態表單報告版型歷史版本")]
+[Comment("動態表單報告版型歷史版本")]
+public class FormReportTemplateVersion : IAuditable
+{
+    public Guid Id { get; set; }
+    public Guid TemplateId { get; set; }
+    public int VersionNumber { get; set; }
+    public string FileName { get; set; } = string.Empty;
+    public long SizeBytes { get; set; }
+    [AuditIgnore]
+    public byte[] Content { get; set; } = [];
+    /// <summary>版本說明（上傳新版本時填寫；還原時自動註記來源）。</summary>
+    public string? Note { get; set; }
+    public DateTimeOffset EffectiveFromUtc { get; set; }
+    public DateTimeOffset SupersededAtUtc { get; set; }
 
     public string CreatedBy { get; set; } = string.Empty;
     public DateTimeOffset CreatedAtUtc { get; set; }

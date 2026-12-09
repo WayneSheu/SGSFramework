@@ -262,4 +262,92 @@ public sealed partial class DfmSecurityHardeningTests
             wb.Worksheet(1).Cell("B9").GetString().Should().BeEmpty();
         }
     }
+
+    // ===================== 範本版本化 =====================
+
+    private static string Marker(byte[] reportXlsx) => ReadRows(reportXlsx).Single(r => r.TryGetValue("A", out var a) && a?.ToString() == "標記")["B"]!.ToString()!;
+
+    [Fact]
+    public async Task Template_Versions_Archive_Old_Content_And_Export_Can_Reproduce_The_Version_In_Effect_At_Submission()
+    {
+        var (formId, oldSubmissionId) = await ReportFormWithSubmissionAsync("REPORT_VER"); // 送出時尚無任何版型
+        var reports = Get<ReportTemplateService>();
+        var exports = Get<SubmissionExportService>();
+
+        var v1 = (await reports.UploadAsync(formId, "版面", "t.xlsx", MakeTemplate(("標記", "V1")), Reporter, default)).Value;
+        v1.VersionNumber.Should().Be(1);
+        await Task.Delay(40);
+
+        // 版型建立之後才送出的紀錄
+        var versionId = await Get<DFMDbContext>().FormVersions.Where(v => v.FormDefinitionId == formId).Select(v => v.Id).SingleAsync();
+        var created = await Get<SubmissionService>().CreateAsync(new SaveSubmissionRequest
+        {
+            FormVersionId = versionId,
+            Data = new JsonObject { ["title"] = "第二筆", ["items"] = new JsonArray(new JsonObject { ["name"] = "A", ["qty"] = 1 }), ["docs"] = new JsonArray() },
+        }, true, Alice, default);
+        created.IsSuccess.Should().BeTrue();
+        var newSubmissionId = created.Value.Id;
+        await Task.Delay(40);
+
+        var v2 = await reports.AddVersionAsync(v1.Id, "t2.xlsx", MakeTemplate(("標記", "V2")), "改版面", Reporter, default);
+        v2.IsSuccess.Should().BeTrue();
+        v2.Value.VersionNumber.Should().Be(2);
+        await Task.Delay(40);
+        (await reports.AddVersionAsync(v1.Id, "t3.xlsx", MakeTemplate(("標記", "V3")), null, Reporter, default)).Value.VersionNumber.Should().Be(3);
+
+        // 預設：最新版
+        Marker((await exports.ReportAsync(newSubmissionId, null, Alice, default)).Value.Content).Should().Be("V3");
+        // 指定版本
+        Marker((await exports.ReportBySelectionAsync(newSubmissionId, new ReportSelection(v1.Id, Version: 1), Alice, default)).Value.Content).Should().Be("V1");
+        Marker((await exports.ReportBySelectionAsync(newSubmissionId, new ReportSelection(v1.Id, Version: 2), Alice, default)).Value.Content).Should().Be("V2");
+        (await exports.ReportBySelectionAsync(newSubmissionId, new ReportSelection(v1.Id, Version: 99), Alice, default)).Error.Code.Should().Be("DFM.REPORT_TEMPLATE_VERSION_NOT_FOUND");
+        // 重現送出當時：v1 生效期間送出 → v1；比所有版本都早送出 → 最早的版本
+        Marker((await exports.ReportBySelectionAsync(newSubmissionId, new ReportSelection(v1.Id, AsOfSubmission: true), Alice, default)).Value.Content).Should().Be("V1");
+        Marker((await exports.ReportBySelectionAsync(oldSubmissionId, new ReportSelection(v1.Id, AsOfSubmission: true), Alice, default)).Value.Content).Should().Be("V1");
+
+        // 歷程：目前版本 + 兩個封存版本，新到舊
+        var list = (await reports.ListVersionsAsync(v1.Id, default)).Value;
+        list.Select(v => v.VersionNumber).Should().Equal(3, 2, 1);
+        list[0].IsCurrent.Should().BeTrue();
+        list[0].SupersededAtUtc.Should().BeNull();
+        list[1].Note.Should().Be("改版面");
+        list[2].SupersededAtUtc.Should().NotBeNull();
+        (await Get<DFMDbContext>().ReportTemplateVersions.CountAsync()).Should().Be(2);
+
+        // 可選清單帶出所有版本
+        var option = (await reports.AvailableAsync(formId, default)).Single();
+        option.VersionNumber.Should().Be(3);
+        option.Versions!.Select(v => v.VersionNumber).Should().Equal(3, 2, 1);
+
+        // 下載指定版本（含目前版本）
+        (await reports.DownloadVersionAsync(v1.Id, 1, default)).IsSuccess.Should().BeTrue();
+        (await reports.DownloadVersionAsync(v1.Id, 3, default)).IsSuccess.Should().BeTrue();
+        (await reports.DownloadVersionAsync(v1.Id, 7, default)).Error.Type.Should().Be(ErrorType.NotFound);
+
+        // 還原 v1：建立新的第 4 版，內容等同 v1，舊版本不改寫
+        (await reports.RestoreVersionAsync(v1.Id, 4, Reporter, default)).IsFailure.Should().BeTrue("目前版本是第 3 版；第 4 版不存在");
+        (await reports.RestoreVersionAsync(v1.Id, 3, Reporter, default)).IsFailure.Should().BeTrue("目前版本不需還原");
+        var restored = (await reports.RestoreVersionAsync(v1.Id, 1, Reporter, default)).Value;
+        restored.VersionNumber.Should().Be(4);
+        Marker((await exports.ReportAsync(newSubmissionId, null, Alice, default)).Value.Content).Should().Be("V1");
+        (await reports.ListVersionsAsync(v1.Id, default)).Value[0].Note.Should().Be("還原自 v1");
+        (await Get<DFMDbContext>().ReportTemplateVersions.CountAsync()).Should().Be(3);
+    }
+
+    [Fact]
+    public async Task New_Version_Must_Pass_The_Same_Safety_Checks_As_Upload()
+    {
+        var (formId, _) = await ReportFormWithSubmissionAsync("REPORT_VER_BAD");
+        var reports = Get<ReportTemplateService>();
+        var t = (await reports.UploadAsync(formId, "版面", "t.xlsx", MakeTemplate(), Reporter, default)).Value;
+
+        (await reports.AddVersionAsync(t.Id, "x.xlsm", MakeTemplate(), null, Reporter, default)).Error.Code.Should().Be("DFM.REPORT_TEMPLATE_INVALID");
+        (await reports.AddVersionAsync(t.Id, "x.xlsx", ZipWith("xl/vbaProject.bin"), null, Reporter, default)).IsFailure.Should().BeTrue();
+        (await reports.AddVersionAsync(t.Id, "x.xlsx", MakeTemplate(), new string('字', 501), Reporter, default)).Error.Type.Should().Be(ErrorType.Validation);
+        (await reports.AddVersionAsync(Guid.NewGuid(), "x.xlsx", MakeTemplate(), null, Reporter, default)).Error.Type.Should().Be(ErrorType.NotFound);
+
+        // 失敗不得留下半套歷史版本，版本號不變
+        (await Get<DFMDbContext>().ReportTemplateVersions.CountAsync()).Should().Be(0);
+        (await reports.ListVersionsAsync(t.Id, default)).Value.Should().ContainSingle().Which.VersionNumber.Should().Be(1);
+    }
 }

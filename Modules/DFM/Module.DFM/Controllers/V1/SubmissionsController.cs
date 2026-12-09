@@ -149,15 +149,15 @@ public sealed class SubmissionsController(SubmissionService submissions, Submiss
         return result.IsSuccess ? File(result.Value.Content, result.Value.ContentType, result.Value.FileName) : ProblemFrom(result.Error);
     }
 
-    /// <summary>以報告版型匯出單筆紀錄（Excel）；未指定 templateId 時使用該表單的預設版型</summary>
+    /// <summary>以報告版型匯出單筆紀錄（Excel）；未指定 templateId 時使用該表單的預設版型。templateVersion 指定版型版本，asOfSubmission=true 則重現紀錄送出當時生效的版本（預設最新版）</summary>
     [HttpGet("{id:guid}/report")]
     [Function("DfmExportSubmissionReport", "匯出填寫紀錄報告", Order = 11, Description = "以報告版型把單筆填寫紀錄匯出為 Excel")]
     [RequiresPermission(SubmissionExport, "匯出動態表單填寫紀錄")]
     [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK)]
-    public async Task<ActionResult> ExportReport(Guid id, [FromQuery] Guid? templateId = null, CancellationToken ct = default)
+    public async Task<ActionResult> ExportReport(Guid id, [FromQuery] Guid? templateId = null, [FromQuery] int? templateVersion = null, [FromQuery] bool asOfSubmission = false, CancellationToken ct = default)
     {
         var actor = await ActorAsync(ct).ConfigureAwait(false);
-        var result = await exports.ReportAsync(id, templateId, actor, ct).ConfigureAwait(false);
+        var result = await exports.ReportBySelectionAsync(id, new ReportSelection(templateId, templateVersion, asOfSubmission), actor, ct).ConfigureAwait(false);
         return result.IsSuccess ? File(result.Value.Content, result.Value.ContentType, result.Value.FileName) : ProblemFrom(result.Error);
     }
 

@@ -262,7 +262,8 @@ public sealed record ReportTemplateDto(
     bool IsDefault,
     IReadOnlyList<string> Placeholders,
     IReadOnlyList<string> Warnings,
-    DateTimeOffset? UpdatedAtUtc);
+    DateTimeOffset? UpdatedAtUtc,
+    int VersionNumber = 1);
 
 public sealed record ReportTemplateUpdateRequest(string? Name, bool? IsEnabled, bool? IsDefault);
 
@@ -270,4 +271,21 @@ public sealed record ReportTemplateUpdateRequest(string? Name, bool? IsEnabled, 
 public sealed record ReportPlaceholderDto(string Token, string Label, string Kind);
 
 /// <summary>匯出時可選用的報告版型（僅名稱，不含檔案內容與佔位符）。</summary>
-public sealed record ReportTemplateOptionDto(Guid Id, string Name, bool IsDefault);
+public sealed record ReportTemplateOptionDto(Guid Id, string Name, bool IsDefault, int VersionNumber = 1, IReadOnlyList<ReportTemplateVersionOptionDto>? Versions = null);
+
+/// <summary>匯出時可選的版本（含目前版本）。</summary>
+public sealed record ReportTemplateVersionOptionDto(int VersionNumber, DateTimeOffset EffectiveFromUtc, string? Note);
+
+/// <summary>報告版型的版本歷程列（含目前版本）。</summary>
+public sealed record ReportTemplateVersionDto(
+    int VersionNumber,
+    string FileName,
+    long SizeBytes,
+    string? Note,
+    DateTimeOffset EffectiveFromUtc,
+    DateTimeOffset? SupersededAtUtc,
+    bool IsCurrent,
+    string CreatedBy);
+
+/// <summary>匯出報告時的版型選擇：未指定版本時用最新版；<c>AsOfSubmission</c> 為重現紀錄送出當時生效的版本。</summary>
+public sealed record ReportSelection(Guid? TemplateId = null, int? Version = null, bool AsOfSubmission = false);

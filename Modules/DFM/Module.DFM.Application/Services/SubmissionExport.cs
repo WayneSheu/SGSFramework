@@ -404,7 +404,11 @@ public sealed class SubmissionExportService(
     }
 
     /// <summary>報告版型 Excel：把單筆填寫紀錄填入管理者上傳的 .xlsx 範本（沿用紀錄可見性檢查；草稿不可出報告）。</summary>
-    public async Task<Result<DfmExportFile>> ReportAsync(Guid submissionId, Guid? templateId, DfmActor actor, CancellationToken ct)
+    public Task<Result<DfmExportFile>> ReportAsync(Guid submissionId, Guid? templateId, DfmActor actor, CancellationToken ct) =>
+        ReportBySelectionAsync(submissionId, new ReportSelection(templateId), actor, ct);
+
+    /// <summary>報告版型 Excel（可指定版本，或重現紀錄送出當時生效的版本）。</summary>
+    public async Task<Result<DfmExportFile>> ReportBySelectionAsync(Guid submissionId, ReportSelection selection, DfmActor actor, CancellationToken ct)
     {
         var loaded = await submissions.GetAsync(submissionId, actor, ct).ConfigureAwait(false);
         if (loaded.IsFailure) return Result.Failure<DfmExportFile>(loaded.Error);
@@ -412,8 +416,10 @@ public sealed class SubmissionExportService(
         if (s.Status == SubmissionStatus.Draft)
             return Result.Failure<DfmExportFile>(Error.Conflict("DFM.REPORT_DRAFT", "草稿尚未送出，無法產生報告。"));
 
-        var template = await reportTemplates.ResolveAsync(s.FormDefinitionId, templateId, ct).ConfigureAwait(false);
+        var template = await reportTemplates.ResolveAsync(s.FormDefinitionId, selection.TemplateId, ct).ConfigureAwait(false);
         if (template.IsFailure) return Result.Failure<DfmExportFile>(template.Error);
+        var content = await reportTemplates.ResolveContentAsync(template.Value, selection, s.SubmittedAtUtc, ct).ConfigureAwait(false);
+        if (content.IsFailure) return Result.Failure<DfmExportFile>(content.Error);
 
         var links = await files.LinksAsync(s.Id, ct).ConfigureAwait(false);
         var names = links.ToDictionary(l => l.Key, l => l.Value.FileName);
@@ -422,7 +428,7 @@ public sealed class SubmissionExportService(
         byte[] bytes;
         try
         {
-            bytes = ReportTemplateRenderer.Render(template.Value.Content, s, names, signatures, clock.GetUtcNow(), actor.UserName);
+            bytes = ReportTemplateRenderer.Render(content.Value.Content, s, names, signatures, clock.GetUtcNow(), actor.UserName);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -431,7 +437,7 @@ public sealed class SubmissionExportService(
             return Result.Failure<DfmExportFile>(Error.Failure("DFM.REPORT_RENDER_FAILED", "套用報告版型失敗，請確認範本格式。"));
         }
 
-        auditor.Record(DfmAuditActions.ExportReport, true, actor, "匯出報告：{DocumentNo}（{SubmissionId}），版型 {TemplateId}", s.DocumentNo, s.Id, template.Value.Id);
+        auditor.Record(DfmAuditActions.ExportReport, true, actor, "匯出報告：{DocumentNo}（{SubmissionId}），版型 {TemplateId} v{Version}", s.DocumentNo, s.Id, template.Value.Id, content.Value.Version);
         var stem = string.IsNullOrEmpty(s.DocumentNo) ? s.FormCode : s.DocumentNo;
         return Result.Success(new DfmExportFile($"{SafeFileName(stem)}_report.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes));
     }

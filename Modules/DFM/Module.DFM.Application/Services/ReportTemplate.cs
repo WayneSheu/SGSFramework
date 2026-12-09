@@ -374,11 +374,24 @@ public sealed class ReportTemplateService(DFMDbContext db, DfmSchemaCache schema
         return Result.Success<IReadOnlyList<ReportTemplateDto>>([.. rows.Select(t => ToDto(t, schema))]);
     }
 
-    /// <summary>匯出報告時可用的版型（啟用中；預設者在前）。只回名稱，供填寫紀錄頁決定按鈕是否可用。</summary>
-    public async Task<IReadOnlyList<ReportTemplateOptionDto>> AvailableAsync(Guid formId, CancellationToken ct) =>
-        await db.ReportTemplates.AsNoTracking().Where(t => t.FormDefinitionId == formId && t.IsEnabled)
+    /// <summary>匯出報告時可用的版型（啟用中；預設者在前）與各版本摘要。只回名稱與版本資訊，供填寫紀錄頁決定按鈕與版本選單。</summary>
+    public async Task<IReadOnlyList<ReportTemplateOptionDto>> AvailableAsync(Guid formId, CancellationToken ct)
+    {
+        var templates = await db.ReportTemplates.AsNoTracking().Where(t => t.FormDefinitionId == formId && t.IsEnabled)
             .OrderByDescending(t => t.IsDefault).ThenBy(t => t.Name)
-            .Select(t => new ReportTemplateOptionDto(t.Id, t.Name, t.IsDefault)).ToListAsync(ct).ConfigureAwait(false);
+            .Select(t => new { t.Id, t.Name, t.IsDefault, t.VersionNumber, t.VersionEffectiveFromUtc, t.VersionNote })
+            .ToListAsync(ct).ConfigureAwait(false);
+        if (templates.Count == 0) return [];
+
+        var ids = templates.Select(t => t.Id).ToList();
+        var archived = await db.ReportTemplateVersions.AsNoTracking().Where(v => ids.Contains(v.TemplateId))
+            .Select(v => new { v.TemplateId, v.VersionNumber, v.EffectiveFromUtc, v.Note }).ToListAsync(ct).ConfigureAwait(false);
+
+        return [.. templates.Select(t => new ReportTemplateOptionDto(t.Id, t.Name, t.IsDefault, t.VersionNumber,
+            [.. archived.Where(v => v.TemplateId == t.Id).Select(v => new ReportTemplateVersionOptionDto(v.VersionNumber, v.EffectiveFromUtc, v.Note))
+                .Append(new ReportTemplateVersionOptionDto(t.VersionNumber, t.VersionEffectiveFromUtc, t.VersionNote))
+                .OrderByDescending(v => v.VersionNumber)]))];
+    }
 
     public async Task<Result<IReadOnlyList<ReportPlaceholderDto>>> PlaceholdersAsync(Guid formId, CancellationToken ct)
     {
@@ -420,6 +433,9 @@ public sealed class ReportTemplateService(DFMDbContext db, DfmSchemaCache schema
             IsEnabled = true,
             // 第一個版型自動成為預設
             IsDefault = !await db.ReportTemplates.AnyAsync(t => t.FormDefinitionId == formId && t.IsDefault, ct).ConfigureAwait(false),
+            VersionNumber = 1,
+            VersionEffectiveFromUtc = clock.GetUtcNow(),
+            VersionCreatedBy = actor.UserName,
             CreatedBy = actor.UserName,
             CreatedAtUtc = clock.GetUtcNow(),
         };
@@ -483,6 +499,114 @@ public sealed class ReportTemplateService(DFMDbContext db, DfmSchemaCache schema
         return t is null ? Result.Failure<(string, byte[])>(NotFound) : Result.Success((t.FileName, t.Content));
     }
 
+    // ===================== 版本 =====================
+
+    private const int MaxVersionsPerTemplate = 50;
+
+    /// <summary>為版型上傳新版本：目前版本封存為歷史版本，新內容成為目前版本。</summary>
+    public async Task<Result<ReportTemplateDto>> AddVersionAsync(Guid id, string fileName, byte[] content, string? note, DfmActor actor, CancellationToken ct)
+    {
+        var safeName = Path.GetFileName((fileName ?? string.Empty).Trim());
+        if (!safeName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase) || safeName.Length > 260)
+            return Result.Failure<ReportTemplateDto>(DfmErrors.Validation("報告版型只接受 .xlsx 檔案。", "DFM.REPORT_TEMPLATE_INVALID"));
+        var inspected = ReportTemplateRenderer.Inspect(content);
+        if (inspected.IsFailure) return Result.Failure<ReportTemplateDto>(inspected.Error);
+        return await ApplyNewVersionAsync(id, safeName, content, note, actor, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>還原：以指定舊版本的內容建立一個新的目前版本（歷程只增不減，不改寫舊版本）。</summary>
+    public async Task<Result<ReportTemplateDto>> RestoreVersionAsync(Guid id, int versionNumber, DfmActor actor, CancellationToken ct)
+    {
+        var template = await db.ReportTemplates.AsNoTracking().FirstOrDefaultAsync(t => t.Id == id, ct).ConfigureAwait(false);
+        if (template is null) return Result.Failure<ReportTemplateDto>(NotFound);
+        if (versionNumber == template.VersionNumber) return Result.Failure<ReportTemplateDto>(DfmErrors.Validation("這已經是目前版本，無須還原。"));
+        var old = await db.ReportTemplateVersions.AsNoTracking().FirstOrDefaultAsync(v => v.TemplateId == id && v.VersionNumber == versionNumber, ct).ConfigureAwait(false);
+        if (old is null) return Result.Failure<ReportTemplateDto>(VersionNotFound);
+        return await ApplyNewVersionAsync(id, old.FileName, old.Content, $"還原自 v{versionNumber}", actor, ct).ConfigureAwait(false);
+    }
+
+    private async Task<Result<ReportTemplateDto>> ApplyNewVersionAsync(Guid id, string fileName, byte[] content, string? note, DfmActor actor, CancellationToken ct)
+    {
+        var entity = await db.ReportTemplates.FirstOrDefaultAsync(t => t.Id == id, ct).ConfigureAwait(false);
+        if (entity is null) return Result.Failure<ReportTemplateDto>(NotFound);
+        if (entity.VersionNumber >= MaxVersionsPerTemplate)
+            return Result.Failure<ReportTemplateDto>(Error.Conflict("DFM.REPORT_TEMPLATE_VERSION_LIMIT", $"每個報告版型最多 {MaxVersionsPerTemplate} 個版本。"));
+        var trimmedNote = string.IsNullOrWhiteSpace(note) ? null : note.Trim();
+        if (trimmedNote is { Length: > 500 }) return Result.Failure<ReportTemplateDto>(DfmErrors.Validation("版本說明不可超過 500 字。"));
+
+        var now = clock.GetUtcNow();
+        db.ReportTemplateVersions.Add(new FormReportTemplateVersion
+        {
+            Id = Guid.NewGuid(),
+            TemplateId = entity.Id,
+            VersionNumber = entity.VersionNumber,
+            FileName = entity.FileName,
+            SizeBytes = entity.SizeBytes,
+            Content = entity.Content,
+            Note = entity.VersionNote,
+            EffectiveFromUtc = entity.VersionEffectiveFromUtc,
+            SupersededAtUtc = now,
+            CreatedBy = entity.VersionCreatedBy ?? entity.CreatedBy,
+            CreatedAtUtc = now,
+        });
+        entity.FileName = fileName;
+        entity.SizeBytes = content.Length;
+        entity.Content = content;
+        entity.VersionNumber++;
+        entity.VersionEffectiveFromUtc = now;
+        entity.VersionNote = trimmedNote;
+        entity.VersionCreatedBy = actor.UserName;
+        entity.UpdatedBy = actor.UserName;
+        entity.UpdatedAtUtc = now;
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+
+        var def = await db.FormDefinitions.AsNoTracking().FirstAsync(f => f.Id == entity.FormDefinitionId, ct).ConfigureAwait(false);
+        auditor.Record(DfmAuditActions.ReportTemplateChange, true, actor, "報告版型新版本：{FormCode}／{Name} v{Version}", def.Code, entity.Name, entity.VersionNumber);
+        return Result.Success(ToDto(entity, await PublishedSchemaAsync(def, ct).ConfigureAwait(false)));
+    }
+
+    public async Task<Result<IReadOnlyList<ReportTemplateVersionDto>>> ListVersionsAsync(Guid id, CancellationToken ct)
+    {
+        var t = await db.ReportTemplates.AsNoTracking().Where(x => x.Id == id)
+            .Select(x => new { x.VersionNumber, x.FileName, x.SizeBytes, x.VersionNote, x.VersionEffectiveFromUtc, x.VersionCreatedBy, x.CreatedBy }).FirstOrDefaultAsync(ct).ConfigureAwait(false);
+        if (t is null) return Result.Failure<IReadOnlyList<ReportTemplateVersionDto>>(NotFound);
+        var archived = await db.ReportTemplateVersions.AsNoTracking().Where(v => v.TemplateId == id)
+            .Select(v => new ReportTemplateVersionDto(v.VersionNumber, v.FileName, v.SizeBytes, v.Note, v.EffectiveFromUtc, v.SupersededAtUtc, false, v.CreatedBy))
+            .ToListAsync(ct).ConfigureAwait(false);
+        archived.Add(new ReportTemplateVersionDto(t.VersionNumber, t.FileName, t.SizeBytes, t.VersionNote, t.VersionEffectiveFromUtc, null, true, t.VersionCreatedBy ?? t.CreatedBy));
+        return Result.Success<IReadOnlyList<ReportTemplateVersionDto>>([.. archived.OrderByDescending(v => v.VersionNumber)]);
+    }
+
+    public async Task<Result<(string FileName, byte[] Content)>> DownloadVersionAsync(Guid id, int versionNumber, CancellationToken ct)
+    {
+        var t = await db.ReportTemplates.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct).ConfigureAwait(false);
+        if (t is null) return Result.Failure<(string, byte[])>(NotFound);
+        if (versionNumber == t.VersionNumber) return Result.Success((t.FileName, t.Content));
+        var v = await db.ReportTemplateVersions.AsNoTracking().FirstOrDefaultAsync(x => x.TemplateId == id && x.VersionNumber == versionNumber, ct).ConfigureAwait(false);
+        return v is null ? Result.Failure<(string, byte[])>(VersionNotFound) : Result.Success((v.FileName, v.Content));
+    }
+
+    /// <summary>決定匯出實際使用的版本內容：指定版本 &gt; 送出當時生效版本（AsOfSubmission）&gt; 最新版。</summary>
+    public async Task<Result<(int Version, byte[] Content)>> ResolveContentAsync(FormReportTemplate t, ReportSelection selection, DateTimeOffset? submittedAt, CancellationToken ct)
+    {
+        int? wanted = selection.Version;
+        if (wanted is null && selection.AsOfSubmission && submittedAt is { } at)
+        {
+            var effective = await db.ReportTemplateVersions.AsNoTracking().Where(v => v.TemplateId == t.Id)
+                .Select(v => new { v.VersionNumber, v.EffectiveFromUtc }).ToListAsync(ct).ConfigureAwait(false);
+            effective.Add(new { t.VersionNumber, EffectiveFromUtc = t.VersionEffectiveFromUtc });
+            // 送出時間之前最後生效的版本；若早於所有版本的生效時間（版型是事後才建立的），用最早的版本
+            wanted = effective.Where(v => v.EffectiveFromUtc <= at).OrderByDescending(v => v.VersionNumber).Select(v => (int?)v.VersionNumber).FirstOrDefault()
+                     ?? effective.Min(v => v.VersionNumber);
+        }
+
+        if (wanted is null || wanted == t.VersionNumber) return Result.Success((t.VersionNumber, t.Content));
+        var old = await db.ReportTemplateVersions.AsNoTracking().FirstOrDefaultAsync(v => v.TemplateId == t.Id && v.VersionNumber == wanted, ct).ConfigureAwait(false);
+        return old is null ? Result.Failure<(int, byte[])>(VersionNotFound) : Result.Success((old.VersionNumber, old.Content));
+    }
+
+    private static Error VersionNotFound => Error.NotFound("DFM.REPORT_TEMPLATE_VERSION_NOT_FOUND", "報告版型的指定版本不存在。");
+
     /// <summary>匯出前取得要用的版型：指定者須屬於該表單且啟用；未指定則用預設，再退而用唯一啟用者。</summary>
     public async Task<Result<FormReportTemplate>> ResolveAsync(Guid formId, Guid? templateId, CancellationToken ct)
     {
@@ -512,6 +636,6 @@ public sealed class ReportTemplateService(DFMDbContext db, DfmSchemaCache schema
         // 僅在需要比對時才解析範本（摘要列表以 AsNoTracking 載入全部欄位，量小：每表單上限 20 個、每個上限 2 MB）
         var tokens = ReportTemplateRenderer.Inspect(t.Content) is { IsSuccess: true } r ? r.Value : [];
         return new ReportTemplateDto(t.Id, t.FormDefinitionId, t.Name, t.FileName, t.SizeBytes, t.IsEnabled, t.IsDefault,
-            tokens, ReportTemplateRenderer.Compare(tokens, schema), t.UpdatedAtUtc ?? t.CreatedAtUtc);
+            tokens, ReportTemplateRenderer.Compare(tokens, schema), t.UpdatedAtUtc ?? t.CreatedAtUtc, t.VersionNumber);
     }
 }

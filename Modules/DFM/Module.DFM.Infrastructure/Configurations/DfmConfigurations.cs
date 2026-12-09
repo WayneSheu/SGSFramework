@@ -158,10 +158,28 @@ public sealed class FormReportTemplateConfiguration : IEntityTypeConfiguration<F
         b.Property(x => x.Name).HasMaxLength(200).IsRequired();
         b.Property(x => x.FileName).HasMaxLength(260).IsRequired();
         b.Property(x => x.Content).IsRequired();
+        b.Property(x => x.VersionNote).HasMaxLength(500);
+        b.Property(x => x.VersionCreatedBy).HasMaxLength(256);
         b.Property(x => x.CreatedBy).HasMaxLength(256);
         b.Property(x => x.UpdatedBy).HasMaxLength(256);
         b.HasIndex(x => new { x.FormDefinitionId, x.Name }).IsUnique();
         b.HasOne<FormDefinition>().WithMany().HasForeignKey(x => x.FormDefinitionId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
+public sealed class FormReportTemplateVersionConfiguration : IEntityTypeConfiguration<FormReportTemplateVersion>
+{
+    public void Configure(EntityTypeBuilder<FormReportTemplateVersion> b)
+    {
+        b.ToTable("FormReportTemplateVersions", "dfm");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.FileName).HasMaxLength(260).IsRequired();
+        b.Property(x => x.Content).IsRequired();
+        b.Property(x => x.Note).HasMaxLength(500);
+        b.Property(x => x.CreatedBy).HasMaxLength(256);
+        b.Property(x => x.UpdatedBy).HasMaxLength(256);
+        b.HasIndex(x => new { x.TemplateId, x.VersionNumber }).IsUnique();
+        b.HasOne<FormReportTemplate>().WithMany().HasForeignKey(x => x.TemplateId).OnDelete(DeleteBehavior.Cascade);
     }
 }
 
