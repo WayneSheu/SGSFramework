@@ -194,7 +194,7 @@ public sealed record SaveSubmissionRequest
     public string? RowVersion { get; init; }
 }
 
-public sealed record VoidSubmissionRequest(string Reason);
+public sealed record VoidSubmissionRequest(string Reason, string? RowVersion = null);
 
 public sealed record SubmissionHistoryDto(long Id, string Action, string Actor, DateTimeOffset AtUtc, string? ChangedFields, string? Note);
 

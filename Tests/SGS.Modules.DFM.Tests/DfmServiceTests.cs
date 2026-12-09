@@ -275,6 +275,53 @@ public sealed class DfmServiceTests : IAsyncDisposable
     }
 
     [Fact]
+    public async Task Void_By_User_Who_Cannot_See_The_Record_Is_NotFound_And_Does_Not_Change_It()
+    {
+        var (_, versionId) = await PublishedFormAsync();
+        var sub = (await Submissions.CreateAsync(new SaveSubmissionRequest { FormVersionId = versionId, Data = OrderData() }, true, Alice, default)).Value;
+        var voidOnly = new DfmActor("u-voider", "voider", new HashSet<string>(), CanReadAllSubmissions: false, CanVoidSubmissions: true);
+
+        var r = await Submissions.VoidAsync(sub.Id, new VoidSubmissionRequest("越權"), voidOnly, default);
+
+        r.Error.Type.Should().Be(ErrorType.NotFound);
+        (await Submissions.GetAsync(sub.Id, Alice, default)).Value.Status.Should().Be(SubmissionStatus.Submitted);
+    }
+
+    [Fact]
+    public async Task Void_With_Stale_RowVersion_Is_Conflict()
+    {
+        var (_, versionId) = await PublishedFormAsync();
+        var sub = (await Submissions.CreateAsync(new SaveSubmissionRequest { FormVersionId = versionId, Data = OrderData() }, true, Alice, default)).Value;
+
+        var stale = await Submissions.VoidAsync(sub.Id, new VoidSubmissionRequest("重複", Convert.ToBase64String([9, 9, 9])), Admin, default);
+
+        stale.Error.Type.Should().Be(ErrorType.Conflict);
+        (await Submissions.VoidAsync(sub.Id, new VoidSubmissionRequest("重複", sub.RowVersion), Admin, default)).IsSuccess.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task New_Submission_Must_Use_Current_Published_Version_But_Old_Draft_Can_Continue()
+    {
+        var (form, v1) = await PublishedFormAsync();
+        var draft = (await Submissions.CreateAsync(new SaveSubmissionRequest { FormVersionId = v1, Data = OrderData() }, false, Alice, default)).Value;
+
+        // 發佈 v2，v1 變成 Archived
+        var v2 = (await Catalog.SaveDraftAsync(form.Id, new SaveDraftRequest { Builder = OrderBuilder() }, Designer, default)).Value.Summary.Id;
+        (await Catalog.SubmitVersionAsync(v2, new SubmitVersionRequest("v2"), Designer, default)).IsSuccess.Should().BeTrue();
+        (await Catalog.ApproveAsync(v2, new ReviewRequest("ok"), Approver, default)).IsSuccess.Should().BeTrue();
+
+        var request = new SaveSubmissionRequest { FormVersionId = v1, Data = OrderData() };
+        var created = await Submissions.CreateAsync(request, true, Alice, default);
+        created.Error.Code.Should().Be("DFM.VERSION_SUPERSEDED");
+        (await Submissions.PrecheckAsync(request, null, Alice, default)).Error.Code.Should().Be("DFM.VERSION_SUPERSEDED");
+
+        // 既有草稿仍可用原版本續填並送出
+        (await Submissions.UpdateAsync(draft.Id, new SaveSubmissionRequest { FormVersionId = v1, Data = OrderData() }, true, Alice, default)).IsSuccess.Should().BeTrue();
+        // 新版本可正常新建
+        (await Submissions.CreateAsync(new SaveSubmissionRequest { FormVersionId = v2, Data = OrderData() }, true, Alice, default)).IsSuccess.Should().BeTrue();
+    }
+
+    [Fact]
     public async Task Submitted_Record_Cannot_Be_Edited()
     {
         var (_, versionId) = await PublishedFormAsync();

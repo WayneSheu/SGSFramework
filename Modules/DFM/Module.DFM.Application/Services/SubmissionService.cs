@@ -56,7 +56,7 @@ public sealed class SubmissionService(
     /// <summary>送出前預檢（不寫入）：執行完整伺服器驗證，含非同步函式與資料來源檢查。</summary>
     public async Task<Result<PrecheckResultDto>> PrecheckAsync(SaveSubmissionRequest request, Guid? submissionId, DfmActor actor, CancellationToken ct)
     {
-        var ctx = await LoadContextAsync(request.FormVersionId, actor, ct).ConfigureAwait(false);
+        var ctx = await LoadContextAsync(request.FormVersionId, isNew: submissionId is null, actor, ct).ConfigureAwait(false);
         if (ctx.Error is not null) return Result.Failure<PrecheckResultDto>(ctx.Error);
 
         var previous = await LoadPreviousDataAsync(submissionId, actor, ct).ConfigureAwait(false);
@@ -97,7 +97,7 @@ public sealed class SubmissionService(
             before = JsonNode.Parse(entity.DataJson) as JsonObject;
         }
 
-        var ctx = await LoadContextAsync(request.FormVersionId, actor, ct).ConfigureAwait(false);
+        var ctx = await LoadContextAsync(request.FormVersionId, isNew: entity is null, actor, ct).ConfigureAwait(false);
         if (ctx.Error is not null) return Result.Failure<SubmissionDto>(ctx.Error);
         var def = ctx.Definition!;
         var schema = ctx.Schema!;
@@ -184,7 +184,11 @@ public sealed class SubmissionService(
         if (!actor.CanVoidSubmissions) return Result.Failure<SubmissionDto>(DfmErrors.Forbidden("沒有作廢權限。"));
 
         var entity = await db.Submissions.FirstOrDefaultAsync(s => s.Id == id, ct).ConfigureAwait(false);
-        if (entity is null) return Result.Failure<SubmissionDto>(DfmErrors.SubmissionNotFound);
+        // 與讀取一致：看不到的紀錄不可作廢，且不洩漏是否存在
+        if (entity is null || (!IsOwner(entity, actor) && !actor.CanReadAllSubmissions))
+            return Result.Failure<SubmissionDto>(DfmErrors.SubmissionNotFound);
+        if (!string.IsNullOrEmpty(request.RowVersion) && !RowVersionMatches(entity.RowVersion, request.RowVersion))
+            return Result.Failure<SubmissionDto>(DfmErrors.Concurrency);
         if (entity.Status != SubmissionStatus.Submitted)
             return Result.Failure<SubmissionDto>(Error.Conflict("DFM.SUBMISSION_STATE", "只有已送出的紀錄可以作廢。"));
 
@@ -325,7 +329,7 @@ public sealed class SubmissionService(
 
     private sealed record LoadedContext(FormDefinition? Definition, FormSchema? Schema, int VersionNumber, Error? Error);
 
-    private async Task<LoadedContext> LoadContextAsync(Guid versionId, DfmActor actor, CancellationToken ct)
+    private async Task<LoadedContext> LoadContextAsync(Guid versionId, bool isNew, DfmActor actor, CancellationToken ct)
     {
         var version = await db.FormVersions.AsNoTracking()
             .Where(v => v.Id == versionId)
@@ -337,6 +341,10 @@ public sealed class SubmissionService(
         var def = await db.FormDefinitions.AsNoTracking().FirstOrDefaultAsync(f => f.Id == version.FormDefinitionId, ct).ConfigureAwait(false);
         var check = CheckFillable(def, actor);
         if (check is not null) return new(null, null, 0, check);
+
+        // 新建一律須用目前發佈版：舊版（Archived）只供「既有草稿」續填，避免繞過新版的驗證規則與審核成果
+        if (isNew && def!.PublishedVersionId != versionId)
+            return new(null, null, 0, Error.Conflict("DFM.VERSION_SUPERSEDED", "表單已有新版本，請重新開啟表單後再填寫。"));
 
         var schema = await schemas.GetAsync(db, versionId, ct).ConfigureAwait(false);
         return schema is null ? new(null, null, 0, DfmErrors.VersionNotFound) : new(def, schema, version.VersionNumber, null);
