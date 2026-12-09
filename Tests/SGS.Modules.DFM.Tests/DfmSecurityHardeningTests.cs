@@ -23,7 +23,7 @@ using Xunit;
 namespace SGS.Modules.DFM.Tests;
 
 /// <summary>資安審查修補：稽核日誌不含表單內容（SEC-003）、操作稽核事件（SEC-004）、匯出排除草稿與限量（SEC-005）。</summary>
-public sealed class DfmSecurityHardeningTests : IAsyncDisposable
+public sealed partial class DfmSecurityHardeningTests : IAsyncDisposable
 {
     private static readonly DfmActor Designer = new("u-designer", "designer", new HashSet<string>());
     private static readonly DfmActor Approver = new("u-approver", "approver", new HashSet<string>());

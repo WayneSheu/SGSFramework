@@ -28,6 +28,9 @@ public sealed class DfmFileAndExportTests : IAsyncDisposable
     private static readonly DfmActor Bob = new("u-bob", "bob", new HashSet<string>());
     private static readonly DfmActor Admin = new("u-admin", "admin", new HashSet<string>(), CanReadAllSubmissions: true);
 
+    /// <summary>1x1 PNG（簽名上傳會驗證檔頭）。</summary>
+    internal static readonly byte[] TinyPng = Convert.FromBase64String("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==");
+
     private readonly Dictionary<Guid, FileMetadataDto> _stored = [];
     private readonly ServiceProvider _sp;
     private readonly AsyncServiceScope _scope;
@@ -112,7 +115,8 @@ public sealed class DfmFileAndExportTests : IAsyncDisposable
 
     private async Task<Guid> UploadAsync(DfmActor actor, string kind, string name)
     {
-        var r = await Files.UploadAsync(kind, new MemoryStream(Encoding.UTF8.GetBytes("abc")), name, actor, default);
+        var bytes = kind == "signature" ? TinyPng : Encoding.UTF8.GetBytes("abc");
+        var r = await Files.UploadAsync(kind, new MemoryStream(bytes), name, actor, default);
         r.IsSuccess.Should().BeTrue();
         return r.Value.FileId;
     }
@@ -178,6 +182,20 @@ public sealed class DfmFileAndExportTests : IAsyncDisposable
 
         var ok = await Submissions.CreateAsync(Request(versionId, [doc], sign: sig), submit: true, Alice, default);
         ok.IsSuccess.Should().BeTrue();
+    }
+
+    [Fact]
+    public async Task Signature_Upload_Must_Be_A_Real_Png_And_Legacy_Office_Is_Not_Allowed()
+    {
+        var fake = await Files.UploadAsync("signature", new MemoryStream(Encoding.UTF8.GetBytes("<html>not a png</html>")), "signature.png", Alice, default);
+        fake.IsFailure.Should().BeTrue();
+        fake.Error.Message.Should().Contain("PNG");
+        (await Files.UploadAsync("signature", new MemoryStream(TinyPng), "signature.png", Alice, default)).IsSuccess.Should().BeTrue();
+
+        var allowed = new DfmFileCategories().GetCategories().Single(c => c.Code == DfmFileService.AttachmentCategory);
+        allowed.AllowedExtensions.Should().NotContain([".doc", ".xls", ".ppt"]).And.Contain([".docx", ".xlsx", ".pptx"]);
+        DfmFileService.IsPng(TinyPng).Should().BeTrue();
+        DfmFileService.IsPng([1, 2, 3]).Should().BeFalse();
     }
 
     [Fact]

@@ -2,6 +2,8 @@ using System.Net.Mime;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.Extensions.DependencyInjection;
+using SGSFramework.AuthTokenBucket.Abstractions;
 using SGS.Modules.DFM.Application.Contracts;
 using SGS.Modules.DFM.Application.Services;
 using SGSFramework.Core.Abstractions.Attributes;
@@ -19,7 +21,7 @@ namespace SGS.Modules.DFM.Controllers.V1;
 [Route("api/v{version:apiVersion}/dfm/datasources")]
 [ControllerTitle("表單資料來源", Icon = "fa-solid fa-database", Order = 4, Description = "動態表單下拉選項來源")]
 [Produces(MediaTypeNames.Application.Json)]
-public sealed class DataSourcesController(DataSourceService dataSources) : DfmControllerBase
+public sealed class DataSourcesController(DataSourceService dataSources, SubmissionService submissions) : DfmControllerBase
 {
     /// <summary>列出已登記的資料來源</summary>
     [HttpGet]
@@ -43,6 +45,15 @@ public sealed class DataSourcesController(DataSourceService dataSources) : DfmCo
     public async Task<ActionResult<IReadOnlyList<FieldOption>>> Options(string code, [FromBody] DataSourceOptionsRequest? request, CancellationToken ct = default)
     {
         var actor = await ActorAsync(ct).ConfigureAwait(false);
-        return FromResult(await dataSources.GetOptionsAsync(code, request ?? new DataSourceOptionsRequest(), actor, ct).ConfigureAwait(false));
+        request ??= new DataSourceOptionsRequest();
+
+        // 填寫：只回應該表單版本宣告過的資料來源；未帶版本（設計器預覽）須具表單檢視權限
+        if (request.FormVersionId is not null)
+            return FromResult(await submissions.OptionsForFormAsync(code, request, actor, ct).ConfigureAwait(false));
+
+        var auth = HttpContext.RequestServices.GetRequiredService<IPermissionAuthorizationService>();
+        if (!await auth.HasPermissionAsync(User, FormRead, ct).ConfigureAwait(false))
+            return ProblemFrom(DfmErrors.Forbidden("需指定表單版本，或具備表單檢視權限（設計預覽）。"));
+        return FromResult(await dataSources.GetOptionsAsync(code, request, actor, ct).ConfigureAwait(false));
     }
 }

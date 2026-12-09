@@ -226,8 +226,8 @@ public sealed class FormCatalogService(
         var builder = request.Builder ?? new FormBuilderModel();
         builder.FormCode = def.Code;
         var json = DynamicFormJson.Serialize(builder);
-        if (Encoding.UTF8.GetByteCount(json) > Options.MaxBuilderBytes)
-            return Result.Failure<FormVersionDto>(DfmErrors.Validation("表單設計內容過大。"));
+        if (BuilderLimitError(builder, json) is { } tooBig)
+            return Result.Failure<FormVersionDto>(DfmErrors.Validation(tooBig));
 
         var open = await db.FormVersions
             .Where(v => v.FormDefinitionId == formId
@@ -252,6 +252,11 @@ public sealed class FormCatalogService(
         {
             return Result.Failure<FormVersionDto>(Error.Conflict("DFM.VERSION_PENDING", $"第 {open.VersionNumber} 版待審核中，請先撤回後再修改。"));
         }
+        else if (!string.IsNullOrEmpty(request.RowVersion) && !RowVersionMatches(open.RowVersion, request.RowVersion))
+        {
+            // 同一表單只有一個開放草稿：他人已儲存過就不可無聲覆寫
+            return Result.Failure<FormVersionDto>(DfmErrors.Concurrency);
+        }
 
         open.Status = FormVersionStatus.Draft;
         open.BuilderJson = json;
@@ -267,9 +272,31 @@ public sealed class FormCatalogService(
         return Result.Success(ToDto(open, def));
     }
 
+    private const int MaxBuilderFields = 500;
+    private const int MaxBuilderRules = 200;
+
+    /// <summary>設計內容的大小與規模上限（SaveDraft 與 Compile 共用，避免以巨大輸入耗盡 CPU / 記憶體）。回傳 null 表示通過。</summary>
+    private string? BuilderLimitError(FormBuilderModel builder, string json)
+    {
+        if (Encoding.UTF8.GetByteCount(json) > Options.MaxBuilderBytes) return "表單設計內容過大。";
+        var fields = builder.AllFields().Sum(f => 1 + (f.Columns?.Count ?? 0));
+        if (fields > MaxBuilderFields) return $"欄位數量過多（上限 {MaxBuilderFields}）。";
+        if (builder.ValidationRules.Count > MaxBuilderRules) return $"驗證規則過多（上限 {MaxBuilderRules}）。";
+        return null;
+    }
+
+    private static bool RowVersionMatches(byte[] current, string provided)
+    {
+        try { return (current ?? []).AsSpan().SequenceEqual(Convert.FromBase64String(provided)); }
+        catch (FormatException) { return false; }
+    }
+
     /// <summary>編譯（不寫入）：供設計器即時檢查與預覽。</summary>
     public CompileResultDto Compile(FormBuilderModel builder)
     {
+        if (BuilderLimitError(builder, DynamicFormJson.Serialize(builder)) is { } tooBig)
+            return new CompileResultDto(false, [new FormCompileError("_form", tooBig)], null);
+
         var result = FormBuilderCompiler.Compile(builder, CompileOptions());
         return new CompileResultDto(result.Success, result.Errors, result.Schema);
     }
@@ -296,8 +323,10 @@ public sealed class FormCatalogService(
         v.SchemaHash = DfmSchemaCache.Hash(schemaJson);
         v.ChangeNote = string.IsNullOrWhiteSpace(request.ChangeNote) ? v.ChangeNote : request.ChangeNote.Trim();
         v.SubmittedBy = actor.UserName;
+        v.SubmittedById = actor.UserId;
         v.SubmittedAtUtc = now;
         v.ReviewedBy = null;
+        v.ReviewedById = null;
         v.ReviewedAtUtc = null;
         v.ReviewComment = null;
         v.Status = FormVersionStatus.PendingApproval;
@@ -307,7 +336,7 @@ public sealed class FormCatalogService(
         var published = false;
         if (!await RequireApprovalAsync(ct).ConfigureAwait(false))
         {
-            await PublishAsync(v, def, actor.UserName, "未啟用審核，送出即發佈", now, ct).ConfigureAwait(false);
+            await PublishAsync(v, def, actor, "未啟用審核，送出即發佈", now, ct).ConfigureAwait(false);
             published = true;
         }
 
@@ -324,7 +353,7 @@ public sealed class FormCatalogService(
         if (v is null) return Result.Failure<FormVersionDto>(DfmErrors.VersionNotFound);
         if (v.Status != FormVersionStatus.PendingApproval)
             return Result.Failure<FormVersionDto>(Error.Conflict("DFM.VERSION_STATE", "只有待審核的版本可以撤回。"));
-        if (!DfmRules.IsSelfApproval(v.SubmittedBy, actor.UserName))
+        if (!DfmRules.IsSelfApproval(v.SubmittedById, v.SubmittedBy, actor.UserId, actor.UserName))
             return Result.Failure<FormVersionDto>(DfmErrors.Forbidden("只有送審者可以撤回。"));
 
         v.Status = FormVersionStatus.Draft;
@@ -344,14 +373,14 @@ public sealed class FormCatalogService(
         if (v is null) return Result.Failure<FormVersionDto>(DfmErrors.VersionNotFound);
         if (v.Status != FormVersionStatus.PendingApproval)
             return Result.Failure<FormVersionDto>(Error.Conflict("DFM.VERSION_STATE", "只有待審核的版本可以核准。"));
-        if (await RequireApprovalAsync(ct).ConfigureAwait(false) && DfmRules.IsSelfApproval(v.SubmittedBy, actor.UserName))
+        if (await RequireApprovalAsync(ct).ConfigureAwait(false) && DfmRules.IsSelfApproval(v.SubmittedById, v.SubmittedBy, actor.UserId, actor.UserName))
         {
             auditor.Record(DfmAuditActions.VersionApprove, false, actor, "嘗試核准自己送審的版本 {VersionId}（職責分離拒絕）", v.Id);
             return Result.Failure<FormVersionDto>(DfmErrors.Forbidden("送審者不可核准自己的版本（職責分離）。"));
         }
 
         var def = await db.FormDefinitions.FirstAsync(f => f.Id == v.FormDefinitionId, ct).ConfigureAwait(false);
-        await PublishAsync(v, def, actor.UserName, request.Comment, clock.GetUtcNow(), ct).ConfigureAwait(false);
+        await PublishAsync(v, def, actor, request.Comment, clock.GetUtcNow(), ct).ConfigureAwait(false);
 
         try { await db.SaveChangesAsync(ct).ConfigureAwait(false); }
         catch (DbUpdateConcurrencyException) { return Result.Failure<FormVersionDto>(DfmErrors.Concurrency); }
@@ -366,7 +395,7 @@ public sealed class FormCatalogService(
         if (v is null) return Result.Failure<FormVersionDto>(DfmErrors.VersionNotFound);
         if (v.Status != FormVersionStatus.PendingApproval)
             return Result.Failure<FormVersionDto>(Error.Conflict("DFM.VERSION_STATE", "只有待審核的版本可以駁回。"));
-        if (await RequireApprovalAsync(ct).ConfigureAwait(false) && DfmRules.IsSelfApproval(v.SubmittedBy, actor.UserName))
+        if (await RequireApprovalAsync(ct).ConfigureAwait(false) && DfmRules.IsSelfApproval(v.SubmittedById, v.SubmittedBy, actor.UserId, actor.UserName))
         {
             auditor.Record(DfmAuditActions.VersionReject, false, actor, "嘗試駁回自己送審的版本 {VersionId}（職責分離拒絕）", v.Id);
             return Result.Failure<FormVersionDto>(DfmErrors.Forbidden("送審者不可審核自己的版本（職責分離）。"));
@@ -375,6 +404,7 @@ public sealed class FormCatalogService(
         var now = clock.GetUtcNow();
         v.Status = FormVersionStatus.Rejected;
         v.ReviewedBy = actor.UserName;
+        v.ReviewedById = actor.UserId;
         v.ReviewedAtUtc = now;
         v.ReviewComment = request.Comment.Trim();
         v.SchemaJson = null;
@@ -404,7 +434,7 @@ public sealed class FormCatalogService(
         return Result.Success(true);
     }
 
-    private async Task PublishAsync(FormVersion v, FormDefinition def, string reviewer, string? comment, DateTimeOffset now, CancellationToken ct)
+    private async Task PublishAsync(FormVersion v, FormDefinition def, DfmActor actor, string? comment, DateTimeOffset now, CancellationToken ct)
     {
         if (def.PublishedVersionId is { } previousId && previousId != v.Id)
         {
@@ -412,18 +442,19 @@ public sealed class FormCatalogService(
             if (previous is not null)
             {
                 previous.Status = FormVersionStatus.Archived;
-                previous.UpdatedBy = reviewer;
+                previous.UpdatedBy = actor.UserName;
                 previous.UpdatedAtUtc = now;
             }
         }
         v.Status = FormVersionStatus.Published;
-        v.ReviewedBy = reviewer;
+        v.ReviewedBy = actor.UserName;
+        v.ReviewedById = actor.UserId;
         v.ReviewedAtUtc = now;
         v.ReviewComment = string.IsNullOrWhiteSpace(comment) ? null : comment.Trim();
         v.PublishedAtUtc = now;
         def.PublishedVersionId = v.Id;
         def.PublishedVersionNumber = v.VersionNumber;
-        def.UpdatedBy = reviewer;
+        def.UpdatedBy = actor.UserName;
         def.UpdatedAtUtc = now;
     }
 
@@ -541,7 +572,8 @@ public sealed class FormCatalogService(
             try { schema = DynamicFormJson.DeserializeSchema(v.SchemaJson); }
             catch (JsonException) { schema = null; }
         }
-        return new FormVersionDto(ToSummary(v, f), DynamicFormJson.DeserializeBuilder(v.BuilderJson), schema, v.SchemaHash);
+        return new FormVersionDto(ToSummary(v, f), DynamicFormJson.DeserializeBuilder(v.BuilderJson), schema, v.SchemaHash,
+            Convert.ToBase64String(v.RowVersion ?? []));
     }
 
     private static TemplateSummaryDto ToSummary(FormTemplate t) =>

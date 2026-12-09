@@ -99,12 +99,14 @@ public sealed record FormVersionSummaryDto(
     DateTimeOffset CreatedAtUtc,
     DateTimeOffset? UpdatedAtUtc);
 
-public sealed record FormVersionDto(FormVersionSummaryDto Summary, FormBuilderModel Builder, FormSchema? Schema, string? SchemaHash);
+public sealed record FormVersionDto(FormVersionSummaryDto Summary, FormBuilderModel Builder, FormSchema? Schema, string? SchemaHash, string? RowVersion = null);
 
 public sealed record SaveDraftRequest
 {
     public FormBuilderModel Builder { get; init; } = new();
     public string? ChangeNote { get; init; }
+    /// <summary>目前編輯的版本權杖（選用）；帶了且與資料庫不符代表他人已修改，回 409 避免互相覆寫。</summary>
+    public string? RowVersion { get; init; }
 }
 
 public sealed record CompileResultDto(bool Success, IReadOnlyList<FormCompileError> Errors, FormSchema? Schema);
@@ -216,6 +218,8 @@ public sealed record DataSourceOptionsRequest
     /// <summary>級聯父欄位值（依 DependsOn 順序）。</summary>
     public List<string?>? ParentValues { get; init; }
     public string? Search { get; init; }
+    /// <summary>填寫中的表單版本。帶入時伺服器只回應該版本 Schema 實際宣告的資料來源（並採用宣告的參數）；未帶入僅限具設計權限者（預覽）。</summary>
+    public Guid? FormVersionId { get; init; }
 }
 
 public sealed record LookupListDto(string ListCode, int ItemCount, int EnabledCount);

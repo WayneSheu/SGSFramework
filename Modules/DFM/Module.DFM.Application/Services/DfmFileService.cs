@@ -22,7 +22,8 @@ public sealed class DfmFileCategories : IFileCategoryContributor
     public IReadOnlyCollection<FileCategoryDefinition> GetCategories() =>
     [
         new(DfmFileService.AttachmentCategory, "dfm-attachment",
-            [".pdf", ".doc", ".docx", ".xls", ".xlsx", ".ppt", ".pptx", ".txt", ".csv", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".zip"],
+            // 不含舊版二進位 Office（.doc/.xls/.ppt，可內嵌巨集），僅允許 OpenXML 格式
+            [".pdf", ".docx", ".xlsx", ".pptx", ".txt", ".csv", ".png", ".jpg", ".jpeg", ".gif", ".bmp", ".zip"],
             DfmFileService.MaxAttachmentBytes),
         new(DfmFileService.SignatureCategory, "dfm-signature", [".png"], DfmFileService.MaxSignatureBytes),
     ];
@@ -70,6 +71,19 @@ public sealed class DfmFileService(DFMDbContext db, IServiceProvider services, T
         if (string.IsNullOrWhiteSpace(fileName)) return Result.Failure<DfmUploadedFileDto>(DfmErrors.Validation("請選擇要上傳的檔案。"));
         if (Files is not { } files) return Result.Failure<DfmUploadedFileDto>(FmsUnavailable);
 
+        // 簽名只接受真正的 PNG（內容檔頭驗證，不只看副檔名）：簽名會被解碼嵌入 PDF，不可讓任意位元組進入圖像解碼器
+        MemoryStream? buffered = null;
+        if (category == SignatureCategory)
+        {
+            buffered = new MemoryStream();
+            await content.CopyToAsync(buffered, ct).ConfigureAwait(false);
+            if (buffered.Length > MaxSignatureBytes) return Result.Failure<DfmUploadedFileDto>(DfmErrors.Validation("簽名檔案過大。"));
+            if (!IsPng(buffered.GetBuffer().AsSpan(0, (int)buffered.Length)))
+                return Result.Failure<DfmUploadedFileDto>(DfmErrors.Validation("簽名必須是 PNG 圖檔。"));
+            buffered.Position = 0;
+            content = buffered;
+        }
+
         try
         {
             var stored = await files.UploadAsync(
@@ -82,6 +96,11 @@ public sealed class DfmFileService(DFMDbContext db, IServiceProvider services, T
             return Result.Failure<DfmUploadedFileDto>(MapRejected(ex));
         }
     }
+
+    private static readonly byte[] PngSignature = [0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A];
+
+    /// <summary>是否為 PNG（檔頭 8 位元組簽章）。</summary>
+    public static bool IsPng(ReadOnlySpan<byte> bytes) => bytes.Length > PngSignature.Length && bytes[..PngSignature.Length].SequenceEqual(PngSignature);
 
     // ===================== 下載 =====================
 

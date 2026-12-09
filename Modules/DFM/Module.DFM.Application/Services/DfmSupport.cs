@@ -24,6 +24,9 @@ public sealed class DfmOptions
     /// <summary>填寫資料 JSON 大小上限（位元組）。</summary>
     public int MaxDataBytes { get; set; } = 2_097_152;
 
+    /// <summary>每位使用者在同一張表單可同時保有的草稿數上限（防止無限建立草稿撐大資料庫）。</summary>
+    public int MaxDraftsPerForm { get; set; } = 20;
+
     /// <summary>Excel 匯出筆數上限（防止單一請求耗盡記憶體）。</summary>
     public int MaxExportRows { get; set; } = 5_000;
 

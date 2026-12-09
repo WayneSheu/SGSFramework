@@ -37,6 +37,8 @@ public sealed class FormVersionConfiguration : IEntityTypeConfiguration<FormVers
         b.Property(x => x.ChangeNote).HasMaxLength(500);
         b.Property(x => x.SubmittedBy).HasMaxLength(256);
         b.Property(x => x.ReviewedBy).HasMaxLength(256);
+        b.Property(x => x.SubmittedById).HasMaxLength(128);
+        b.Property(x => x.ReviewedById).HasMaxLength(128);
         b.Property(x => x.ReviewComment).HasMaxLength(500);
         b.Property(x => x.CreatedBy).HasMaxLength(256);
         b.Property(x => x.UpdatedBy).HasMaxLength(256);

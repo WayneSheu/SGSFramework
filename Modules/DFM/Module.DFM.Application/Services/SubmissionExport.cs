@@ -396,7 +396,7 @@ public sealed class SubmissionExportService(
         foreach (var link in links.Values.Where(l => string.Equals(l.ContentType, "image/png", StringComparison.OrdinalIgnoreCase) && l.FileSize <= MaxSignatureBytes))
         {
             if (!IsSignatureField(s.Schema, link.FieldKey)) continue;
-            if (await files.ReadBytesAsync(link.FileId, MaxSignatureBytes, ct).ConfigureAwait(false) is { } bytes) signatures[link.FileId] = bytes;
+            if (await files.ReadBytesAsync(link.FileId, MaxSignatureBytes, ct).ConfigureAwait(false) is { } bytes && DfmFileService.IsPng(bytes)) signatures[link.FileId] = bytes;
         }
 
         var pdf = SubmissionPdf.Build(s, names, signatures, clock.GetUtcNow(), actor.UserName);

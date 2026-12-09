@@ -117,8 +117,15 @@ public class FormVersion : IAuditable
     public string? ChangeNote { get; set; }
 
     public string? SubmittedBy { get; set; }
+
+    [Comment("送審者使用者 Id（職責分離以 Id 比對；舊資料為 null 時退回以名稱比對）")]
+    public string? SubmittedById { get; set; }
+
     public DateTimeOffset? SubmittedAtUtc { get; set; }
     public string? ReviewedBy { get; set; }
+
+    [Comment("審核者使用者 Id")]
+    public string? ReviewedById { get; set; }
     public DateTimeOffset? ReviewedAtUtc { get; set; }
     public string? ReviewComment { get; set; }
     public DateTimeOffset? PublishedAtUtc { get; set; }

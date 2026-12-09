@@ -52,6 +52,37 @@ public sealed class SubmissionService(
             def.PublishedVersionNumber ?? 0, schema, FormEngine.CreateInitialData(schema, clock)));
     }
 
+    // ===================== 選項（限定表單宣告） =====================
+
+    /// <summary>
+    /// 填寫時取得下拉選項：只允許「該表單版本 Schema 宣告過」的資料來源，且採用 Schema 宣告的參數
+    /// （呼叫端不可任意指定清單代碼讀取其他清單）；亦套用表單的啟用 / 角色限制。
+    /// </summary>
+    public async Task<Result<IReadOnlyList<FieldOption>>> OptionsForFormAsync(string code, DataSourceOptionsRequest request, DfmActor actor, CancellationToken ct)
+    {
+        var fail = (Error e) => Result.Failure<IReadOnlyList<FieldOption>>(e);
+        if (request.FormVersionId is not { } versionId) return fail(DfmErrors.Validation("缺少表單版本。"));
+
+        var ctx = await LoadContextAsync(versionId, isNew: false, actor, ct).ConfigureAwait(false);
+        if (ctx.Error is not null) return fail(ctx.Error);
+
+        var declared = ctx.Schema!.AllFields()
+            .SelectMany(f => f.Component == FieldComponent.Repeater ? (f.Columns ?? []).AsEnumerable<FormFieldBase>() : [f])
+            .Select(f => f.DataSource)
+            .Where(d => d is not null && string.Equals(d.Code, code, StringComparison.Ordinal))
+            .FirstOrDefault(d => SameParameters(d!.Parameters, request.Parameters));
+        if (declared is null) return fail(DfmErrors.Validation("此表單未使用該資料來源。", "DFM.DATASOURCE_NOT_DECLARED"));
+
+        return await dataSources.GetOptionsAsync(code, request with { Parameters = declared.Parameters }, actor, ct).ConfigureAwait(false);
+    }
+
+    private static bool SameParameters(Dictionary<string, string>? declared, Dictionary<string, string>? requested)
+    {
+        declared ??= [];
+        requested ??= [];
+        return declared.Count == requested.Count && declared.All(kv => requested.TryGetValue(kv.Key, out var v) && string.Equals(v, kv.Value, StringComparison.Ordinal));
+    }
+
     // ===================== 預檢 =====================
 
     /// <summary>送出前預檢（不寫入）：執行完整伺服器驗證，含非同步函式與資料來源檢查。</summary>
@@ -113,6 +144,12 @@ public sealed class SubmissionService(
 
         var now = clock.GetUtcNow();
         var isNew = entity is null;
+        if (entity is null && !submit)
+        {
+            var drafts = await db.Submissions.CountAsync(s => s.OwnerId == actor.UserId && s.FormDefinitionId == def.Id && s.Status == SubmissionStatus.Draft, ct).ConfigureAwait(false);
+            if (drafts >= options.Value.MaxDraftsPerForm)
+                return Result.Failure<SubmissionDto>(Error.Conflict("DFM.DRAFT_LIMIT", $"此表單的草稿已達上限（{options.Value.MaxDraftsPerForm} 份），請先送出或刪除舊草稿。"));
+        }
         if (entity is null)
         {
             entity = new FormSubmission
@@ -145,17 +182,22 @@ public sealed class SubmissionService(
             WriteIndex(entity, def.Id, schema, processed.Data);
         }
 
-        db.SubmissionHistory.Add(new FormSubmissionHistory
+        // 草稿續存但內容完全沒變：不新增歷程列（避免反覆儲存放大資料量）；建立與送出一律留下軌跡
+        var changed = DfmRules.ChangedFields(before, processed.Data).ToList();
+        if (submit || isNew || changed.Count > 0)
         {
-            SubmissionId = entity.Id,
-            Action = submit ? "Submit" : isNew ? "Create" : "SaveDraft",
-            Actor = actor.UserName,
-            AtUtc = now,
-            BeforeJson = before?.ToJsonString(DynamicFormJson.Options),
-            AfterJson = dataJson,
-            ChangedFields = Truncate(string.Join(",", DfmRules.ChangedFields(before, processed.Data)), 2000),
-            Note = submit ? entity.DocumentNo : null,
-        });
+            db.SubmissionHistory.Add(new FormSubmissionHistory
+            {
+                SubmissionId = entity.Id,
+                Action = submit ? "Submit" : isNew ? "Create" : "SaveDraft",
+                Actor = actor.UserName,
+                AtUtc = now,
+                BeforeJson = before?.ToJsonString(DynamicFormJson.Options),
+                AfterJson = dataJson,
+                ChangedFields = Truncate(string.Join(",", changed), 2000),
+                Note = submit ? entity.DocumentNo : null,
+            });
+        }
 
         var removedFiles = await files.SyncLinksAsync(entity.Id, fileCheck.Value.Refs, fileCheck.Value.Metadata, ct).ConfigureAwait(false);
 

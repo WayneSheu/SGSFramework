@@ -36,6 +36,12 @@ public static partial class DfmRules
         return null;
     }
 
+    /// <summary>職責分離：有送審者 Id 時以 Id 比對（名稱可能重複或被修改）；舊資料沒有 Id 才退回名稱比對。</summary>
+    public static bool IsSelfApproval(string? submittedById, string? submittedBy, string reviewerId, string reviewerName) =>
+        !string.IsNullOrWhiteSpace(submittedById)
+            ? string.Equals(submittedById, reviewerId, StringComparison.Ordinal)
+            : IsSelfApproval(submittedBy, reviewerName);
+
     /// <summary>Maker-Checker：送審者與審核者為同一人（忽略大小寫與前後空白）。</summary>
     public static bool IsSelfApproval(string? submittedBy, string reviewer) =>
         string.Equals(submittedBy?.Trim(), reviewer?.Trim(), StringComparison.OrdinalIgnoreCase);

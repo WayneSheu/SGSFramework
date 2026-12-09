@@ -1,6 +1,7 @@
 using System.Security.Claims;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.Mvc.Filters;
 using Microsoft.Extensions.DependencyInjection;
 using SGS.Modules.DFM.Application.Contracts;
 using SGSFramework.AuthTokenBucket.Abstractions;
@@ -13,6 +14,7 @@ namespace SGS.Modules.DFM.Controllers.V1;
 /// DFM 控制器共用：建立 <see cref="DfmActor"/>（Claims + 權限檢查）、Result → ProblemDetails 映射。
 /// 不沿用 Core ApiControllerBase.Problem：該實作會把 Forbidden 等錯誤一律轉成 500。
 /// </summary>
+[DfmUnauthenticated]
 public abstract class DfmControllerBase : ControllerBase
 {
     public const string FormRead = "DFM.FORM.READ";
@@ -33,7 +35,9 @@ public abstract class DfmControllerBase : ControllerBase
         var auth = HttpContext.RequestServices.GetRequiredService<IPermissionAuthorizationService>();
         var readAll = await auth.HasPermissionAsync(User, SubmissionReadAll, ct).ConfigureAwait(false);
         var canVoid = await auth.HasPermissionAsync(User, SubmissionVoid, ct).ConfigureAwait(false);
-        var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? string.Empty;
+        // 取不到使用者識別就拒絕（fail closed）：否則所有此類身分的 OwnerId 都會是空字串而共享「本人」紀錄
+        var userId = User.FindFirst(ClaimTypes.NameIdentifier)?.Value;
+        if (string.IsNullOrWhiteSpace(userId)) throw new UnauthorizedAccessException("缺少使用者識別。");
         var name = User.Identity?.Name ?? userId;
         var roles = User.FindAll(ClaimTypes.Role).Select(c => c.Value)
             .Where(v => !string.IsNullOrWhiteSpace(v))
@@ -84,4 +88,19 @@ public abstract class DfmControllerBase : ControllerBase
         ErrorType.Unexpected => StatusCodes.Status500InternalServerError,
         _ => StatusCodes.Status400BadRequest
     };
+}
+
+/// <summary>把 <see cref="UnauthorizedAccessException"/>（缺少使用者識別）轉為 401 ProblemDetails，而非 500。</summary>
+[AttributeUsage(AttributeTargets.Class)]
+public sealed class DfmUnauthenticatedAttribute : ExceptionFilterAttribute
+{
+    public override void OnException(ExceptionContext context)
+    {
+        if (context.Exception is not UnauthorizedAccessException) return;
+        var problem = new ProblemDetails { Title = "無法識別使用者，請重新登入。", Status = StatusCodes.Status401Unauthorized, Instance = context.HttpContext.Request.Path };
+        problem.Extensions["code"] = "DFM.UNAUTHENTICATED";
+        problem.Extensions["traceId"] = context.HttpContext.TraceIdentifier;
+        context.Result = new ObjectResult(problem) { StatusCode = StatusCodes.Status401Unauthorized };
+        context.ExceptionHandled = true;
+    }
 }
