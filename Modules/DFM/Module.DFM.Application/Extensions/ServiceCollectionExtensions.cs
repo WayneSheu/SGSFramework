@@ -28,6 +28,7 @@ public static class ServiceCollectionExtensions
             services.AddScoped<IFormDataSourceProvider, PublishedFormsDataSourceProvider>();
             services.AddScoped<IAsyncFormFunction, MySubmissionsTotalFunction>();
             services.AddScoped<IAsyncFormFunction, MySubmissionsTodayFunction>();
+            services.AddScoped<IDfmAuditor, DfmAuditor>();
             services.AddScoped<DataSourceService>();
             services.AddScoped<FormCatalogService>();
             services.AddScoped<DfmFileService>();

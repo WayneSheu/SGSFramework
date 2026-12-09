@@ -24,7 +24,8 @@ public sealed class FormCatalogService(
     DataSourceService dataSources,
     IOptions<DfmOptions> options,
     TimeProvider clock,
-    IServiceProvider services)
+    IServiceProvider services,
+    IDfmAuditor auditor)
 {
     private DfmOptions Options => options.Value;
 
@@ -175,6 +176,7 @@ public sealed class FormCatalogService(
         def.UpdatedBy = actor.UserName;
         def.UpdatedAtUtc = clock.GetUtcNow();
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
+        auditor.Record(enabled ? DfmAuditActions.FormEnable : DfmAuditActions.FormDisable, true, actor, "表單 {FormCode}", def.Code);
         return Result.Success(ToDto(def, await OpenVersionAsync(id, ct).ConfigureAwait(false)));
     }
 
@@ -302,13 +304,16 @@ public sealed class FormCatalogService(
         v.UpdatedBy = actor.UserName;
         v.UpdatedAtUtc = now;
 
+        var published = false;
         if (!await RequireApprovalAsync(ct).ConfigureAwait(false))
         {
             await PublishAsync(v, def, actor.UserName, "未啟用審核，送出即發佈", now, ct).ConfigureAwait(false);
+            published = true;
         }
 
         try { await db.SaveChangesAsync(ct).ConfigureAwait(false); }
         catch (DbUpdateConcurrencyException) { return Result.Failure<FormVersionDto>(DfmErrors.Concurrency); }
+        if (published) auditor.Record(DfmAuditActions.VersionAutoPublish, true, actor, "未經審核直接發佈表單 {FormCode} 第 {Version} 版", def.Code, v.VersionNumber);
         return Result.Success(ToDto(v, def));
     }
 
@@ -340,13 +345,17 @@ public sealed class FormCatalogService(
         if (v.Status != FormVersionStatus.PendingApproval)
             return Result.Failure<FormVersionDto>(Error.Conflict("DFM.VERSION_STATE", "只有待審核的版本可以核准。"));
         if (await RequireApprovalAsync(ct).ConfigureAwait(false) && DfmRules.IsSelfApproval(v.SubmittedBy, actor.UserName))
+        {
+            auditor.Record(DfmAuditActions.VersionApprove, false, actor, "嘗試核准自己送審的版本 {VersionId}（職責分離拒絕）", v.Id);
             return Result.Failure<FormVersionDto>(DfmErrors.Forbidden("送審者不可核准自己的版本（職責分離）。"));
+        }
 
         var def = await db.FormDefinitions.FirstAsync(f => f.Id == v.FormDefinitionId, ct).ConfigureAwait(false);
         await PublishAsync(v, def, actor.UserName, request.Comment, clock.GetUtcNow(), ct).ConfigureAwait(false);
 
         try { await db.SaveChangesAsync(ct).ConfigureAwait(false); }
         catch (DbUpdateConcurrencyException) { return Result.Failure<FormVersionDto>(DfmErrors.Concurrency); }
+        auditor.Record(DfmAuditActions.VersionApprove, true, actor, "核准並發佈表單 {FormCode} 第 {Version} 版（送審者 {SubmittedBy}）", def.Code, v.VersionNumber, v.SubmittedBy);
         return Result.Success(ToDto(v, def));
     }
 
@@ -358,7 +367,10 @@ public sealed class FormCatalogService(
         if (v.Status != FormVersionStatus.PendingApproval)
             return Result.Failure<FormVersionDto>(Error.Conflict("DFM.VERSION_STATE", "只有待審核的版本可以駁回。"));
         if (await RequireApprovalAsync(ct).ConfigureAwait(false) && DfmRules.IsSelfApproval(v.SubmittedBy, actor.UserName))
+        {
+            auditor.Record(DfmAuditActions.VersionReject, false, actor, "嘗試駁回自己送審的版本 {VersionId}（職責分離拒絕）", v.Id);
             return Result.Failure<FormVersionDto>(DfmErrors.Forbidden("送審者不可審核自己的版本（職責分離）。"));
+        }
 
         var now = clock.GetUtcNow();
         v.Status = FormVersionStatus.Rejected;
@@ -371,6 +383,7 @@ public sealed class FormCatalogService(
         v.UpdatedAtUtc = now;
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
         var def = await db.FormDefinitions.AsNoTracking().FirstAsync(f => f.Id == v.FormDefinitionId, ct).ConfigureAwait(false);
+        auditor.Record(DfmAuditActions.VersionReject, true, actor, "駁回表單 {FormCode} 第 {Version} 版（送審者 {SubmittedBy}）", def.Code, v.VersionNumber, v.SubmittedBy);
         return Result.Success(ToDto(v, def));
     }
 

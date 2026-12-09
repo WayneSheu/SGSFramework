@@ -1,6 +1,8 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 using MiniExcelLibs;
 using MiniExcelLibs.OpenXml;
 using QuestPDF;
@@ -9,6 +11,7 @@ using QuestPDF.Helpers;
 using QuestPDF.Infrastructure;
 using SGS.Modules.DFM.Application.Contracts;
 using SGS.Modules.DFM.Infrastructure.Entities;
+using SGSFramework.Core.Errors;
 using SGSFramework.Core.Results;
 using SGSFramework.DynamicForms.Engine;
 using SGSFramework.DynamicForms.Logic;
@@ -372,9 +375,13 @@ public sealed class SubmissionExportService(
     SubmissionService submissions,
     DfmFileService files,
     Infrastructure.Dbcontexts.DFMDbContext db,
-    TimeProvider clock)
+    TimeProvider clock,
+    IDfmAuditor auditor,
+    IOptions<DfmOptions> options)
 {
-    public const int MaxExcelRows = 20_000;
+    /// <summary>同一使用者同時只能執行一個 Excel 匯出（節流，避免連續大量匯出耗盡記憶體）。</summary>
+    private static readonly ConcurrentDictionary<string, byte> ExportsInProgress = new(StringComparer.Ordinal);
+
     private const long MaxSignatureBytes = DfmFileService.MaxSignatureBytes;
 
     public async Task<Result<DfmExportFile>> PdfAsync(Guid submissionId, DfmActor actor, CancellationToken ct)
@@ -393,16 +400,31 @@ public sealed class SubmissionExportService(
         }
 
         var pdf = SubmissionPdf.Build(s, names, signatures, clock.GetUtcNow(), actor.UserName);
+        auditor.Record(DfmAuditActions.ExportPdf, true, actor, "匯出 PDF：{DocumentNo}（{SubmissionId}）", s.DocumentNo, s.Id);
         var stem = string.IsNullOrEmpty(s.DocumentNo) ? $"{s.FormCode}_draft" : s.DocumentNo;
         return Result.Success(new DfmExportFile($"{SafeFileName(stem)}.pdf", "application/pdf", pdf));
     }
 
-    /// <summary>依查詢條件匯出（須指定表單；分頁參數忽略，上限 <see cref="MaxExcelRows"/> 筆）。</summary>
+    /// <summary>依查詢條件匯出（須指定表單；不含草稿；分頁參數忽略，上限 <c>Dfm:MaxExportRows</c> 筆與資料量上限）。</summary>
     public async Task<Result<DfmExportFile>> ExcelAsync(SubmissionSearchRequest request, DfmActor actor, CancellationToken ct)
     {
         if (request.FormDefinitionId is not { } formId || formId == Guid.Empty)
             return Result.Failure<DfmExportFile>(DfmErrors.Validation("請先選擇要匯出的表單。"));
-        var loaded = await submissions.LoadForExportAsync(formId, request, actor, MaxExcelRows, ct).ConfigureAwait(false);
+        if (!ExportsInProgress.TryAdd(actor.UserId, 0))
+            return Result.Failure<DfmExportFile>(Error.Conflict("DFM.EXPORT_BUSY", "您已有匯出作業進行中，請稍候再試。"));
+        try
+        {
+            return await ExcelCoreAsync(formId, request, actor, ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            ExportsInProgress.TryRemove(actor.UserId, out _);
+        }
+    }
+
+    private async Task<Result<DfmExportFile>> ExcelCoreAsync(Guid formId, SubmissionSearchRequest request, DfmActor actor, CancellationToken ct)
+    {
+        var loaded = await submissions.LoadForExportAsync(formId, request, actor, options.Value.MaxExportRows, ct).ConfigureAwait(false);
         if (loaded.IsFailure) return Result.Failure<DfmExportFile>(loaded.Error);
         var (def, rows) = loaded.Value;
 
@@ -420,6 +442,7 @@ public sealed class SubmissionExportService(
             rows.Select(r => new SubmissionExcelExporter.ExportRow(r.Submission, r.Schema, r.Data)).ToList(), names, now, actor.UserName);
         var bytes = await SubmissionExcelExporter.WriteAsync(sheets, ct).ConfigureAwait(false);
         var stamp = now.ToOffset(TimeSpan.FromHours(8)).ToString("yyyyMMddHHmm", CultureInfo.InvariantCulture);
+        auditor.Record(DfmAuditActions.ExportExcel, true, actor, "匯出 Excel：表單 {FormCode} 共 {Count} 筆", def.Code, rows.Count);
         return Result.Success(new DfmExportFile($"{SafeFileName(def.Code)}_{stamp}.xlsx",
             "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes));
     }

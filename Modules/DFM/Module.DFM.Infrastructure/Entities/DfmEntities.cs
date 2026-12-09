@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
+using SGSFramework.Core.Abstractions.Attributes;
 using SGSFramework.Core.Abstractions.Entities.AuditLogs;
 using SGSFramework.Core.Abstractions.Statuses;
 
@@ -151,6 +152,7 @@ public class FormSubmission : IAuditable
     public SubmissionStatus Status { get; set; } = SubmissionStatus.Draft;
 
     [Comment("表單資料 JSON（含 *_label 選項快照）")]
+    [AuditIgnore] // 表單內容可能含個資：不複製進稽核日誌；內容軌跡由 FormSubmissionHistory 負責
     public string DataJson { get; set; } = "{}";
 
     [Comment("填寫人使用者 Id")]

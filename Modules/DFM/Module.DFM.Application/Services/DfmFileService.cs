@@ -38,7 +38,7 @@ public sealed record DfmFileRef(string Path, string FieldKey, FieldComponent Com
 /// 連結到其他紀錄的檔案一律拒絕，避免以他人檔案 Id 取得下載權。
 /// FMS 為選用模組：未安裝時上傳 / 下載回 DependencyFailure，表單中含檔案時存檔被拒。
 /// </summary>
-public sealed class DfmFileService(DFMDbContext db, IServiceProvider services, TimeProvider clock, ILogger<DfmFileService> logger)
+public sealed class DfmFileService(DFMDbContext db, IServiceProvider services, TimeProvider clock, ILogger<DfmFileService> logger, IDfmAuditor auditor)
 {
     public const string AttachmentCategory = "dfm-attachment";
     public const string SignatureCategory = "dfm-signature";
@@ -96,18 +96,27 @@ public sealed class DfmFileService(DFMDbContext db, IServiceProvider services, T
         {
             var owner = await db.Submissions.AsNoTracking().Where(s => s.Id == link.SubmissionId)
                 .Select(s => s.OwnerId).FirstOrDefaultAsync(ct).ConfigureAwait(false);
-            if (owner is null || (!string.Equals(owner, actor.UserId, StringComparison.Ordinal) && !actor.CanReadAllSubmissions)) return notFound;
+            if (owner is null || (!string.Equals(owner, actor.UserId, StringComparison.Ordinal) && !actor.CanReadAllSubmissions))
+            {
+                auditor.Record(DfmAuditActions.FileDownload, false, actor, "下載被拒：檔案 {FileId}（無權存取所屬紀錄）", fileId);
+                return notFound;
+            }
         }
         else
         {
             var meta = await files.GetAsync(fileId, false, FileAccessScope.Internal, ct).ConfigureAwait(false);
-            if (meta is null || !IsOwnUnlinkedUpload(meta, actor)) return notFound;
+            if (meta is null || !IsOwnUnlinkedUpload(meta, actor))
+            {
+                auditor.Record(DfmAuditActions.FileDownload, false, actor, "下載被拒：檔案 {FileId}（不存在或非本人上傳）", fileId);
+                return notFound;
+            }
         }
 
         try
         {
             var download = await files.OpenDownloadAsync(fileId, FileAccessScope.Internal, ct).ConfigureAwait(false);
             if (download?.Content is null) return notFound;
+            auditor.Record(DfmAuditActions.FileDownload, true, actor, "下載檔案 {FileId}（{Category}）", fileId, download.Metadata.Category);
             return Result.Success(download);
         }
         catch (FileRejectedException ex)

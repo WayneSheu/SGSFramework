@@ -32,7 +32,8 @@ public sealed class SubmissionService(
     DfmFileService files,
     IOptions<DfmOptions> options,
     IServiceScopeFactory scopes,
-    TimeProvider clock)
+    TimeProvider clock,
+    IDfmAuditor auditor)
 {
     private const int MaxSequenceRetries = 5;
 
@@ -204,6 +205,7 @@ public sealed class SubmissionService(
             SubmissionId = entity.Id, Action = "Void", Actor = actor.UserName, AtUtc = now, Note = Truncate(entity.VoidReason, 500),
         });
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
+        auditor.Record(DfmAuditActions.SubmissionVoid, true, actor, "作廢填寫紀錄 {DocumentNo}（{SubmissionId}）", entity.DocumentNo, entity.Id);
 
         return await GetAsync(id, actor, ct).ConfigureAwait(false);
     }
@@ -311,10 +313,16 @@ public sealed class SubmissionService(
         var def = await db.FormDefinitions.AsNoTracking().FirstOrDefaultAsync(f => f.Id == formId, ct).ConfigureAwait(false);
         if (def is null) return Result.Failure<(FormDefinition, IReadOnlyList<(FormSubmission, FormSchema, JsonObject)>)>(DfmErrors.FormNotFound);
 
-        var entities = await BuildQuery(request with { FormDefinitionId = formId }, actor)
+        // 匯出不含草稿（他人的半成品資料不應被帶出），並限制筆數與資料量
+        var limited = BuildQuery(request with { FormDefinitionId = formId }, actor)
+            .Where(x => x.Status != SubmissionStatus.Draft)
             .OrderByDescending(x => x.SubmittedAtUtc ?? x.CreatedAtUtc)
-            .Take(Math.Clamp(maxRows, 1, 20_000))
-            .ToListAsync(ct).ConfigureAwait(false);
+            .Take(Math.Clamp(maxRows, 1, 20_000));
+        var chars = await limited.Select(x => (long)x.DataJson.Length).SumAsync(ct).ConfigureAwait(false);
+        if (chars > options.Value.MaxExportDataChars)
+            return Result.Failure<(FormDefinition, IReadOnlyList<(FormSubmission, FormSchema, JsonObject)>)>(
+                DfmErrors.Validation("符合條件的資料量過大，請縮小查詢範圍（日期、狀態或關鍵字）後再匯出。"));
+        var entities = await limited.ToListAsync(ct).ConfigureAwait(false);
         var rows = new List<(FormSubmission, FormSchema, JsonObject)>();
         foreach (var s in entities.OrderBy(e => e.SubmittedAtUtc ?? e.CreatedAtUtc))
         {
