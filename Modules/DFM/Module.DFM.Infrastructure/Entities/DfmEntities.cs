@@ -249,6 +249,31 @@ public class FormDocumentSequence
     public int LastValue { get; set; }
 }
 
+/// <summary>
+/// 報告版型（M5）：管理者上傳的 Excel（.xlsx）範本，內含 <c>{{欄位}}</c> 佔位符；匯出單筆填寫紀錄時填入資料。
+/// 範本檔以位元組存於資料庫（上限 2 MB，僅版面、不含個資），不依賴選用的 FMS 模組。綁表單、不綁版本。
+/// </summary>
+[DisplayName("動態表單報告版型")]
+[Comment("動態表單 Excel 報告版型")]
+public class FormReportTemplate : IAuditable
+{
+    public Guid Id { get; set; }
+    public Guid FormDefinitionId { get; set; }
+    public string Name { get; set; } = string.Empty;
+    public string FileName { get; set; } = string.Empty;
+    public long SizeBytes { get; set; }
+    [AuditIgnore] // 檔案位元組不複製進稽核日誌
+    public byte[] Content { get; set; } = [];
+    public bool IsEnabled { get; set; } = true;
+    /// <summary>該表單的預設版型（匯出未指定版型時使用）；同一表單至多一個。</summary>
+    public bool IsDefault { get; set; }
+
+    public string CreatedBy { get; set; } = string.Empty;
+    public DateTimeOffset CreatedAtUtc { get; set; }
+    public string? UpdatedBy { get; set; }
+    public DateTimeOffset? UpdatedAtUtc { get; set; }
+}
+
 /// <summary>表單範本（R-17）：以範本快速建立新表單。</summary>
 [DisplayName("動態表單範本")]
 [Comment("動態表單範本")]

@@ -34,6 +34,8 @@ public class DFMDbContext : BaseDbContext<DFMDbContext>
 
     public DbSet<FormTemplate> Templates { get; set; } = null!;
 
+    public DbSet<FormReportTemplate> ReportTemplates { get; set; } = null!;
+
     public DbSet<FormLookupItem> LookupItems { get; set; } = null!;
 
     protected override void OnConfiguring(DbContextOptionsBuilder optionsBuilder)

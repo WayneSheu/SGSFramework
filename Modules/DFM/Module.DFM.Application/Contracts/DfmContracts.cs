@@ -250,3 +250,21 @@ public sealed record TemplateInput
 }
 
 public sealed record CreateTemplateFromVersionRequest(Guid VersionId, string Name, string? Description);
+
+/// <summary>報告版型摘要（不含檔案內容）。<c>Warnings</c> 為佔位符與目前發佈版 Schema 的比對提示。</summary>
+public sealed record ReportTemplateDto(
+    Guid Id,
+    Guid FormDefinitionId,
+    string Name,
+    string FileName,
+    long SizeBytes,
+    bool IsEnabled,
+    bool IsDefault,
+    IReadOnlyList<string> Placeholders,
+    IReadOnlyList<string> Warnings,
+    DateTimeOffset? UpdatedAtUtc);
+
+public sealed record ReportTemplateUpdateRequest(string? Name, bool? IsEnabled, bool? IsDefault);
+
+/// <summary>可在範本中使用的佔位符對照（由發佈版 Schema 產生）。</summary>
+public sealed record ReportPlaceholderDto(string Token, string Label, string Kind);

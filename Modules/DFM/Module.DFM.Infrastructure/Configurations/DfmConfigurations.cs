@@ -149,6 +149,22 @@ public sealed class FormTemplateConfiguration : IEntityTypeConfiguration<FormTem
     }
 }
 
+public sealed class FormReportTemplateConfiguration : IEntityTypeConfiguration<FormReportTemplate>
+{
+    public void Configure(EntityTypeBuilder<FormReportTemplate> b)
+    {
+        b.ToTable("FormReportTemplates", "dfm");
+        b.HasKey(x => x.Id);
+        b.Property(x => x.Name).HasMaxLength(200).IsRequired();
+        b.Property(x => x.FileName).HasMaxLength(260).IsRequired();
+        b.Property(x => x.Content).IsRequired();
+        b.Property(x => x.CreatedBy).HasMaxLength(256);
+        b.Property(x => x.UpdatedBy).HasMaxLength(256);
+        b.HasIndex(x => new { x.FormDefinitionId, x.Name }).IsUnique();
+        b.HasOne<FormDefinition>().WithMany().HasForeignKey(x => x.FormDefinitionId).OnDelete(DeleteBehavior.Cascade);
+    }
+}
+
 public sealed class FormLookupItemConfiguration : IEntityTypeConfiguration<FormLookupItem>
 {
     public void Configure(EntityTypeBuilder<FormLookupItem> b)

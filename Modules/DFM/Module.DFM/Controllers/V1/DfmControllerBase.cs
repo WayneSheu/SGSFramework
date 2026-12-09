@@ -27,6 +27,7 @@ public abstract class DfmControllerBase : ControllerBase
     public const string SubmissionExport = "DFM.SUBMISSION.EXPORT";
     public const string LookupManage = "DFM.LOOKUP.MANAGE";
     public const string TemplateManage = "DFM.TEMPLATE.MANAGE";
+    public const string ReportManage = "DFM.REPORT.MANAGE";
     public const string UploadPurge = "DFM.UPLOAD.PURGE";
 
     /// <summary>依目前使用者 Claims 與權限建立操作者。</summary>

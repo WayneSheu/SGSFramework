@@ -16,7 +16,7 @@ namespace SGS.Modules.DFM.Controllers.V1;
 [Route("api/v{version:apiVersion}/dfm/forms")]
 [ControllerTitle("表單管理", Icon = "fa-solid fa-file-pen", Order = 1, Description = "動態表單定義與設計")]
 [Produces(MediaTypeNames.Application.Json)]
-public sealed class FormsController(FormCatalogService catalog) : DfmControllerBase
+public sealed class FormsController(FormCatalogService catalog, SubmissionExportService exports) : DfmControllerBase
 {
     /// <summary>查詢表單定義</summary>
     [HttpPost("search")]
@@ -38,6 +38,18 @@ public sealed class FormsController(FormCatalogService catalog) : DfmControllerB
     {
         var actor = await ActorAsync(ct).ConfigureAwait(false);
         return Ok(await catalog.SearchAsync((request ?? new FormSearchRequest()) with { FillableOnly = true }, actor, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>列印空白表單（目前發佈版，PDF）：供無法上線填寫時以紙本記錄</summary>
+    [HttpGet("{id:guid}/blank-pdf")]
+    [Function("DfmBlankFormPdf", "列印空白表單", Order = 8, Description = "下載目前發佈版的空白表單 PDF")]
+    [RequiresPermission(SubmissionFill, "填寫動態表單", ActionCategory.Operational)]
+    [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK)]
+    public async Task<ActionResult> BlankPdf(Guid id, CancellationToken ct = default)
+    {
+        var actor = await ActorAsync(ct).ConfigureAwait(false);
+        var result = await exports.BlankPdfAsync(id, actor, ct).ConfigureAwait(false);
+        return result.IsSuccess ? File(result.Value.Content, result.Value.ContentType, result.Value.FileName) : ProblemFrom(result.Error);
     }
 
     /// <summary>取得表單定義</summary>

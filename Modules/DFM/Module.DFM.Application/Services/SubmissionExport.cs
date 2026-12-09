@@ -374,6 +374,7 @@ public static class SubmissionExcelExporter
 public sealed class SubmissionExportService(
     SubmissionService submissions,
     DfmFileService files,
+    ReportTemplateService reportTemplates,
     Infrastructure.Dbcontexts.DFMDbContext db,
     TimeProvider clock,
     IDfmAuditor auditor,
@@ -403,6 +404,49 @@ public sealed class SubmissionExportService(
         auditor.Record(DfmAuditActions.ExportPdf, true, actor, "匯出 PDF：{DocumentNo}（{SubmissionId}）", s.DocumentNo, s.Id);
         var stem = string.IsNullOrEmpty(s.DocumentNo) ? $"{s.FormCode}_draft" : s.DocumentNo;
         return Result.Success(new DfmExportFile($"{SafeFileName(stem)}.pdf", "application/pdf", pdf));
+    }
+
+    /// <summary>報告版型 Excel：把單筆填寫紀錄填入管理者上傳的 .xlsx 範本（沿用紀錄可見性檢查；草稿不可出報告）。</summary>
+    public async Task<Result<DfmExportFile>> ReportAsync(Guid submissionId, Guid? templateId, DfmActor actor, CancellationToken ct)
+    {
+        var loaded = await submissions.GetAsync(submissionId, actor, ct).ConfigureAwait(false);
+        if (loaded.IsFailure) return Result.Failure<DfmExportFile>(loaded.Error);
+        var s = loaded.Value;
+        if (s.Status == SubmissionStatus.Draft)
+            return Result.Failure<DfmExportFile>(Error.Conflict("DFM.REPORT_DRAFT", "草稿尚未送出，無法產生報告。"));
+
+        var template = await reportTemplates.ResolveAsync(s.FormDefinitionId, templateId, ct).ConfigureAwait(false);
+        if (template.IsFailure) return Result.Failure<DfmExportFile>(template.Error);
+
+        var links = await files.LinksAsync(s.Id, ct).ConfigureAwait(false);
+        var names = links.ToDictionary(l => l.Key, l => l.Value.FileName);
+
+        byte[] bytes;
+        try
+        {
+            bytes = ReportTemplateRenderer.Render(template.Value.Content, s, names, clock.GetUtcNow(), actor.UserName);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            auditor.Record(DfmAuditActions.ExportReport, false, actor, "報告版型填值失敗：{DocumentNo}（版型 {TemplateId}）", s.DocumentNo, template.Value.Id);
+            return Result.Failure<DfmExportFile>(Error.Failure("DFM.REPORT_RENDER_FAILED", "套用報告版型失敗，請確認範本格式。"));
+        }
+
+        auditor.Record(DfmAuditActions.ExportReport, true, actor, "匯出報告：{DocumentNo}（{SubmissionId}），版型 {TemplateId}", s.DocumentNo, s.Id, template.Value.Id);
+        var stem = string.IsNullOrEmpty(s.DocumentNo) ? s.FormCode : s.DocumentNo;
+        return Result.Success(new DfmExportFile($"{SafeFileName(stem)}_report.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", bytes));
+    }
+
+    /// <summary>空白表單 PDF：依目前發佈版 Schema 印出可手寫的紙本（套用與填寫相同的啟用／角色限制）。</summary>
+    public async Task<Result<DfmExportFile>> BlankPdfAsync(Guid formId, DfmActor actor, CancellationToken ct)
+    {
+        var form = await submissions.NewAsync(formId, actor, ct).ConfigureAwait(false);
+        if (form.IsFailure) return Result.Failure<DfmExportFile>(form.Error);
+        var f = form.Value;
+
+        var pdf = BlankFormPdf.Build(f.Schema, f.FormName, f.FormCode, f.VersionNumber, clock.GetUtcNow(), actor.UserName);
+        auditor.Record(DfmAuditActions.ExportBlank, true, actor, "列印空白表單：{FormCode} 第 {Version} 版", f.FormCode, f.VersionNumber);
+        return Result.Success(new DfmExportFile($"{SafeFileName(f.FormCode)}_v{f.VersionNumber}_blank.pdf", "application/pdf", pdf));
     }
 
     /// <summary>依查詢條件匯出（須指定表單；不含草稿；分頁參數忽略，上限 <c>Dfm:MaxExportRows</c> 筆與資料量上限）。</summary>

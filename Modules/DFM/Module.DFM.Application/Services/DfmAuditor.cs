@@ -17,6 +17,9 @@ public static class DfmAuditActions
     public const string SubmissionVoid = "DFM-SUBMISSION-VOID";
     public const string ExportPdf = "DFM-EXPORT-PDF";
     public const string ExportExcel = "DFM-EXPORT-EXCEL";
+    public const string ExportBlank = "DFM-EXPORT-BLANK";
+    public const string ExportReport = "DFM-EXPORT-REPORT";
+    public const string ReportTemplateChange = "DFM-REPORT-TEMPLATE";
     public const string FileDownload = "DFM-FILE-DOWNLOAD";
 }
 

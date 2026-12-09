@@ -49,6 +49,8 @@
     <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.12" />
     <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.12" />
     <PackageReference Include="MiniExcel" Version="1.46.0" />
+    <!-- DFM 報告版型：填入 .xlsx 範本並保留合併儲存格、欄寬、列印設定等版面（第三方套件須由 Host 提供，不可放入 plugins） -->
+    <PackageReference Include="ClosedXML" Version="0.105.0" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
     <PackageReference Include="System.Security.Cryptography.Pkcs" Version="9.0.21" />
     <PackageReference Include="Polly" Version="8.8.0" />

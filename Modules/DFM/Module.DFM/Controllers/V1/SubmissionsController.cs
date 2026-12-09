@@ -149,6 +149,18 @@ public sealed class SubmissionsController(SubmissionService submissions, Submiss
         return result.IsSuccess ? File(result.Value.Content, result.Value.ContentType, result.Value.FileName) : ProblemFrom(result.Error);
     }
 
+    /// <summary>以報告版型匯出單筆紀錄（Excel）；未指定 templateId 時使用該表單的預設版型</summary>
+    [HttpGet("{id:guid}/report")]
+    [Function("DfmExportSubmissionReport", "匯出填寫紀錄報告", Order = 11, Description = "以報告版型把單筆填寫紀錄匯出為 Excel")]
+    [RequiresPermission(SubmissionExport, "匯出動態表單填寫紀錄")]
+    [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK)]
+    public async Task<ActionResult> ExportReport(Guid id, [FromQuery] Guid? templateId = null, CancellationToken ct = default)
+    {
+        var actor = await ActorAsync(ct).ConfigureAwait(false);
+        var result = await exports.ReportAsync(id, templateId, actor, ct).ConfigureAwait(false);
+        return result.IsSuccess ? File(result.Value.Content, result.Value.ContentType, result.Value.FileName) : ProblemFrom(result.Error);
+    }
+
     /// <summary>依查詢條件匯出 Excel（須指定表單；主表 + 每個明細子表一張工作表）</summary>
     [HttpPost("export/excel")]
     [Function("DfmExportSubmissionsExcel", "匯出填寫紀錄 Excel", Order = 10, Description = "依條件匯出填寫紀錄為 Excel")]

@@ -1,0 +1,457 @@
+using System.Globalization;
+using System.IO.Compression;
+using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Microsoft.EntityFrameworkCore;
+using ClosedXML.Excel;
+using SGS.Modules.DFM.Application.Contracts;
+using SGS.Modules.DFM.Infrastructure.Dbcontexts;
+using SGS.Modules.DFM.Infrastructure.Entities;
+using SGSFramework.Core.Errors;
+using SGSFramework.Core.Results;
+using SGSFramework.DynamicForms.Logic;
+using SGSFramework.DynamicForms.Schema;
+
+namespace SGS.Modules.DFM.Application.Services;
+
+/// <summary>
+/// Excel 報告版型引擎：檢查上傳的 .xlsx 範本（安全與佔位符），並把單筆填寫紀錄填入範本。
+/// <para>佔位符：<c>{{欄位key}}</c>；明細子表 <c>{{明細key.欄key}}</c>（該列依筆數自動複製，<c>{{明細key._no}}</c> 為序號）；
+/// 系統欄位以底線開頭：<c>_documentNo、_formName、_formCode、_version、_status、_owner、_submittedAt、_exportedAt、_exportedBy</c>。
+/// </para>
+/// </summary>
+public static partial class ReportTemplateRenderer
+{
+    public const long MaxTemplateBytes = 2L * 1024 * 1024;
+    private const int MaxEntries = 1000;
+    private const long MaxUncompressedBytes = 30L * 1024 * 1024;
+    private const long MaxXmlPartBytes = 8L * 1024 * 1024;
+
+    public static readonly IReadOnlyList<(string Token, string Label)> SystemFields =
+    [
+        ("_documentNo", "單號"), ("_formName", "表單名稱"), ("_formCode", "表單代碼"), ("_version", "版本"),
+        ("_status", "狀態"), ("_owner", "填寫人"), ("_submittedAt", "送出時間"),
+        ("_exportedAt", "匯出時間"), ("_exportedBy", "匯出者"),
+    ];
+
+    [GeneratedRegex(@"\{\{\s*([^{}]+?)\s*\}\}")]
+    private static partial Regex TokenRegex();
+
+    /// <summary>檢查範本檔：必須是不含巨集／外部連結／內嵌物件的 OpenXML 活頁簿；回傳其中的佔位符。</summary>
+    public static Result<IReadOnlyList<string>> Inspect(byte[] content)
+    {
+        if (content.Length == 0) return Fail("請選擇要上傳的檔案。");
+        if (content.Length > MaxTemplateBytes) return Fail($"範本不可超過 {MaxTemplateBytes / 1024 / 1024} MB。");
+        // zip 檔頭 PK\x03\x04
+        if (content.Length < 4 || content[0] != 0x50 || content[1] != 0x4B || content[2] != 0x03 || content[3] != 0x04)
+            return Fail("範本必須是 Excel 活頁簿（.xlsx）。");
+
+        try
+        {
+            using var zip = new ZipArchive(new MemoryStream(content, writable: false), ZipArchiveMode.Read);
+            if (zip.Entries.Count > MaxEntries) return Fail("範本內容過於複雜。");
+            long total = 0;
+            var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var e in zip.Entries)
+            {
+                total += e.Length;
+                if (total > MaxUncompressedBytes) return Fail("範本解壓縮後過大。");
+                names.Add(e.FullName);
+                var n = e.FullName;
+                if (n.Contains("vbaProject", StringComparison.OrdinalIgnoreCase)
+                    || n.StartsWith("xl/externalLinks/", StringComparison.OrdinalIgnoreCase)
+                    || n.StartsWith("xl/activeX/", StringComparison.OrdinalIgnoreCase)
+                    || n.StartsWith("xl/embeddings/", StringComparison.OrdinalIgnoreCase)
+                    || n.StartsWith("xl/macrosheets/", StringComparison.OrdinalIgnoreCase))
+                    return Fail("範本不可含巨集、外部連結或內嵌物件。");
+            }
+            if (!names.Contains("[Content_Types].xml") || !names.Contains("xl/workbook.xml"))
+                return Fail("範本必須是 Excel 活頁簿（.xlsx）。");
+
+            var contentTypes = ReadText(zip, "[Content_Types].xml");
+            if (contentTypes is null || contentTypes.Contains("macroEnabled", StringComparison.OrdinalIgnoreCase))
+                return Fail("不支援含巨集的活頁簿（.xlsm）。");
+
+            var tokens = new SortedSet<string>(StringComparer.Ordinal);
+            foreach (var e in zip.Entries.Where(e => e.FullName.StartsWith("xl/", StringComparison.OrdinalIgnoreCase) && e.FullName.EndsWith(".xml", StringComparison.OrdinalIgnoreCase)
+                         && (e.FullName.Contains("sharedStrings", StringComparison.OrdinalIgnoreCase) || e.FullName.StartsWith("xl/worksheets/", StringComparison.OrdinalIgnoreCase))))
+            {
+                if (e.Length > MaxXmlPartBytes) return Fail("範本內容過於龐大。");
+                var xml = ReadText(zip, e.FullName);
+                if (xml is null) continue;
+                foreach (Match m in TokenRegex().Matches(xml)) tokens.Add(m.Groups[1].Value.Trim());
+            }
+            return Result.Success<IReadOnlyList<string>>([.. tokens]);
+        }
+        catch (InvalidDataException)
+        {
+            return Fail("範本檔案毀損或不是 Excel 活頁簿（.xlsx）。");
+        }
+
+        static Result<IReadOnlyList<string>> Fail(string message) => Result.Failure<IReadOnlyList<string>>(DfmErrors.Validation(message, "DFM.REPORT_TEMPLATE_INVALID"));
+    }
+
+    private static string? ReadText(ZipArchive zip, string name)
+    {
+        var entry = zip.GetEntry(name);
+        if (entry is null) return null;
+        using var reader = new StreamReader(entry.Open());
+        return reader.ReadToEnd();
+    }
+
+    /// <summary>範本佔位符與 Schema 比對，列出找不到對應欄位的項目。</summary>
+    public static List<string> Compare(IEnumerable<string> tokens, FormSchema? schema)
+    {
+        var warnings = new List<string>();
+        if (schema is null) return warnings;
+        var system = SystemFields.Select(f => f.Token).ToHashSet(StringComparer.Ordinal);
+        foreach (var raw in tokens)
+        {
+            var dot = raw.IndexOf('.', StringComparison.Ordinal);
+            var root = dot < 0 ? raw : raw[..dot];
+            if (system.Contains(raw)) continue;
+            var field = schema.FindField(root);
+            if (field is null || field.Component == FieldComponent.Label)
+            {
+                warnings.Add($"{{{{{raw}}}}}：表單沒有「{root}」欄位");
+            }
+            else if (dot >= 0)
+            {
+                var column = raw[(dot + 1)..];
+                if (field.Component != FieldComponent.Repeater) warnings.Add($"{{{{{raw}}}}}：「{root}」不是明細子表");
+                else if (column != "_no" && field.Columns?.Any(c => c.Key == column) != true) warnings.Add($"{{{{{raw}}}}}：明細「{root}」沒有「{column}」欄");
+            }
+            else if (field.Component == FieldComponent.Repeater)
+            {
+                warnings.Add($"{{{{{raw}}}}}：明細子表須寫成 {{{{{root}.欄位key}}}}");
+            }
+        }
+        return warnings;
+    }
+
+    /// <summary>可用佔位符對照（供設計者複製）。</summary>
+    public static List<ReportPlaceholderDto> Placeholders(FormSchema schema)
+    {
+        var list = new List<ReportPlaceholderDto>();
+        foreach (var f in schema.AllFields().Where(f => f.HasValue))
+        {
+            if (f.Component == FieldComponent.Repeater)
+            {
+                foreach (var c in (f.Columns ?? []).Where(c => c.HasValue))
+                    list.Add(new ReportPlaceholderDto($"{{{{{f.Key}.{c.Key}}}}}", $"{f.Label}／{c.Label}", "明細欄"));
+                list.Add(new ReportPlaceholderDto($"{{{{{f.Key}._no}}}}", $"{f.Label}／序號", "明細欄"));
+            }
+            else
+            {
+                list.Add(new ReportPlaceholderDto($"{{{{{f.Key}}}}}", f.Label, "欄位"));
+            }
+        }
+        list.AddRange(SystemFields.Select(s => new ReportPlaceholderDto($"{{{{{s.Token}}}}}", s.Label, "系統")));
+        return list;
+    }
+
+    /// <summary>把填寫紀錄填入範本。數值欄輸出數字，其餘輸出顯示文字並防公式注入。</summary>
+    public static byte[] Render(byte[] template, SubmissionDto s, IReadOnlyDictionary<Guid, string> fileNames, DateTimeOffset exportedAt, string exportedBy)
+    {
+        var values = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var field in s.Schema.AllFields().Where(f => f.HasValue))
+        {
+            if (field.Component == FieldComponent.Repeater)
+            {
+                var rows = new List<Dictionary<string, object?>>();
+                var columns = (field.Columns ?? []).Where(c => c.HasValue).ToList();
+                if (s.Data[field.Key] is JsonArray items)
+                {
+                    for (int i = 0; i < items.Count; i++)
+                    {
+                        var item = items[i] as JsonObject ?? [];
+                        var row = new Dictionary<string, object?>(StringComparer.Ordinal) { ["_no"] = i + 1 };
+                        foreach (var c in columns) row[c.Key] = Cell(c, item, fileNames);
+                        rows.Add(row);
+                    }
+                }
+                // 無明細時保留一個空白列，避免範本中的明細列整列消失而版面錯位
+                if (rows.Count == 0)
+                {
+                    var blank = new Dictionary<string, object?>(StringComparer.Ordinal) { ["_no"] = string.Empty };
+                    foreach (var c in columns) blank[c.Key] = string.Empty;
+                    rows.Add(blank);
+                }
+                values[field.Key] = rows;
+            }
+            else
+            {
+                values[field.Key] = Cell(field, s.Data, fileNames);
+            }
+        }
+
+        values["_documentNo"] = DfmValueText.Safe(s.DocumentNo);
+        values["_formName"] = DfmValueText.Safe(s.FormName);
+        values["_formCode"] = DfmValueText.Safe(s.FormCode);
+        values["_version"] = $"v{s.VersionNumber}";
+        values["_status"] = DfmValueText.StatusText(s.Status);
+        values["_owner"] = DfmValueText.Safe(s.OwnerName);
+        values["_submittedAt"] = DfmValueText.Time(s.SubmittedAtUtc);
+        values["_exportedAt"] = DfmValueText.Time(exportedAt);
+        values["_exportedBy"] = DfmValueText.Safe(exportedBy);
+
+        using var workbook = new XLWorkbook(new MemoryStream(template, writable: false));
+        foreach (var ws in workbook.Worksheets) FillSheet(ws, values);
+        using var output = new MemoryStream();
+        workbook.SaveAs(output);
+        return output.ToArray();
+    }
+
+    private static readonly System.Text.RegularExpressions.Regex RowToken = TokenRegex();
+
+    private static void FillSheet(IXLWorksheet ws, Dictionary<string, object?> values)
+    {
+        var used = ws.LastCellUsed();
+        if (used is null) return;
+        var lastRow = used.Address.RowNumber;
+        var lastCol = used.Address.ColumnNumber;
+
+        // 由下往上處理含「明細.欄」佔位符的列：先把該列依筆數複製，再逐列填值（由下往上才不會讓尚未處理的列位移）
+        for (int r = lastRow; r >= 1; r--)
+        {
+            string? repeater = null;
+            for (int c = 1; c <= lastCol && repeater is null; c++)
+            {
+                var cell = ws.Cell(r, c);
+                if (!IsTextCell(cell)) continue;
+                foreach (System.Text.RegularExpressions.Match m in RowToken.Matches(cell.GetString()))
+                {
+                    var token = m.Groups[1].Value.Trim();
+                    var dot = token.IndexOf('.', StringComparison.Ordinal);
+                    if (dot > 0 && values.TryGetValue(token[..dot], out var v) && v is List<Dictionary<string, object?>>) { repeater = token[..dot]; break; }
+                }
+            }
+            if (repeater is null) continue;
+
+            var rows = (List<Dictionary<string, object?>>)values[repeater]!;
+            var templateRow = ws.Row(r);
+            if (rows.Count > 1)
+            {
+                templateRow.InsertRowsBelow(rows.Count - 1);
+                for (int i = 1; i < rows.Count; i++) templateRow.CopyTo(ws.Row(r + i));
+            }
+            for (int i = 0; i < rows.Count; i++)
+                for (int c = 1; c <= lastCol; c++) FillCell(ws.Cell(r + i, c), values, repeater, rows[i], final: false);
+        }
+
+        // 其餘（明細以外）的佔位符
+        foreach (var cell in ws.CellsUsed().Where(IsTextCell).ToList())
+            FillCell(cell, values, null, null, final: true);
+    }
+
+    private static bool IsTextCell(IXLCell cell) => !cell.HasFormula && cell.DataType == XLDataType.Text;
+
+    private static void FillCell(IXLCell cell, Dictionary<string, object?> values, string? repeater, Dictionary<string, object?>? row, bool final)
+    {
+        if (!IsTextCell(cell)) return;
+        var text = cell.GetString();
+        if (!text.Contains("{{", StringComparison.Ordinal)) return;
+
+        object? Lookup(string token)
+        {
+            var dot = token.IndexOf('.', StringComparison.Ordinal);
+            if (dot > 0)
+                return repeater is not null && row is not null && token[..dot] == repeater && row.TryGetValue(token[(dot + 1)..], out var cellValue) ? cellValue : Unresolved;
+            return values.TryGetValue(token, out var v) && v is not List<Dictionary<string, object?>> ? v : Unresolved;
+        }
+
+        // 整格只有一個佔位符：保留值型別（數字維持數字，可加總、可設數字格式）
+        var whole = RowToken.Match(text);
+        if (whole.Success && whole.Value.Length == text.Trim().Length)
+        {
+            var value = Lookup(whole.Groups[1].Value.Trim());
+            if (ReferenceEquals(value, Unresolved))
+            {
+                if (final) Assign(cell, null); // 最後一輪仍找不到：清空，不把 {{xxx}} 留在報告上
+                return;
+            }
+            Assign(cell, value);
+            return;
+        }
+
+        var result = RowToken.Replace(text, m =>
+        {
+            var value = Lookup(m.Groups[1].Value.Trim());
+            return ReferenceEquals(value, Unresolved) ? (final ? string.Empty : m.Value) : Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty;
+        });
+        if (!string.Equals(result, text, StringComparison.Ordinal)) cell.Value = result;
+    }
+
+    private static void Assign(IXLCell cell, object? value)
+    {
+        switch (value)
+        {
+            case decimal d: cell.Value = d; break;
+            case int i: cell.Value = i; break;
+            case null: cell.Value = string.Empty; break;
+            default: cell.SetValue(XLCellValue.FromObject(Convert.ToString(value, CultureInfo.InvariantCulture) ?? string.Empty)); break;
+        }
+    }
+
+    private static readonly object Unresolved = new();
+
+    private static object Cell(FormFieldBase field, JsonObject container, IReadOnlyDictionary<Guid, string> fileNames)
+    {
+        if (field.Component is FieldComponent.Number or FieldComponent.Formula
+            && container[field.Key] is JsonValue v && JsonLogic.ToNumber(v) is { } n)
+            return n;
+        return DfmValueText.Safe(DfmValueText.Display(field, container, fileNames));
+    }
+}
+
+/// <summary>報告版型的管理（上傳、啟用、預設、刪除）與匯出前的選取。</summary>
+public sealed class ReportTemplateService(DFMDbContext db, DfmSchemaCache schemas, TimeProvider clock, IDfmAuditor auditor)
+{
+    private const int MaxTemplatesPerForm = 20;
+
+    public async Task<Result<IReadOnlyList<ReportTemplateDto>>> ListAsync(Guid formId, bool includeDisabled, CancellationToken ct)
+    {
+        var def = await db.FormDefinitions.AsNoTracking().FirstOrDefaultAsync(f => f.Id == formId, ct).ConfigureAwait(false);
+        if (def is null) return Result.Failure<IReadOnlyList<ReportTemplateDto>>(DfmErrors.FormNotFound);
+        var schema = await PublishedSchemaAsync(def, ct).ConfigureAwait(false);
+
+        var rows = await db.ReportTemplates.AsNoTracking().Where(t => t.FormDefinitionId == formId && (includeDisabled || t.IsEnabled))
+            .OrderByDescending(t => t.IsDefault).ThenBy(t => t.Name).ToListAsync(ct).ConfigureAwait(false);
+        return Result.Success<IReadOnlyList<ReportTemplateDto>>([.. rows.Select(t => ToDto(t, schema))]);
+    }
+
+    public async Task<Result<IReadOnlyList<ReportPlaceholderDto>>> PlaceholdersAsync(Guid formId, CancellationToken ct)
+    {
+        var def = await db.FormDefinitions.AsNoTracking().FirstOrDefaultAsync(f => f.Id == formId, ct).ConfigureAwait(false);
+        if (def is null) return Result.Failure<IReadOnlyList<ReportPlaceholderDto>>(DfmErrors.FormNotFound);
+        var schema = await PublishedSchemaAsync(def, ct).ConfigureAwait(false);
+        if (schema is null) return Result.Failure<IReadOnlyList<ReportPlaceholderDto>>(Error.Conflict("DFM.NOT_PUBLISHED", "此表單尚未發佈，無法產生佔位符對照。"));
+        return Result.Success<IReadOnlyList<ReportPlaceholderDto>>(ReportTemplateRenderer.Placeholders(schema));
+    }
+
+    public async Task<Result<ReportTemplateDto>> UploadAsync(Guid formId, string? name, string fileName, byte[] content, DfmActor actor, CancellationToken ct)
+    {
+        var def = await db.FormDefinitions.AsNoTracking().FirstOrDefaultAsync(f => f.Id == formId, ct).ConfigureAwait(false);
+        if (def is null) return Result.Failure<ReportTemplateDto>(DfmErrors.FormNotFound);
+
+        var safeName = Path.GetFileName((fileName ?? string.Empty).Trim());
+        if (!safeName.EndsWith(".xlsx", StringComparison.OrdinalIgnoreCase))
+            return Result.Failure<ReportTemplateDto>(DfmErrors.Validation("報告版型只接受 .xlsx 檔案。", "DFM.REPORT_TEMPLATE_INVALID"));
+        var title = string.IsNullOrWhiteSpace(name) ? Path.GetFileNameWithoutExtension(safeName) : name.Trim();
+        if (title.Length is 0 or > 200) return Result.Failure<ReportTemplateDto>(DfmErrors.Validation("版型名稱長度須為 1～200 字。"));
+        if (safeName.Length > 260) return Result.Failure<ReportTemplateDto>(DfmErrors.Validation("檔名過長。"));
+
+        var inspected = ReportTemplateRenderer.Inspect(content);
+        if (inspected.IsFailure) return Result.Failure<ReportTemplateDto>(inspected.Error);
+
+        if (await db.ReportTemplates.CountAsync(t => t.FormDefinitionId == formId, ct).ConfigureAwait(false) >= MaxTemplatesPerForm)
+            return Result.Failure<ReportTemplateDto>(Error.Conflict("DFM.REPORT_TEMPLATE_LIMIT", $"每張表單最多 {MaxTemplatesPerForm} 個報告版型。"));
+        if (await db.ReportTemplates.AnyAsync(t => t.FormDefinitionId == formId && t.Name == title, ct).ConfigureAwait(false))
+            return Result.Failure<ReportTemplateDto>(Error.Conflict("DFM.REPORT_TEMPLATE_DUPLICATE", "已有相同名稱的報告版型。"));
+
+        var entity = new FormReportTemplate
+        {
+            Id = Guid.NewGuid(),
+            FormDefinitionId = formId,
+            Name = title,
+            FileName = safeName,
+            SizeBytes = content.Length,
+            Content = content,
+            IsEnabled = true,
+            // 第一個版型自動成為預設
+            IsDefault = !await db.ReportTemplates.AnyAsync(t => t.FormDefinitionId == formId && t.IsDefault, ct).ConfigureAwait(false),
+            CreatedBy = actor.UserName,
+            CreatedAtUtc = clock.GetUtcNow(),
+        };
+        db.ReportTemplates.Add(entity);
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+        auditor.Record(DfmAuditActions.ReportTemplateChange, true, actor, "新增報告版型：{FormCode}／{Name}", def.Code, title);
+        return Result.Success(ToDto(entity, await PublishedSchemaAsync(def, ct).ConfigureAwait(false)));
+    }
+
+    public async Task<Result<ReportTemplateDto>> UpdateAsync(Guid id, ReportTemplateUpdateRequest request, DfmActor actor, CancellationToken ct)
+    {
+        var entity = await db.ReportTemplates.FirstOrDefaultAsync(t => t.Id == id, ct).ConfigureAwait(false);
+        if (entity is null) return Result.Failure<ReportTemplateDto>(NotFound);
+        var def = await db.FormDefinitions.AsNoTracking().FirstAsync(f => f.Id == entity.FormDefinitionId, ct).ConfigureAwait(false);
+
+        if (request.Name is not null)
+        {
+            var title = request.Name.Trim();
+            if (title.Length is 0 or > 200) return Result.Failure<ReportTemplateDto>(DfmErrors.Validation("版型名稱長度須為 1～200 字。"));
+            if (await db.ReportTemplates.AnyAsync(t => t.FormDefinitionId == entity.FormDefinitionId && t.Name == title && t.Id != id, ct).ConfigureAwait(false))
+                return Result.Failure<ReportTemplateDto>(Error.Conflict("DFM.REPORT_TEMPLATE_DUPLICATE", "已有相同名稱的報告版型。"));
+            entity.Name = title;
+        }
+        if (request.IsEnabled is { } enabled)
+        {
+            entity.IsEnabled = enabled;
+            if (!enabled) entity.IsDefault = false; // 停用的版型不可當預設
+        }
+        if (request.IsDefault == true)
+        {
+            if (!entity.IsEnabled) return Result.Failure<ReportTemplateDto>(DfmErrors.Validation("停用中的版型不可設為預設。"));
+            foreach (var other in await db.ReportTemplates.Where(t => t.FormDefinitionId == entity.FormDefinitionId && t.IsDefault && t.Id != id).ToListAsync(ct).ConfigureAwait(false))
+                other.IsDefault = false;
+            entity.IsDefault = true;
+        }
+        else if (request.IsDefault == false)
+        {
+            entity.IsDefault = false;
+        }
+        entity.UpdatedBy = actor.UserName;
+        entity.UpdatedAtUtc = clock.GetUtcNow();
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+        auditor.Record(DfmAuditActions.ReportTemplateChange, true, actor, "修改報告版型：{FormCode}／{Name}", def.Code, entity.Name);
+        return Result.Success(ToDto(entity, await PublishedSchemaAsync(def, ct).ConfigureAwait(false)));
+    }
+
+    public async Task<Result> DeleteAsync(Guid id, DfmActor actor, CancellationToken ct)
+    {
+        var entity = await db.ReportTemplates.FirstOrDefaultAsync(t => t.Id == id, ct).ConfigureAwait(false);
+        if (entity is null) return Result.Failure(NotFound);
+        var code = await db.FormDefinitions.AsNoTracking().Where(f => f.Id == entity.FormDefinitionId).Select(f => f.Code).FirstOrDefaultAsync(ct).ConfigureAwait(false);
+        db.ReportTemplates.Remove(entity);
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+        auditor.Record(DfmAuditActions.ReportTemplateChange, true, actor, "刪除報告版型：{FormCode}／{Name}", code ?? string.Empty, entity.Name);
+        return Result.Success();
+    }
+
+    public async Task<Result<(string FileName, byte[] Content)>> DownloadAsync(Guid id, CancellationToken ct)
+    {
+        var t = await db.ReportTemplates.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id, ct).ConfigureAwait(false);
+        return t is null ? Result.Failure<(string, byte[])>(NotFound) : Result.Success((t.FileName, t.Content));
+    }
+
+    /// <summary>匯出前取得要用的版型：指定者須屬於該表單且啟用；未指定則用預設，再退而用唯一啟用者。</summary>
+    public async Task<Result<FormReportTemplate>> ResolveAsync(Guid formId, Guid? templateId, CancellationToken ct)
+    {
+        FormReportTemplate? t;
+        if (templateId is { } id)
+        {
+            t = await db.ReportTemplates.AsNoTracking().FirstOrDefaultAsync(x => x.Id == id && x.FormDefinitionId == formId, ct).ConfigureAwait(false);
+            if (t is null) return Result.Failure<FormReportTemplate>(NotFound);
+            if (!t.IsEnabled) return Result.Failure<FormReportTemplate>(Error.Conflict("DFM.REPORT_TEMPLATE_DISABLED", "此報告版型已停用。"));
+            return Result.Success(t);
+        }
+
+        var enabled = await db.ReportTemplates.AsNoTracking().Where(x => x.FormDefinitionId == formId && x.IsEnabled).OrderByDescending(x => x.IsDefault).ThenBy(x => x.Name).Take(2).ToListAsync(ct).ConfigureAwait(false);
+        t = enabled.FirstOrDefault(x => x.IsDefault) ?? (enabled.Count == 1 ? enabled[0] : null);
+        return t is null
+            ? Result.Failure<FormReportTemplate>(Error.Conflict("DFM.REPORT_TEMPLATE_NONE", enabled.Count == 0 ? "此表單尚未設定報告版型。" : "此表單有多個報告版型，請選擇其一。"))
+            : Result.Success(t);
+    }
+
+    private static Error NotFound => Error.NotFound("DFM.REPORT_TEMPLATE_NOT_FOUND", "報告版型不存在。");
+
+    private async Task<FormSchema?> PublishedSchemaAsync(FormDefinition def, CancellationToken ct) =>
+        def.PublishedVersionId is { } v ? await schemas.GetAsync(db, v, ct).ConfigureAwait(false) : null;
+
+    private static ReportTemplateDto ToDto(FormReportTemplate t, FormSchema? schema)
+    {
+        // 僅在需要比對時才解析範本（摘要列表以 AsNoTracking 載入全部欄位，量小：每表單上限 20 個、每個上限 2 MB）
+        var tokens = ReportTemplateRenderer.Inspect(t.Content) is { IsSuccess: true } r ? r.Value : [];
+        return new ReportTemplateDto(t.Id, t.FormDefinitionId, t.Name, t.FileName, t.SizeBytes, t.IsEnabled, t.IsDefault,
+            tokens, ReportTemplateRenderer.Compare(tokens, schema), t.UpdatedAtUtc ?? t.CreatedAtUtc);
+    }
+}

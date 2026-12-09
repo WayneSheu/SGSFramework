@@ -201,6 +201,64 @@ namespace SGS.Modules.DFM.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SGS.Modules.DFM.Infrastructure.Entities.FormReportTemplate", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<byte[]>("Content")
+                        .IsRequired()
+                        .HasColumnType("varbinary(max)");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.Property<string>("FileName")
+                        .IsRequired()
+                        .HasMaxLength(260)
+                        .HasColumnType("nvarchar(260)");
+
+                    b.Property<Guid>("FormDefinitionId")
+                        .HasColumnType("uniqueidentifier");
+
+                    b.Property<bool>("IsDefault")
+                        .HasColumnType("bit");
+
+                    b.Property<bool>("IsEnabled")
+                        .HasColumnType("bit");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)");
+
+                    b.Property<long>("SizeBytes")
+                        .HasColumnType("bigint");
+
+                    b.Property<DateTimeOffset?>("UpdatedAtUtc")
+                        .HasColumnType("datetimeoffset");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("FormDefinitionId", "Name")
+                        .IsUnique();
+
+                    b.ToTable("FormReportTemplates", "dfm", t =>
+                        {
+                            t.HasComment("動態表單 Excel 報告版型");
+                        });
+                });
+
             modelBuilder.Entity("SGS.Modules.DFM.Infrastructure.Entities.FormSubmission", b =>
                 {
                     b.Property<Guid>("Id")
@@ -659,6 +717,15 @@ namespace SGS.Modules.DFM.Infrastructure.Migrations
                         {
                             t.HasComment("Outbox 訊息實體，用於實作「發佈者確認」模式 (Publisher Confirmed)");
                         });
+                });
+
+            modelBuilder.Entity("SGS.Modules.DFM.Infrastructure.Entities.FormReportTemplate", b =>
+                {
+                    b.HasOne("SGS.Modules.DFM.Infrastructure.Entities.FormDefinition", null)
+                        .WithMany()
+                        .HasForeignKey("FormDefinitionId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
                 });
 
             modelBuilder.Entity("SGS.Modules.DFM.Infrastructure.Entities.FormSubmission", b =>

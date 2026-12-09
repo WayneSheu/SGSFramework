@@ -35,6 +35,7 @@ public static class ServiceCollectionExtensions
             services.AddScoped<OrphanUploadService>();
             services.AddScoped<SubmissionService>();
             services.AddScoped<SubmissionExportService>();
+            services.AddScoped<ReportTemplateService>();
             services.AddSingleton<SGSFramework.Core.FileManagement.IFileCategoryContributor, DfmFileCategories>();
             services.AddScoped<LookupService>();
             return services;
