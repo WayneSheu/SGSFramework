@@ -27,10 +27,28 @@ public static class DfmValueText
     public static string Time(DateTimeOffset? value) =>
         value is { } v ? v.ToOffset(Taipei).ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) : string.Empty;
 
-    public static string Display(FormFieldBase field, JsonObject container, IReadOnlyDictionary<Guid, string>? fileNames = null)
+    /// <summary>數值顯示：千分位；小數位數取欄位 Precision，未設定則用 <paramref name="fallbackDecimals"/>（預設依值本身）。</summary>
+    public static string Number(decimal n, int? precision, int? fallbackDecimals = null)
+    {
+        var decimals = Math.Clamp(precision ?? fallbackDecimals ?? Decimals(n), 0, 10);
+        return n.ToString("N" + decimals, CultureInfo.InvariantCulture);
+    }
+
+    /// <summary>值本身的小數位數（1250.50 → 1；800 → 0）。</summary>
+    public static int Decimals(decimal n)
+    {
+        var normalized = n / 1.0000000000000000000000000000m; // 去除尾端 0
+        return Math.Min((decimal.GetBits(normalized)[3] >> 16) & 0xFF, 10);
+    }
+
+    public static string Display(FormFieldBase field, JsonObject container, IReadOnlyDictionary<Guid, string>? fileNames = null, int? fallbackDecimals = null)
     {
         var value = container[field.Key];
         if (JsonLogic.IsBlank(value)) return string.Empty;
+
+        if (field.Component is FieldComponent.Number or FieldComponent.Formula
+            && value is JsonValue nv && JsonLogic.ToNumber(nv) is { } num)
+            return Number(num, field.Precision, fallbackDecimals);
 
         var label = container[FormPaths.LabelKey(field.Key)];
         if (!JsonLogic.IsBlank(label)) return Join(label);
@@ -180,6 +198,13 @@ public static class SubmissionPdf
             return;
         }
 
+        // 數值欄未設 Precision 時，同欄各列統一為該欄最大小數位數，千分位並靠右對齊
+        var colDecimals = columns
+            .Where(c => c.Component is FieldComponent.Number or FieldComponent.Formula)
+            .ToDictionary(c => c.Key, c => rows.OfType<JsonObject>()
+                .Select(r => r[c.Key] is JsonValue jv && JsonLogic.ToNumber(jv) is { } n ? DfmValueText.Decimals(n) : 0)
+                .DefaultIfEmpty(0).Max());
+
         col.Item().Table(t =>
         {
             t.ColumnsDefinition(x =>
@@ -196,7 +221,13 @@ public static class SubmissionPdf
             {
                 var row = rows[i] as JsonObject ?? [];
                 t.Cell().Element(Cell).Text((i + 1).ToString(CultureInfo.InvariantCulture));
-                foreach (var c in columns) t.Cell().Element(Cell).Text(DfmValueText.Display(c, row, fileNames));
+                foreach (var c in columns)
+                {
+                    var isNum = c.Component is FieldComponent.Number or FieldComponent.Formula;
+                    var cell = t.Cell().Element(Cell);
+                    var text = DfmValueText.Display(c, row, fileNames, isNum ? colDecimals[c.Key] : null);
+                    (isNum ? cell.AlignRight() : cell).Text(text);
+                }
             }
         });
 

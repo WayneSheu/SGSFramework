@@ -256,6 +256,31 @@ public sealed class DfmFileAndExportTests : IAsyncDisposable
         (await exports.PdfAsync(created.Id, Bob, default)).Error.Type.Should().Be(ErrorType.NotFound);
     }
 
+    [Theory]
+    [InlineData("1250.5", null, null, "1,250.5")]
+    [InlineData("1250.5", null, 2, "1,250.50")]
+    [InlineData("800", null, 2, "800.00")]
+    [InlineData("800", null, null, "800")]
+    [InlineData("1234567.891", 2, 5, "1,234,567.89")]
+    [InlineData("0.5", 0, null, "1")]
+    [InlineData("-9876.1", null, null, "-9,876.1")]
+    public void Number_Display_Uses_Thousands_Separator_And_Precision(string raw, int? precision, int? fallback, string expected)
+    {
+        DfmValueText.Number(decimal.Parse(raw, System.Globalization.CultureInfo.InvariantCulture), precision, fallback)
+            .Should().Be(expected);
+    }
+
+    [Fact]
+    public void Number_Field_Display_Applies_Field_Precision_And_Keeps_Text_Fields()
+    {
+        var price = new FormField { Key = "p", Label = "單價", Component = FieldComponent.Number, Precision = 2 };
+        var name = new FormField { Key = "n", Label = "品名", Component = FieldComponent.Text };
+        var row = new JsonObject { ["p"] = 1250.5, ["n"] = "12345" };
+
+        DfmValueText.Display(price, row).Should().Be("1,250.50");
+        DfmValueText.Display(name, row).Should().Be("12345");
+    }
+
     [Fact]
     public async Task Excel_Export_Requires_Form_And_Writes_Workbook()
     {
