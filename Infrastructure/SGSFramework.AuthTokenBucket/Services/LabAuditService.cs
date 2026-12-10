@@ -130,6 +130,9 @@ public sealed record LabAuditSearchRequest
     /// <summary>人員姓名：模糊查詢（比對姓名與登入帳號），空白分隔多個關鍵字須全部符合</summary>
     public string? UserName { get; init; }
 
+    /// <summary>使用者帳號：僅比對登入帳號（UserName）的模糊查詢，空白分隔多個關鍵字須全部符合</summary>
+    public string? UserAccount { get; init; }
+
     /// <summary>關鍵字：比對稽核原因 / 案號，以及稽核員姓名、帳號、員工編號</summary>
     public string? Keyword { get; init; }
 
@@ -301,6 +304,15 @@ public sealed class LabAuditService(
             var matched = users;
             foreach (var token in Tokens(request.UserName))
                 matched = matched.Where(u => (u.FullName != null && u.FullName.Contains(token)) || (u.UserName != null && u.UserName.Contains(token)));
+            var matchedIds = matched.Select(u => u.Id);
+            query = query.Where(a => matchedIds.Contains(a.UserId));
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.UserAccount))
+        {
+            var matched = users;
+            foreach (var token in Tokens(request.UserAccount))
+                matched = matched.Where(u => u.UserName != null && u.UserName.Contains(token));
             var matchedIds = matched.Select(u => u.Id);
             query = query.Where(a => matchedIds.Contains(a.UserId));
         }

@@ -75,7 +75,10 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
     public sealed record LabSupportSearchRequest
     {
         public string? EmployeeNo { get; init; }
+        /// <summary>人員姓名（部分比對）</summary>
         public string? UserName { get; init; }
+        /// <summary>人員帳號（登入帳號，部分比對）</summary>
+        public string? UserAccount { get; init; }
         /// <summary>實驗室關鍵字（人員主要實驗室或目標實驗室之代碼/名稱）</summary>
         public string? Laboratory { get; init; }
         /// <summary>人員主要實驗室所屬區域（上層組織名稱關鍵字）</summary>
@@ -107,7 +110,10 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
     {
         public Guid UserId { get; init; }
         public string EmployeeNo { get; init; } = string.Empty;
+        /// <summary>人員姓名</summary>
         public string UserName { get; init; } = string.Empty;
+        /// <summary>人員帳號（登入帳號）</summary>
+        public string UserAccount { get; init; } = string.Empty;
         /// <summary>人員主要實驗室</summary>
         public string HomeLabName { get; init; } = string.Empty;
         /// <summary>人員主要實驗室所屬區域</summary>
@@ -220,6 +226,11 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
                 var no = req.EmployeeNo.Trim();
                 mappings = mappings.Where(m => m.User.EmployeeNo != null && m.User.EmployeeNo.Contains(no));
             }
+            if (!string.IsNullOrWhiteSpace(req.UserAccount))
+            {
+                var account = req.UserAccount.Trim();
+                mappings = mappings.Where(m => m.User.UserName != null && m.User.UserName.Contains(account));
+            }
             if (!string.IsNullOrWhiteSpace(req.UserName))
             {
                 var name = req.UserName.Trim();
@@ -270,6 +281,7 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
                     m.UserId,
                     EmployeeNo = m.User.EmployeeNo ?? string.Empty,
                     UserName = m.User.FullName,
+                    UserAccount = m.User.UserName ?? string.Empty,
                     m.LabId,
                     m.TenantLabId,
                     m.AssignmentType,
@@ -303,6 +315,7 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
                     UserId = r.UserId,
                     EmployeeNo = r.EmployeeNo,
                     UserName = r.UserName,
+                    UserAccount = r.UserAccount,
                     HomeLabName = homeLab?.Name ?? string.Empty,
                     HomeRegionName = homeLab?.Parent?.Name ?? string.Empty,
                     HomeLabCode = homeLab?.Code ?? string.Empty,
@@ -344,7 +357,7 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
             if (!string.IsNullOrWhiteSpace(req.Keyword))
             {
                 var kw = req.Keyword.Trim();
-                items = items.Where(i => Has(i.EmployeeNo, kw) || Has(i.UserName, kw) || Has(i.JobTitle, kw)
+                items = items.Where(i => Has(i.EmployeeNo, kw) || Has(i.UserAccount, kw) || Has(i.UserName, kw) || Has(i.JobTitle, kw)
                     || Has(i.HomeLabName, kw) || Has(i.HomeRegionName, kw)
                     || Has(i.SupportLabName, kw) || Has(i.SupportLabCode, kw));
             }
