@@ -25,6 +25,11 @@ namespace SGSFramework.Identity.DTOs.Users
         public string? EmployeeNo { get; init; }
 
         /// <summary>
+        /// 使用者帳號 (對應 UserName，包含比對、不分大小寫依資料庫定序)
+        /// </summary>
+        public string? Username { get; init; }
+
+        /// <summary>
         /// 姓名 (對應 Fullname)
         /// </summary>
         public string? Fullname { get; init; }

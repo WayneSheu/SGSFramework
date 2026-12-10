@@ -530,6 +530,10 @@ public sealed class AuthController(
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        // 宣告於 try 外：此端點為匿名呼叫（UserInfo.UserId 恆為空），失敗日誌需靠過期 Access Token 解出的身分與裝置辨識是誰、哪台裝置
+        string userId = string.Empty;
+        string deviceId = Request.Headers["X-Device-Id"].FirstOrDefault() ?? "UNKNOWN-DEVICE";
+
         try
         {
             var principal = _tokenManager.GetPrincipalFromExpiredToken(request.AccessToken);
@@ -545,7 +549,7 @@ public sealed class AuthController(
                 });
             }
 
-            string userId = principal.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? string.Empty;
+            userId = principal.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? string.Empty;
             var user = await _userManager.FindByIdAsync(userId);
             if (user is null)
             {
@@ -559,7 +563,6 @@ public sealed class AuthController(
                 });
             }
 
-            string deviceId = Request.Headers["X-Device-Id"].FirstOrDefault() ?? "UNKNOWN-DEVICE";
             var tokenResult = await _tokenEngine.RefreshSessionAsync(user, deviceId, request.RefreshToken);
 
             return Ok(tokenResult);
@@ -569,10 +572,11 @@ public sealed class AuthController(
             _securityLogger.LogSecurity(
                 eventCode: "SEC-401-TOKEN_REPLAY_ATTACK_DETECTED",
                 eventCategory: "Auth.TokenRefresh",
-                userId: UserInfo.UserId ?? "Unknown",
+                userId: string.IsNullOrEmpty(userId) ? (UserInfo.UserId ?? "Unknown") : userId,
                 clientIp: UserInfo.ClientIp ?? "0.0.0.0",
-                messageTemplate: "偵測到 Token 重放攻擊熔斷！用戶識別碼: {UserId}, 來源IP: {ClientIp}",
-                UserInfo.UserId ?? "Unknown",
+                messageTemplate: "偵測到 Token 重放攻擊熔斷！用戶識別碼: {UserId}, 裝置ID: {DeviceId}, 來源IP: {ClientIp}",
+                string.IsNullOrEmpty(userId) ? (UserInfo.UserId ?? "Unknown") : userId,
+                deviceId,
                 UserInfo.ClientIp ?? "0.0.0.0"
             );
 
@@ -587,18 +591,23 @@ public sealed class AuthController(
         }
         catch (Microsoft.IdentityModel.Tokens.SecurityTokenException ex) when (ex.Message == "ACCOUNT_FROZEN_OR_INVALID_SESSION")
         {
+            var endReason = (ex as Models.SessionRefreshRejectedException)?.Reason;
+            var loggedUserId = string.IsNullOrEmpty(userId) ? (UserInfo.UserId ?? "Unknown") : userId;
+
             _securityLogger.LogSecurity(
                 eventCode: "SEC-401-INVALID-SESSION",
                 eventCategory: "Auth.TokenRefresh",
-                userId: UserInfo.UserId ?? "Unknown",
+                userId: loggedUserId,
                 clientIp: UserInfo.ClientIp ?? "0.0.0.0",
-                messageTemplate: "帳號已凍結或工作階段無效。用戶識別碼: {UserId}, 來源IP: {ClientIp}",
-                UserInfo.UserId ?? "Unknown",
+                messageTemplate: "帳號已凍結或工作階段無效。用戶識別碼: {UserId}, 裝置ID: {DeviceId}, 失效原因: {Reason}, 來源IP: {ClientIp}",
+                loggedUserId,
+                deviceId,
+                endReason?.ToString() ?? "Unclassified",
                 UserInfo.ClientIp ?? "0.0.0.0"
             );
 
             // 依失效原因回傳可辨識的代碼，前端據此顯示對應的登入逾時文案（無法判斷時維持 SESSION_INVALID）
-            var (code, detail) = (ex as Models.SessionRefreshRejectedException)?.Reason switch
+            var (code, detail) = endReason switch
             {
                 Models.SessionEndReason.LoggedOut => ("SESSION_LOGGED_OUT", "此裝置的工作階段已被登出。"),
                 Models.SessionEndReason.EvictedByDeviceLimit => ("SESSION_EVICTED", "已超過可同時登入的裝置數量，此裝置的工作階段被較新的登入取代。"),

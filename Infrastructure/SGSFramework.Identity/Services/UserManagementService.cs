@@ -214,6 +214,13 @@ public class UserManagementService<TUser, TRole, TKey> : IUserManagementService<
                     query = query.Where(u => u.EmployeeNo != null && u.EmployeeNo.Contains(empNo));
                 }
 
+                // 帳號 (對應 UserName)
+                if (!string.IsNullOrWhiteSpace(criteria.Username))
+                {
+                    string userName = criteria.Username.Trim();
+                    query = query.Where(u => u.UserName != null && u.UserName.Contains(userName));
+                }
+
                 // 2. 姓名 (對應 Fullname)
                 if (!string.IsNullOrWhiteSpace(criteria.Fullname))
                 {

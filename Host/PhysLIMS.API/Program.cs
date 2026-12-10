@@ -128,8 +128,11 @@ try
 
     // 強制移除 SGSFramework 核心注入的 Negotiate 啟動防呆檢查
     var negotiateFilters = builder.Services
+        // AddNegotiate() 以「實例」註冊此 StartupFilter（ImplementationType 為 null），
+        // 故須同時比對 ImplementationInstance / ImplementationType，否則 IIS 啟用 Windows 驗證時會啟動失敗。
         .Where(s => s.ServiceType.Name == "IStartupFilter" &&
-                    s.ImplementationType?.Name == "NegotiateOptionsValidationStartupFilter")
+                    (s.ImplementationType?.Name == "NegotiateOptionsValidationStartupFilter" ||
+                     s.ImplementationInstance?.GetType().Name == "NegotiateOptionsValidationStartupFilter"))
         .ToList();
 
     foreach (var filter in negotiateFilters)
