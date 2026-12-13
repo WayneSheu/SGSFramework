@@ -29,6 +29,9 @@ public enum NodeType
 
     /// <summary>平行分支合併點：依 <see cref="WorkflowNode.JoinMode"/> 判斷是否已可繼續，繼續時走 Next</summary>
     Join,
+
+    /// <summary>子流程節點：以 <see cref="WorkflowNode.SubDefinitionKey"/> 起一張子流程並暫停，子流程結案後依結果走 OnApproved／OnRejected</summary>
+    SubProcess,
     End
 }
 
@@ -187,14 +190,40 @@ public sealed record WorkflowNode
     /// <summary>Join：合併模式（預設全部通過）</summary>
     public JoinMode JoinMode { get; init; } = JoinMode.All;
 
+    // ---- SubProcess（同意／駁回出口沿用 OnApproved／OnRejected）----
+    /// <summary>SubProcess：子流程的定義鍵（取起單當下已發佈的最新版本）</summary>
+    public string? SubDefinitionKey { get; init; }
+
+    /// <summary>SubProcess：複製給子流程的父流程變數名稱（白名單；未列者不傳）</summary>
+    public IReadOnlyList<string> SubInputVariables { get; init; } = [];
+
+    /// <summary>SubProcess：把子流程結案結果（Approved／Rejected／Withdrawn）寫入父流程的此變數（選填）</summary>
+    public string? SubOutputVariable { get; init; }
+
     // ---- End ----
     public ProcessStatus Outcome { get; init; } = ProcessStatus.Approved;
+}
+
+/// <summary>設計器畫布座標點</summary>
+public sealed record LayoutPoint(double X, double Y);
+
+/// <summary>設計器畫布版面（僅供圖形設計器還原位置，引擎完全不讀取）：節點座標與連線折點</summary>
+public sealed record WorkflowLayout
+{
+    /// <summary>節點代碼 → 左上角座標</summary>
+    public IReadOnlyDictionary<string, LayoutPoint>? Nodes { get; init; }
+
+    /// <summary>連線鍵（「來源節點>出口鍵」）→ 折點（最多 2 點）</summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<LayoutPoint>>? Edges { get; init; }
 }
 
 /// <summary>流程定義模型（存於 WorkflowDefinition.DefinitionJson）</summary>
 public sealed record WorkflowModel
 {
     public IReadOnlyList<WorkflowNode> Nodes { get; init; } = [];
+
+    /// <summary>設計器版面（選填；舊定義沒有）</summary>
+    public WorkflowLayout? Layout { get; init; }
 
     public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
     {

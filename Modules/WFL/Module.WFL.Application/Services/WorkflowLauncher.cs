@@ -224,15 +224,32 @@ public sealed class WorkflowLauncher(
             var process = await LockProcessAsync(db, processId, ct).ConfigureAwait(false);
             if (process is null || process.Status != ProcessStatus.Running) return false;
 
-            var steps = await db.Steps.Where(s => s.ProcessId == processId && s.Status == StepStatus.Pending).ToListAsync(ct).ConfigureAwait(false);
-            foreach (var s in steps) s.Status = StepStatus.Cancelled;
-            var tasks = await db.Tasks.Where(t => t.ProcessId == processId).ToListAsync(ct).ConfigureAwait(false);
-            foreach (var t in tasks.Where(t => Rules.SignModeEvaluator.ShouldCancelOnFinal(t.Action))) t.Action = TaskAction.Cancelled;
-
-            runtime.Complete(process, ProcessStatus.Withdrawn, byUserId, byName, reason, pending);
+            await WithdrawLockedAsync(db, runtime, process, byUserId, byName, reason, pending, 0, ct).ConfigureAwait(false);
             await db.SaveChangesAsync(ct).ConfigureAwait(false);
             return true;
         }, cancellationToken);
+
+    /// <summary>已鎖定流程的抽單：作廢關卡與待辦後結案，並連鎖作廢仍在進行的子流程（先父後子鎖定；子流程結案事件因父流程已結案而略過續行）</summary>
+    private static async Task WithdrawLockedAsync(WFLDbContext db, WorkflowRuntime runtime, WorkflowProcess process, string byUserId, string? byName, string? reason,
+        PendingNotifications pending, int depth, CancellationToken ct)
+    {
+        var steps = await db.Steps.Where(s => s.ProcessId == process.Id && s.Status == StepStatus.Pending).ToListAsync(ct).ConfigureAwait(false);
+        foreach (var s in steps) s.Status = StepStatus.Cancelled;
+        var tasks = await db.Tasks.Where(t => t.ProcessId == process.Id).ToListAsync(ct).ConfigureAwait(false);
+        foreach (var t in tasks.Where(t => Rules.SignModeEvaluator.ShouldCancelOnFinal(t.Action))) t.Action = TaskAction.Cancelled;
+
+        runtime.Complete(process, ProcessStatus.Withdrawn, byUserId, byName, reason, pending);
+
+        if (depth >= WorkflowRuntime.MaxSubProcessDepth) return;
+        var childIds = await db.Processes.AsNoTracking()
+            .Where(p => p.ParentProcessId == process.Id && p.Status == ProcessStatus.Running).Select(p => p.Id).ToListAsync(ct).ConfigureAwait(false);
+        foreach (var childId in childIds)
+        {
+            var child = await LockProcessAsync(db, childId, ct).ConfigureAwait(false);
+            if (child is null || child.Status != ProcessStatus.Running) continue;
+            await WithdrawLockedAsync(db, runtime, child, byUserId, byName, "父流程已抽單，連動作廢子流程", pending, depth + 1, ct).ConfigureAwait(false);
+        }
+    }
 
     /// <summary>以 UPDLOCK, ROWLOCK 鎖定關卡列（命中主鍵）；非 SQL Server 時一般查詢</summary>
     internal static async Task<ApprovalStep?> LockStepAsync(WFLDbContext db, Guid stepId, CancellationToken ct) =>

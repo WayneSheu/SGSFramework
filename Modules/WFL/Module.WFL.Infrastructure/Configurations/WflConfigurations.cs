@@ -68,6 +68,8 @@ public sealed class WorkflowProcessConfiguration : IEntityTypeConfiguration<Work
         b.HasIndex(x => new { x.BusinessModule, x.BusinessKey }).IsUnique().HasFilter("[Status] = 1").HasDatabaseName("UQ_WorkflowProcess_BusinessKey_Active");
         b.HasIndex(x => new { x.BusinessModule, x.BusinessKey, x.CreatedAtUtc });
         b.HasIndex(x => x.PreviousProcessId).HasFilter("[PreviousProcessId] IS NOT NULL");
+        b.Property(x => x.ParentNodeId).HasMaxLength(WflFieldLimits.NodeId);
+        b.HasIndex(x => new { x.ParentProcessId, x.ParentNodeId }).HasFilter("[ParentProcessId] IS NOT NULL").HasDatabaseName("IX_WorkflowProcess_Parent");
         b.HasIndex(x => new { x.InitiatorUserId, x.Status }).IncludeProperties(x => new { x.BusinessKey, x.CreatedAtUtc });
         b.HasOne<WorkflowDefinition>().WithMany().HasForeignKey(x => x.DefinitionId).OnDelete(DeleteBehavior.Restrict);
     }

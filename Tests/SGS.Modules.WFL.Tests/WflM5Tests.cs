@@ -441,3 +441,67 @@ public sealed class WflM5AdminTests : IAsyncLifetime
         r.IsSuccess.Should().BeFalse();
     }
 }
+
+/// <summary>畫布版面（Layout）：往返、驗證、舊定義相容、差異比對不受影響</summary>
+public sealed class WflLayoutTests
+{
+    private static WorkflowModel Base() => WflM5Models.Parallel();
+
+    [Fact]
+    public void Layout_RoundTrips_Through_Json()
+    {
+        var model = Base() with
+        {
+            Layout = new WorkflowLayout
+            {
+                Nodes = new Dictionary<string, LayoutPoint> { ["start"] = new(10, 20), ["fork"] = new(-5.5, 300) },
+                Edges = new Dictionary<string, IReadOnlyList<LayoutPoint>> { ["fork>0"] = [new(1, 2), new(3, 4)] }
+            }
+        };
+
+        var parsed = WorkflowModel.TryParse(model.ToJson(), out var error);
+        error.Should().BeNull();
+        parsed!.Layout!.Nodes!["fork"].Should().Be(new LayoutPoint(-5.5, 300));
+        parsed.Layout.Edges!["fork>0"].Should().HaveCount(2);
+        WorkflowDefinitionValidator.Validate(parsed).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Legacy_Definition_Without_Layout_Still_Valid()
+    {
+        var parsed = WorkflowModel.TryParse(Base().ToJson(), out _);
+        parsed!.Layout.Should().BeNull();
+        WorkflowDefinitionValidator.Validate(parsed).Should().BeEmpty();
+    }
+
+    [Theory]
+    [InlineData(30000, 0)]
+    [InlineData(0, -30000)]
+    [InlineData(double.NaN, 0)]
+    public void Out_Of_Range_Or_NonFinite_Coordinates_Are_Rejected(double x, double y)
+    {
+        var model = Base() with { Layout = new WorkflowLayout { Nodes = new Dictionary<string, LayoutPoint> { ["start"] = new(x, y) } } };
+        WorkflowDefinitionValidator.Validate(model).Should().Contain(e => e.Contains("畫布座標"));
+    }
+
+    [Fact]
+    public void Too_Many_Bend_Points_Are_Rejected_And_Unknown_Node_Keys_Are_Ignored()
+    {
+        var bad = Base() with
+        {
+            Layout = new WorkflowLayout { Edges = new Dictionary<string, IReadOnlyList<LayoutPoint>> { ["a>0"] = [new(1, 1), new(2, 2), new(3, 3)] } }
+        };
+        WorkflowDefinitionValidator.Validate(bad).Should().Contain(e => e.Contains("折點"));
+
+        var unknown = Base() with { Layout = new WorkflowLayout { Nodes = new Dictionary<string, LayoutPoint> { ["ghost"] = new(1, 1) } } };
+        WorkflowDefinitionValidator.Validate(unknown).Should().BeEmpty();
+    }
+
+    [Fact]
+    public void Diff_Ignores_Layout_Changes()
+    {
+        var a = Base() with { Layout = new WorkflowLayout { Nodes = new Dictionary<string, LayoutPoint> { ["start"] = new(0, 0) } } };
+        var b = Base() with { Layout = new WorkflowLayout { Nodes = new Dictionary<string, LayoutPoint> { ["start"] = new(500, 500) } } };
+        WorkflowDiff.Compare(a, b).Should().BeEmpty();
+    }
+}

@@ -45,6 +45,7 @@ public static class ServiceCollectionExtensions
             services.AddScoped<WorkflowAiReviewService>();
             services.AddScoped<WorkflowWaitService>();
             services.AddScoped<WorkflowReassignService>();
+            services.AddScoped<WorkflowSubProcessService>();
             services.AddScoped<WflSeeder>();
             services.AddHostedService<WorkflowOutboxWorker>();
             return services;

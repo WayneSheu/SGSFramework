@@ -52,6 +52,8 @@ public static class TimelineEvents
     public const string Forked = "Forked";
     public const string BranchArrived = "BranchArrived";
     public const string Joined = "Joined";
+    public const string SubStarted = "SubStarted";
+    public const string SubDone = "SubDone";
 }
 
 /// <summary>
@@ -214,6 +216,11 @@ public sealed class WorkflowRuntime(
             if (model is null) return $"流程含系統節點「{system.Id}」，但呼叫端未提供流程定義。";
             if (hop >= MaxRuleHops) return "連續規則判定節點過多。";
 
+            if (system.Type == NodeType.SubProcess)
+            {
+                return await StartSubProcessAsync(process, system, notifications, ct).ConfigureAwait(false);
+            }
+
             if (system.Type == NodeType.Wait)
             {
                 var waitNow = clock.GetUtcNow();
@@ -256,6 +263,95 @@ public sealed class WorkflowRuntime(
 
         var node = nav.WaitAt ?? throw new InvalidOperationException("推進結果缺少等待節點。");
         return await CreateStepAsync(process, node, branchId, notifications, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>子流程固定的來源模組代碼（子單沒有業務模組，結案事件由 WFL 自己接手）</summary>
+    public const string SubProcessModule = "WFL_SUB";
+
+    /// <summary>巢狀子流程深度上限（父→子→孫…，含最上層共 4 層）</summary>
+    public const int MaxSubProcessDepth = 3;
+
+    /// <summary>
+    /// 進入 SubProcess 節點：在同一交易內建立子流程並讓它推進到第一個等待點；父流程停在該節點，
+    /// 待子流程結案（Outbox 事件）後由 <see cref="WorkflowSubProcessService"/> 續行。
+    /// 擋下循環（祖先鏈含同一定義鍵）與過深巢狀；子流程起單失敗時回傳錯誤，整個交易放棄，不靜默吞掉。
+    /// </summary>
+    private async Task<string?> StartSubProcessAsync(WorkflowProcess parent, WorkflowNode node, PendingNotifications notifications, CancellationToken ct)
+    {
+        var key = node.SubDefinitionKey ?? string.Empty;
+        if (!WorkflowDefinitionValidator.IsValidDefinitionKey(key)) return $"子流程節點「{node.Id}」的定義鍵不正確。";
+
+        // 祖先鏈（含父流程本身）
+        var chain = new List<string> { parent.DefinitionKey };
+        var cursor = parent.ParentProcessId;
+        while (cursor is { } id && chain.Count <= MaxSubProcessDepth + 1)
+        {
+            // 同一交易內剛建立、尚未儲存的祖先只存在於變更追蹤器，必須先查 Local，否則循環／深度防護會失效
+            var tracked = db.Processes.Local.FirstOrDefault(p => p.Id == id);
+            var up = tracked is not null
+                ? new { tracked.DefinitionKey, tracked.ParentProcessId }
+                : await db.Processes.AsNoTracking().Where(p => p.Id == id)
+                    .Select(p => new { p.DefinitionKey, p.ParentProcessId }).FirstOrDefaultAsync(ct).ConfigureAwait(false);
+            if (up is null) break;
+            chain.Add(up.DefinitionKey);
+            cursor = up.ParentProcessId;
+        }
+
+        if (chain.Contains(key, StringComparer.Ordinal)) return $"子流程節點「{node.Id}」會造成循環呼叫（{string.Join(" → ", chain.AsEnumerable().Reverse())} → {key}）。";
+        if (chain.Count > MaxSubProcessDepth) return $"子流程巢狀深度不可超過 {MaxSubProcessDepth} 層。";
+
+        var def = await db.Definitions.AsNoTracking()
+            .Where(d => d.DefinitionKey == key && d.Status == DefinitionStatus.Published)
+            .Select(d => new { d.Id, d.Version }).FirstOrDefaultAsync(ct).ConfigureAwait(false);
+        if (def is null) return $"子流程定義 {key} 尚未發佈。";
+        var childModel = await LoadModelAsync(def.Id, ct).ConfigureAwait(false);
+        if (childModel is null) return $"子流程定義 {key} 內容無法解析。";
+
+        var businessKey = $"{parent.Id:N}:{node.Id}";
+        if (await db.Processes.AnyAsync(p => p.BusinessModule == SubProcessModule && p.BusinessKey == businessKey && p.Status == ProcessStatus.Running, ct).ConfigureAwait(false))
+            return $"子流程節點「{node.Id}」已有進行中的子流程。";
+
+        // 只複製白名單變數；底線開頭（引擎內部狀態）一律不傳
+        var parentVars = ParseVariables(parent.VariablesJson) as JsonObject ?? new JsonObject();
+        var childVars = new JsonObject();
+        foreach (var name in node.SubInputVariables.Where(n => !n.StartsWith('_')))
+        {
+            if (parentVars.TryGetPropertyValue(name, out var value)) childVars[name] = value?.DeepClone();
+        }
+
+        var now = clock.GetUtcNow();
+        var previous = await db.Processes.AsNoTracking()
+            .Where(p => p.BusinessModule == SubProcessModule && p.BusinessKey == businessKey && p.Status != ProcessStatus.Running && p.Status != ProcessStatus.Approved)
+            .OrderByDescending(p => p.CreatedAtUtc).Select(p => new { p.Id, p.ResubmitCount }).FirstOrDefaultAsync(ct).ConfigureAwait(false);
+        var child = new WorkflowProcess
+        {
+            Id = Guid.NewGuid(),
+            DefinitionId = def.Id,
+            DefinitionKey = key,
+            DefinitionVersion = def.Version,
+            BusinessModule = SubProcessModule,
+            BusinessKey = businessKey,
+            Title = Truncate($"{parent.Title}／{node.Name ?? node.Id}", WflFieldLimits.Title) ?? businessKey,
+            BusinessUrl = null,
+            InitiatorUserId = parent.InitiatorUserId,
+            InitiatorName = parent.InitiatorName,
+            Status = ProcessStatus.Running,
+            VariablesJson = childVars.ToJsonString(),
+            PreviousProcessId = previous?.Id,
+            ResubmitCount = previous is null ? 0 : previous.ResubmitCount + 1,
+            ParentProcessId = parent.Id,
+            ParentNodeId = node.Id,
+            CreatedAtUtc = now
+        };
+        db.Processes.Add(child);
+        AddTimeline(child.Id, TimelineEvents.Started, childModel.StartNode, parent.InitiatorUserId, parent.InitiatorName,
+            $"由父流程「{parent.Title}」的節點「{node.Id}」以 {key} v{def.Version} 起單", now);
+
+        parent.CurrentNodeId = node.Id;
+        AddTimeline(parent.Id, TimelineEvents.SubStarted, node, null, null, $"已起子流程 {key} v{def.Version}，等待其結案", now);
+
+        var error = await EnterAsync(child, WorkflowNavigator.FromStart(childModel, childVars), notifications, ct, childModel).ConfigureAwait(false);
+        return error is null ? null : $"子流程「{key}」起單失敗：{error}";
     }
 
     private const string JoinStateKey = "_joins";

@@ -558,6 +558,13 @@ namespace SGS.Modules.WFL.Infrastructure.Migrations
                         .HasMaxLength(128)
                         .HasColumnType("nvarchar(128)");
 
+                    b.Property<string>("ParentNodeId")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
+                    b.Property<Guid?>("ParentProcessId")
+                        .HasColumnType("uniqueidentifier");
+
                     b.Property<Guid?>("PreviousProcessId")
                         .HasColumnType("uniqueidentifier");
 
@@ -603,6 +610,10 @@ namespace SGS.Modules.WFL.Infrastructure.Migrations
                     b.HasIndex("InitiatorUserId", "Status");
 
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("InitiatorUserId", "Status"), new[] { "BusinessKey", "CreatedAtUtc" });
+
+                    b.HasIndex("ParentProcessId", "ParentNodeId")
+                        .HasDatabaseName("IX_WorkflowProcess_Parent")
+                        .HasFilter("[ParentProcessId] IS NOT NULL");
 
                     b.HasIndex("BusinessModule", "BusinessKey", "CreatedAtUtc");
 

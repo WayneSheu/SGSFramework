@@ -57,10 +57,14 @@ public sealed record StepDto(
 
 public sealed record ReturnTargetDto(string NodeId, string StepName);
 
+/// <summary>子流程摘要（流程明細的「子流程」清單）</summary>
+public sealed record ChildProcessDto(Guid Id, string DefinitionKey, int DefinitionVersion, string? ParentNodeId, ProcessStatus Status);
+
 public sealed record ProcessDetailDto(
     ProcessSummaryDto Summary, string InitiatorUserId, string? FinalComment, string? DecidedByName,
     IReadOnlyList<StepDto> Steps, IReadOnlyList<TimelineEntryDto> Timeline,
-    bool CanWithdraw, Guid? PreviousProcessId = null, int ResubmitCount = 0);
+    bool CanWithdraw, Guid? PreviousProcessId = null, int ResubmitCount = 0,
+    Guid? ParentProcessId = null, IReadOnlyList<ChildProcessDto>? Children = null);
 
 public sealed record TaskSearchRequest(string? Keyword = null, string? BusinessModule = null, bool IncludeCompleted = false, int Page = 1, int PageSize = 20);
 

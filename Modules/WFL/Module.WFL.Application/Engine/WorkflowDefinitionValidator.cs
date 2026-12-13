@@ -18,6 +18,30 @@ public static partial class WorkflowDefinitionValidator
     public static bool IsValidDefinitionKey(string? key) =>
         !string.IsNullOrWhiteSpace(key) && key.Length <= 100 && DefinitionKeyPattern().IsMatch(key);
 
+    public const double MaxLayoutCoordinate = 20000;
+    public const int MaxEdgeBendPoints = 2;
+
+    /// <summary>設計器版面：座標須為有限數值且在範圍內；不存在的節點鍵直接忽略（不報錯）</summary>
+    private static void ValidateLayout(WorkflowModel model, List<string> errors)
+    {
+        if (model.Layout is null) return;
+
+        static bool Bad(LayoutPoint? p) =>
+            p is null || !double.IsFinite(p.X) || !double.IsFinite(p.Y)
+            || Math.Abs(p.X) > MaxLayoutCoordinate || Math.Abs(p.Y) > MaxLayoutCoordinate;
+
+        if (model.Layout.Nodes is { } nodes && nodes.Any(kv => Bad(kv.Value)))
+            errors.Add($"畫布座標不正確（須為數值，範圍 ±{MaxLayoutCoordinate:0}）。");
+
+        if (model.Layout.Edges is { } edges)
+        {
+            if (edges.Any(kv => kv.Value is null || kv.Value.Count > MaxEdgeBendPoints))
+                errors.Add($"連線折點每條最多 {MaxEdgeBendPoints} 個。");
+            else if (edges.Any(kv => kv.Value.Any(Bad)))
+                errors.Add($"連線折點座標不正確（須為數值，範圍 ±{MaxLayoutCoordinate:0}）。");
+        }
+    }
+
     public static IReadOnlyList<string> Validate(WorkflowModel? model)
     {
         var errors = new List<string>();
@@ -38,6 +62,8 @@ public static partial class WorkflowDefinitionValidator
             else if (!ids.Add(node.Id))
                 errors.Add($"節點代碼「{node.Id}」重複。");
         }
+
+        ValidateLayout(model, errors);
 
         var starts = model.Nodes.Count(n => n.Type == NodeType.Start);
         if (starts != 1) errors.Add("流程必須恰好有一個起點。");
@@ -106,6 +132,11 @@ public static partial class WorkflowDefinitionValidator
                 case NodeType.Wait:
                     RequireTarget(node, node.Next, "下一節點");
                     if (node.WaitHours is < 1 or > 24 * 90) errors.Add($"等待節點「{node.Id}」的等待時數需介於 1～2160 個工作小時。");
+                    break;
+                case NodeType.SubProcess:
+                    ValidateSubProcess(node, errors);
+                    RequireTarget(node, node.OnApproved, "子流程核准後出口");
+                    RequireTarget(node, node.OnRejected, "子流程駁回後出口", optional: true);
                     break;
                 case NodeType.Fork:
                     if (node.ParallelBranches.Count is < 2 or > MaxParallelBranches) errors.Add($"平行分支「{node.Id}」需有 2～{MaxParallelBranches} 條分支。");
@@ -227,6 +258,24 @@ public static partial class WorkflowDefinitionValidator
     [GeneratedRegex("^[a-z][a-z0-9]*([.\\-][a-z0-9]+){0,5}$")]
     private static partial Regex ActionKeyPattern();
 
+    /// <summary>子流程子單的業務單號為「父流程 Id（32 碼）:節點代碼」，須落在 64 字上限內，因此節點代碼最多 31 字</summary>
+    public const int MaxSubProcessNodeIdLength = 31;
+    public const int MaxSubInputVariables = 30;
+
+    private static void ValidateSubProcess(WorkflowNode node, List<string> errors)
+    {
+        if (!IsValidDefinitionKey(node.SubDefinitionKey))
+            errors.Add($"子流程節點「{node.Id}」的子流程定義鍵未填寫或格式不正確。");
+        if (node.Id.Length > MaxSubProcessNodeIdLength)
+            errors.Add($"子流程節點「{node.Id}」的代碼不可超過 {MaxSubProcessNodeIdLength} 字。");
+        if (node.SubInputVariables.Count > MaxSubInputVariables)
+            errors.Add($"子流程節點「{node.Id}」的輸入變數不可超過 {MaxSubInputVariables} 個。");
+        if (node.SubInputVariables.Any(v => string.IsNullOrWhiteSpace(v) || !VariableNamePattern().IsMatch(v)))
+            errors.Add($"子流程節點「{node.Id}」的輸入變數名稱格式不正確。");
+        if (!string.IsNullOrEmpty(node.SubOutputVariable) && !VariableNamePattern().IsMatch(node.SubOutputVariable))
+            errors.Add($"子流程節點「{node.Id}」的結果變數名稱格式不正確。");
+    }
+
     private static void ValidateAction(WorkflowNode node, List<string> errors)
     {
         switch (node.ActionType)
@@ -317,6 +366,7 @@ public static partial class WorkflowDefinitionValidator
                 if (node.Next is not null) yield return node.Next;
                 break;
             case NodeType.Approval:
+            case NodeType.SubProcess:
                 if (node.OnApproved is not null) yield return node.OnApproved;
                 if (node.OnRejected is not null) yield return node.OnRejected;
                 break;

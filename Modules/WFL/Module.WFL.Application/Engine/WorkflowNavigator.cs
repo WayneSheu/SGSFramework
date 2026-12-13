@@ -111,6 +111,7 @@ public static class WorkflowNavigator
                 case NodeType.Rule:
                 case NodeType.AiReview:
                 case NodeType.Wait:
+                case NodeType.SubProcess:
                     return Done(NavigationResult.System(node));
                 case NodeType.Fork:
                     return Done(NavigationResult.Fork(node));

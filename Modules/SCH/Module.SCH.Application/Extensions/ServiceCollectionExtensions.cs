@@ -87,6 +87,11 @@ public static class ServiceCollectionExtensions
             services.AddRecurringJob<PmsContractWatchJob>(PmsContractWatchJob.JobId, "PMS 合約履約每日監看", "0 9 * * 1-5");
             // 每天 18:00（台灣時間）執行；是否為月底最後工作日／月初補產日由 PMS 端依國定假日判斷，故不必在假日調整 cron
             services.AddRecurringJob<PmsMonthlyReportJob>(PmsMonthlyReportJob.JobId, "PMS 月度維運報告自動產生", "0 18 * * *");
+            // 協力逾期自動升級（自動起 WFL 流程，須使用者同意才開）：平日 09:30，另需 ProjectManagement:CoopEscalationEnabled 為 true
+            if (configuration.GetValue<bool>("ProjectManagement:CoopEscalationEnabled"))
+            {
+                services.AddRecurringJob<PmsCoopEscalationJob>(PmsCoopEscalationJob.JobId, "PMS 協力逾期自動升級", "30 9 * * 1-5");
+            }
         }
 
         // CAL 排程作業（端點由 SGS.Modules.CAL 外掛提供）：僅於 Calendar:Enabled 時註冊，避免未部署行事曆模組時持續失敗告警。

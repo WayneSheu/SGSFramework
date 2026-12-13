@@ -176,7 +176,11 @@ public sealed class WorkflowQueryService(
         var canWithdraw = p.Status == ProcessStatus.Running
             && (string.Equals(p.InitiatorUserId, uid, StringComparison.OrdinalIgnoreCase) || actor.IsWorkflowAdmin);
 
-        return new ProcessDetailDto(summary, p.InitiatorUserId, p.FinalComment, p.DecidedByName, stepDtos, timeline, canWithdraw, p.PreviousProcessId, p.ResubmitCount);
+        var children = await db.Processes.AsNoTracking().Where(c => c.ParentProcessId == p.Id).OrderBy(c => c.CreatedAtUtc)
+            .Select(c => new ChildProcessDto(c.Id, c.DefinitionKey, c.DefinitionVersion, c.ParentNodeId, c.Status)).ToListAsync(ct).ConfigureAwait(false);
+
+        return new ProcessDetailDto(summary, p.InitiatorUserId, p.FinalComment, p.DecidedByName, stepDtos, timeline, canWithdraw, p.PreviousProcessId, p.ResubmitCount,
+            p.ParentProcessId, children);
     }
 
     private static readonly System.Text.Json.JsonSerializerOptions PlainJson = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };

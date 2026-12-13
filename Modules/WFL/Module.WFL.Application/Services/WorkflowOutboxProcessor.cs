@@ -87,6 +87,14 @@ public sealed class WorkflowOutboxDispatcher(
             {
                 var evt = JsonSerializer.Deserialize<WorkflowCompletedEvent>(message.Content, WorkflowModel.JsonOptions)
                     ?? throw new InvalidOperationException("Outbox 內容無法解析。");
+                if (string.Equals(evt.BusinessModule, WorkflowRuntime.SubProcessModule, StringComparison.Ordinal))
+                {
+                    // 子流程沒有業務模組：結案事件由 WFL 自己接手，續行父流程（獨立 Scope／DbContext）
+                    await ResumeParentAsync(evt.ProcessId, ct).ConfigureAwait(false);
+                    message.MarkAsProcessed();
+                    continue;
+                }
+
                 evt = evt with { Steps = await LoadStepOutcomesAsync(evt.ProcessId, ct).ConfigureAwait(false) };
                 var targets = handlers.Where(h => string.Equals(h.BusinessModule, evt.BusinessModule, StringComparison.OrdinalIgnoreCase)).ToList();
                 if (targets.Count == 0)
@@ -110,6 +118,14 @@ public sealed class WorkflowOutboxDispatcher(
 
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
         return batch.Count;
+    }
+
+    private async Task ResumeParentAsync(Guid childProcessId, CancellationToken ct)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<WorkflowSubProcessService>();
+        var error = await service.ResumeParentAsync(childProcessId, ct).ConfigureAwait(false);
+        if (error is not null) throw new InvalidOperationException(error);
     }
 
     /// <summary>投遞時（交易已提交）讀取各關卡的最終結果；取消、等待中的關卡不列入</summary>

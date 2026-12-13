@@ -205,6 +205,12 @@ public class WorkflowProcess
     /// <summary>第幾次重送（首次起單為 0）</summary>
     public int ResubmitCount { get; set; }
 
+    /// <summary>子流程：發起它的父流程（一般流程為 null）</summary>
+    public Guid? ParentProcessId { get; set; }
+
+    /// <summary>子流程：父流程中的 SubProcess 節點代碼</summary>
+    public string? ParentNodeId { get; set; }
+
     public DateTimeOffset CreatedAtUtc { get; set; }
     public DateTimeOffset? CompletedAtUtc { get; set; }
     public byte[] RowVersion { get; set; } = [];
