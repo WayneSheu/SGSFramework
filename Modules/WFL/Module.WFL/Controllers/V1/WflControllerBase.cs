@@ -23,6 +23,7 @@ public abstract class WflControllerBase : ControllerBase
     public const string DefinitionApprove = "WFL.DEFINITION.APPROVE";
     public const string OrgManage = "WFL.ORG.MANAGE";
     public const string DefinitionRead = "WFL.DEFINITION.READ";
+    public const string ReportRead = "WFL.REPORT.READ";
 
     /// <summary>依目前使用者 Claims 與權限建立操作者（具 WFL.PROCESS.ADMIN 者為工作流管理者）。</summary>
     protected async Task<WflActor> ActorAsync(CancellationToken ct)

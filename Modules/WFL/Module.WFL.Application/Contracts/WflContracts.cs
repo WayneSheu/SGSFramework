@@ -116,3 +116,24 @@ public sealed record SaveApprovalMatrixRequest(string BusinessType, int? Organiz
 public sealed record ResolvePreviewRequest(string InitiatorUserId, string NodeJson, Dictionary<string, object?>? Variables = null, string? BusinessModule = null);
 public sealed record ResolvedApproverDto(string UserId, string? Name, string? ProxyUserId, string? ProxyName);
 public sealed record ResolvePreviewDto(IReadOnlyList<ResolvedApproverDto> Approvers, IReadOnlyList<string> Warnings);
+
+// ---------- M4：流程績效報表 ----------
+
+/// <summary>報表查詢條件：期間以「流程起單時間」篩選（最長 366 天），未指定時預設最近 30 天</summary>
+public sealed record WorkflowReportRequest(DateTimeOffset? From = null, DateTimeOffset? To = null, string? BusinessModule = null, string? DefinitionKey = null);
+
+public sealed record ReportSummaryDto(
+    int ProcessTotal, int Running, int Approved, int Rejected, int Withdrawn,
+    double AvgCycleHours, double P90CycleHours, double ReturnRate, double ResubmitRate, double OverdueRate,
+    int PendingTasks, int OverduePendingTasks);
+
+public sealed record ReportStepStatDto(
+    string DefinitionKey, string NodeId, string StepName, int Count,
+    double AvgHours, double P90Hours, double ReturnRate, double RejectRate, double OverdueRate);
+
+public sealed record ReportAssigneeStatDto(
+    string UserId, string? Name, int Handled, double AvgHours, double P90Hours, double OverdueRate, int PendingCount);
+
+public sealed record WorkflowReportDto(
+    DateTimeOffset From, DateTimeOffset To, ReportSummaryDto Summary,
+    IReadOnlyList<ReportStepStatDto> Steps, IReadOnlyList<ReportAssigneeStatDto> Assignees);

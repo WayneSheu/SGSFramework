@@ -14,6 +14,12 @@ public enum NodeType
     Condition,
     /// <summary>自動化動作節點：不需人工處理，依 <see cref="ActionKind"/> 通知、寫入流程變數或呼叫業務模組動作後自動前進</summary>
     Action,
+
+    /// <summary>規則判定節點：呼叫業務模組登錄的 <c>IWorkflowRuleEvaluator</c>（RuleKey），結果寫入流程變數後自動前進</summary>
+    Rule,
+
+    /// <summary>AI 初審節點：非同步呼叫 IWorkflowAiReviewer 產出風險分數與摘要（僅輔助），逾時／無模型自動降級後續行</summary>
+    AiReview,
     End
 }
 
@@ -132,6 +138,20 @@ public sealed record WorkflowNode
 
     /// <summary>SetVariable：要寫入的值</summary>
     public JsonNode? VariableValue { get; init; }
+
+    // ---- Rule ----
+    /// <summary>Rule：規則評估器鍵（對應業務模組的 IWorkflowRuleEvaluator.RuleKey）；參數字串放在 ActionArgument</summary>
+    public string? RuleKey { get; init; }
+
+    // ---- AiReview（審查重點放在 ActionArgument）----
+    /// <summary>AiReview：模型逾時秒數（預設 30，限 5～300）</summary>
+    public int AiTimeoutSeconds { get; init; } = 30;
+
+    /// <summary>AiReview：高風險門檻（RiskScore 大於等於此值＝High；預設 70）</summary>
+    public int AiHighRiskThreshold { get; init; } = 70;
+
+    /// <summary>AiReview：允許送給模型的流程變數名稱（白名單；未列者一律不送出）</summary>
+    public IReadOnlyList<string> AiInputVariables { get; init; } = [];
 
     // ---- End ----
     public ProcessStatus Outcome { get; init; } = ProcessStatus.Approved;

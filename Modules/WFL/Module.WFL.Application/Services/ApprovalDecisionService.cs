@@ -216,7 +216,7 @@ public sealed class ApprovalDecisionService(
                     _ => NavigationResult.Wait(returnTarget ?? node)
                 };
 
-                var advanceError = await runtime.EnterAsync(process, nav, pending, ct).ConfigureAwait(false);
+                var advanceError = await runtime.EnterAsync(process, nav, pending, ct, model).ConfigureAwait(false);
                 if (advanceError is not null)
                 {
                     db.ChangeTracker.Clear();

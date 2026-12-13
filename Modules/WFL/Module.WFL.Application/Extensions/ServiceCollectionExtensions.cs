@@ -39,8 +39,10 @@ public static class ServiceCollectionExtensions
             services.AddScoped<WorkflowSlaService>();
             services.AddScoped<WorkflowDefinitionService>();
             services.AddScoped<WorkflowQueryService>();
+            services.AddScoped<WorkflowReportService>();
             services.AddScoped<OrgSettingsService>();
             services.AddScoped<WorkflowOutboxDispatcher>();
+            services.AddScoped<WorkflowAiReviewService>();
             services.AddScoped<WflSeeder>();
             services.AddHostedService<WorkflowOutboxWorker>();
             return services;

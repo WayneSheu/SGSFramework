@@ -43,6 +43,9 @@ public static class TimelineEvents
     public const string Escalated = "Escalated";
     public const string Resubmitted = "Resubmitted";
     public const string ActionRun = "ActionRun";
+    public const string RuleEvaluated = "RuleEvaluated";
+    public const string AiReviewStarted = "AiReviewStarted";
+    public const string AiReviewDone = "AiReviewDone";
 }
 
 /// <summary>
@@ -58,10 +61,19 @@ public sealed class WorkflowRuntime(
     WorkdayCalendar workdays,
     IMemoryCache cache,
     TimeProvider clock,
-    ILogger<WorkflowRuntime> logger)
+    ILogger<WorkflowRuntime> logger,
+    IEnumerable<IWorkflowRuleEvaluator>? ruleEvaluators = null,
+    IWorkflowAiReviewer? aiReviewer = null)
 {
     public const string CompletedEventType = "wf.process.completed";
     public const string ActionEventType = "wf.action.invoke";
+    public const string AiReviewEventType = "wf.ai.review";
+
+    /// <summary>規則評估逾時（規則須快速、確定性；逾時視為需人工複核）</summary>
+    public static readonly TimeSpan RuleTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>連續規則節點的處理上限（防止定義異常）</summary>
+    private const int MaxRuleHops = 16;
     public const string TasksUrl = "/sgs.modules.wfl/tasks";
 
     /// <summary>取得定義模型（已發佈版本內容不可變，可安全快取）</summary>
@@ -178,16 +190,43 @@ public sealed class WorkflowRuntime(
     /// 依推進結果進入節點：停在簽核關卡時建立 Step / Tasks；抵達結束節點時結案。
     /// 回傳 null 表成功，否則為錯誤訊息（呼叫端應放棄交易）。
     /// </summary>
-    public async Task<string?> EnterAsync(WorkflowProcess process, NavigationResult nav, PendingNotifications notifications, CancellationToken ct)
+    public async Task<string?> EnterAsync(
+        WorkflowProcess process, NavigationResult nav, PendingNotifications notifications, CancellationToken ct, WorkflowModel? model = null)
     {
         ArgumentNullException.ThrowIfNull(process);
         ArgumentNullException.ThrowIfNull(nav);
         ArgumentNullException.ThrowIfNull(notifications);
 
-        if (nav.IsError) return nav.Error;
+        for (var hop = 0; ; hop++)
+        {
+            if (nav.IsError) return nav.Error;
 
-        if (nav.UpdatedVariables is { } updated) process.VariablesJson = updated.ToJsonString();
-        await RunActionsAsync(process, nav, notifications, ct).ConfigureAwait(false);
+            if (nav.UpdatedVariables is { } updated) process.VariablesJson = updated.ToJsonString();
+            await RunActionsAsync(process, nav, notifications, ct).ConfigureAwait(false);
+
+            if (nav.SystemNode is not { } system) break;
+            if (model is null) return $"流程含系統節點「{system.Id}」，但呼叫端未提供流程定義。";
+            if (hop >= MaxRuleHops) return "連續規則判定節點過多。";
+
+            if (system.Type == NodeType.AiReview)
+            {
+                if (aiReviewer is null)
+                {
+                    MergeAiOutcome(process, system, null, "未安裝 AI 初審模型，改由人工審查。");
+                }
+                else
+                {
+                    QueueAiReview(process, system);
+                    return null;
+                }
+            }
+            else
+            {
+                await EvaluateRuleAsync(process, system, ct).ConfigureAwait(false);
+            }
+
+            nav = WorkflowNavigator.Walk(model, system.Next, ParseVariables(process.VariablesJson));
+        }
 
         if (nav.EndOutcome is { } outcome)
         {
@@ -268,6 +307,127 @@ public sealed class WorkflowRuntime(
 
         NotifyApprovers(process, step.StepName, notifyUsers, notifications);
         return null;
+    }
+
+    /// <summary>
+    /// 同步評估規則節點：找不到評估器、逾時或例外一律視為 ManualReview（並寫警示），結果合併進流程變數
+    /// （ruleDecision、ruleReasons，以及評估器輸出的變數）。
+    /// </summary>
+    private async Task<WorkflowRuleResult> EvaluateRuleAsync(WorkflowProcess process, WorkflowNode node, CancellationToken ct)
+    {
+        var now = clock.GetUtcNow();
+        var key = node.RuleKey ?? string.Empty;
+        var variables = ParseVariables(process.VariablesJson);
+        WorkflowRuleResult result;
+
+        var evaluator = (ruleEvaluators ?? []).FirstOrDefault(e => string.Equals(e.RuleKey, key, StringComparison.OrdinalIgnoreCase));
+        if (evaluator is null)
+        {
+            result = WorkflowRuleResult.Review($"找不到規則評估器 {key}，改由人工複核。");
+            AddTimeline(process.Id, TimelineEvents.Warning, node, null, null, result.Reasons[0], now);
+        }
+        else
+        {
+            try
+            {
+                using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                cts.CancelAfter(RuleTimeout);
+                result = await evaluator.EvaluateAsync(new WorkflowRuleContext(
+                    process.Id, process.BusinessModule, process.BusinessKey, key, node.Id, node.ActionArgument, process.InitiatorUserId, ToDictionary(variables)),
+                    cts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+            {
+                result = WorkflowRuleResult.Review($"規則 {key} 評估逾時，改由人工複核。");
+                AddTimeline(process.Id, TimelineEvents.Warning, node, null, null, result.Reasons[0], now);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "[WFL] 流程 {ProcessId} 規則 {RuleKey} 評估失敗，改由人工複核。", process.Id, key);
+                result = WorkflowRuleResult.Review($"規則 {key} 評估失敗，改由人工複核。");
+                AddTimeline(process.Id, TimelineEvents.Warning, node, null, null, result.Reasons[0], now);
+            }
+        }
+
+        var merged = variables is JsonObject o ? (JsonObject)o.DeepClone() : new JsonObject();
+        merged["ruleDecision"] = result.Decision.ToString();
+        merged["ruleReasons"] = new JsonArray(result.Reasons.Select(r => (JsonNode?)JsonValue.Create(r)).ToArray());
+        if (result.Outputs is not null)
+        {
+            foreach (var (name, value) in result.Outputs)
+            {
+                if (!string.IsNullOrWhiteSpace(name) && char.IsLetter(name[0]) && name.All(c => char.IsLetterOrDigit(c) || c == '_'))
+                    merged[name] = value is null ? null : JsonSerializer.SerializeToNode(value);
+            }
+        }
+
+        process.VariablesJson = merged.ToJsonString();
+        AddTimeline(process.Id, TimelineEvents.RuleEvaluated, node, null, null,
+            Truncate($"{node.Name ?? key}：{result.Decision}{(result.Reasons.Count > 0 ? "；" + string.Join("；", result.Reasons) : string.Empty)}", WflFieldLimits.Comment), now);
+        return result;
+    }
+
+    /// <summary>
+    /// 進入 AI 初審節點：流程暫停於該節點，寫入 Outbox 由背景非同步呼叫模型（不佔用交易與鎖）。
+    /// 只帶入定義白名單變數與 reviewContext，不送出其他資料。
+    /// </summary>
+    private void QueueAiReview(WorkflowProcess process, WorkflowNode node)
+    {
+        var now = clock.GetUtcNow();
+        var variables = ParseVariables(process.VariablesJson) as JsonObject ?? new JsonObject();
+        var inputs = new Dictionary<string, object?>(StringComparer.Ordinal);
+        foreach (var name in node.AiInputVariables)
+        {
+            if (variables.TryGetPropertyValue(name, out var value)) inputs[name] = value?.DeepClone();
+        }
+
+        var context = variables.TryGetPropertyValue("reviewContext", out var rc) && rc is JsonValue rv && rv.TryGetValue<string>(out var text) ? text : null;
+        var request = new WorkflowAiReviewRequest(process.Id, process.BusinessModule, process.BusinessKey, process.Title, node.ActionArgument, inputs, context);
+        var message = new AiReviewMessage(process.Id, node.Id, Math.Clamp(node.AiTimeoutSeconds, 5, 300), request);
+
+        process.CurrentNodeId = node.Id;
+        db.OutboxMessages.Add(new OutboxMessage
+        {
+            Id = Guid.NewGuid(),
+            Type = AiReviewEventType,
+            CorrelationId = process.Id.ToString(),
+            Content = JsonSerializer.Serialize(message, WorkflowModel.JsonOptions),
+            OccurredOnUtc = now.UtcDateTime
+        });
+        AddTimeline(process.Id, TimelineEvents.AiReviewStarted, node, null, null, "AI 初審進行中（輔助參考，不影響人工簽核）", now);
+    }
+
+    /// <summary>
+    /// 把 AI 初審結果（或降級原因）寫進流程變數：aiStatus（Done／Fallback）、aiRiskScore、aiRiskLevel、aiSummary、aiFindings。
+    /// 降級時 aiRiskLevel 為 Unknown，條件節點可據此走人工關卡。
+    /// </summary>
+    public void MergeAiOutcome(WorkflowProcess process, WorkflowNode node, WorkflowAiReviewResult? result, string? fallbackReason)
+    {
+        var now = clock.GetUtcNow();
+        var merged = ParseVariables(process.VariablesJson) is JsonObject o ? (JsonObject)o.DeepClone() : new JsonObject();
+        if (result is { Success: true })
+        {
+            var level = result.RiskScore >= node.AiHighRiskThreshold ? "High" : result.RiskScore >= node.AiHighRiskThreshold / 2 ? "Medium" : "Low";
+            merged["aiStatus"] = "Done";
+            merged["aiRiskScore"] = result.RiskScore;
+            merged["aiRiskLevel"] = level;
+            merged["aiSummary"] = Truncate(result.Summary, 1000);
+            merged["aiFindings"] = new JsonArray(result.Findings.Take(10).Select(f => (JsonNode?)JsonValue.Create(Truncate(f, 300))).ToArray());
+            AddTimeline(process.Id, TimelineEvents.AiReviewDone, node, null, null,
+                Truncate($"AI 初審完成：風險 {level}（{result.RiskScore}）；{result.Summary}", WflFieldLimits.Comment), now);
+        }
+        else
+        {
+            var reason = fallbackReason ?? result?.FailureReason ?? "AI 初審未產出結果。";
+            merged["aiStatus"] = "Fallback";
+            merged["aiRiskScore"] = null;
+            merged["aiRiskLevel"] = "Unknown";
+            merged["aiSummary"] = null;
+            merged["aiFindings"] = new JsonArray();
+            AddTimeline(process.Id, TimelineEvents.Warning, node, null, null, Truncate($"AI 初審降級為人工審查：{reason}", WflFieldLimits.Comment), now);
+        }
+
+        process.VariablesJson = merged.ToJsonString();
     }
 
     /// <summary>順序會簽輪到下一位時才起算期限、提醒與升級時間</summary>
@@ -384,3 +544,6 @@ public sealed class WorkflowRuntime(
     public static string? Truncate(string? value, int max) =>
         value is null ? null : value.Length <= max ? value : value[..max];
 }
+
+/// <summary>AI 初審 Outbox 訊息內容</summary>
+public sealed record AiReviewMessage(Guid ProcessId, string NodeId, int TimeoutSeconds, WorkflowAiReviewRequest Request);

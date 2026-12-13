@@ -16,7 +16,8 @@ public sealed class MinutesWorker(
     MinutesQueue queue,
     IServiceScopeFactory scopeFactory,
     TimeProvider clock,
-    ILogger<MinutesWorker> logger) : BackgroundService
+    ILogger<MinutesWorker> logger,
+    AiComputeGate? computeGate = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -34,8 +35,16 @@ public sealed class MinutesWorker(
                 break;
             }
 
+            var entered = false;
             try
             {
+                // 與流程 AI 初審共用算力：紀要作業取得後才開始推論，AI 初審忙碌時會自行降級
+                if (computeGate is not null)
+                {
+                    await computeGate.EnterAsync(stoppingToken).ConfigureAwait(false);
+                    entered = true;
+                }
+
                 await ProcessAsync(item, stoppingToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -46,6 +55,10 @@ public sealed class MinutesWorker(
             {
                 // 單一作業失敗不得讓整個工作者結束
                 logger.LogError(ex, "[MTG] 紀要作業（會議 {MeetingId}）發生未預期例外。", item.MeetingId);
+            }
+            finally
+            {
+                if (entered) computeGate?.Exit();
             }
         }
     }

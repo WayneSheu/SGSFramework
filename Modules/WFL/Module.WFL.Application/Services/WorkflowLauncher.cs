@@ -128,7 +128,7 @@ public sealed class LightweightWorkflowEngine(
                         $"第 {process.ResubmitCount} 次重送（前次流程{WorkflowRuntime.OutcomeName(previous.Status)}）", now);
                 }
 
-                var error = await runtime.EnterAsync(process, WorkflowNavigator.FromStart(model, variables), pending, ct).ConfigureAwait(false);
+                var error = await runtime.EnterAsync(process, WorkflowNavigator.FromStart(model, variables), pending, ct, model).ConfigureAwait(false);
                 if (error is not null)
                 {
                     db.ChangeTracker.Clear();

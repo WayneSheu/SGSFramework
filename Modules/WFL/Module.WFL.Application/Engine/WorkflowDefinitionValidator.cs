@@ -78,6 +78,21 @@ public static partial class WorkflowDefinitionValidator
                     RequireTarget(node, node.Next, "下一節點");
                     ValidateAction(node, errors);
                     break;
+                case NodeType.Rule:
+                    RequireTarget(node, node.Next, "下一節點");
+                    if (string.IsNullOrWhiteSpace(node.RuleKey) || node.RuleKey.Length > 100 || !ActionKeyPattern().IsMatch(node.RuleKey))
+                        errors.Add($"規則節點「{node.Id}」的規則鍵格式不正確（小寫英數，可用 . 或 - 分段）。");
+                    if (node.ActionArgument is { Length: > 2000 }) errors.Add($"規則節點「{node.Id}」的參數不可超過 2000 字。");
+                    break;
+                case NodeType.AiReview:
+                    RequireTarget(node, node.Next, "下一節點");
+                    if (node.AiTimeoutSeconds is < 5 or > 300) errors.Add($"AI 初審節點「{node.Id}」的逾時秒數需介於 5～300。");
+                    if (node.AiHighRiskThreshold is < 1 or > 100) errors.Add($"AI 初審節點「{node.Id}」的高風險門檻需介於 1～100。");
+                    if (node.AiInputVariables.Count > 30) errors.Add($"AI 初審節點「{node.Id}」的輸入變數不可超過 30 個。");
+                    if (node.AiInputVariables.Any(v => string.IsNullOrWhiteSpace(v) || !VariableNamePattern().IsMatch(v)))
+                        errors.Add($"AI 初審節點「{node.Id}」的輸入變數名稱格式不正確。");
+                    if (node.ActionArgument is { Length: > 2000 }) errors.Add($"AI 初審節點「{node.Id}」的審查重點不可超過 2000 字。");
+                    break;
                 case NodeType.Condition:
                     if (node.Branches.Count == 0) errors.Add($"條件節點「{node.Id}」至少需要一個分支。");
                     foreach (var branch in node.Branches)
@@ -231,6 +246,8 @@ public static partial class WorkflowDefinitionValidator
                 if (node.OnRejected is not null) yield return node.OnRejected;
                 break;
             case NodeType.Action:
+            case NodeType.Rule:
+            case NodeType.AiReview:
                 if (node.Next is not null) yield return node.Next;
                 break;
             case NodeType.Condition:

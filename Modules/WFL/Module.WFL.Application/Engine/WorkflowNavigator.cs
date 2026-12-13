@@ -10,11 +10,15 @@ public sealed record NavigationResult(WorkflowNode? WaitAt, ProcessStatus? EndOu
     /// <summary>推進途中穿越的 Action 節點（依序）</summary>
     public IReadOnlyList<WorkflowNode> Actions { get; init; } = [];
 
+    /// <summary>停在需由系統處理的節點（Rule）：呼叫端評估後以 <see cref="WorkflowNavigator.Walk"/> 自該節點的 Next 續行</summary>
+    public WorkflowNode? SystemNode { get; init; }
+
     /// <summary>SetVariable 節點修改後的流程變數（無修改時為 null）</summary>
     public JsonNode? UpdatedVariables { get; init; }
 
     public bool IsError => Error is not null;
     public static NavigationResult Wait(WorkflowNode node) => new(node, null, null);
+    public static NavigationResult System(WorkflowNode node) => new(null, null, null) { SystemNode = node };
     public static NavigationResult End(ProcessStatus outcome) => new(null, outcome, null);
     public static NavigationResult Fail(string error) => new(null, null, error);
 }
@@ -96,6 +100,9 @@ public static class WorkflowNavigator
 
                     currentId = node.Next;
                     break;
+                case NodeType.Rule:
+                case NodeType.AiReview:
+                    return Done(NavigationResult.System(node));
                 case NodeType.Condition:
                     currentId = SelectBranch(node, working, out var error);
                     if (error is not null) return NavigationResult.Fail(error);

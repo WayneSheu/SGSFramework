@@ -168,6 +168,81 @@ public interface IWorkflowActionHandler
     Task<WorkflowActionResult> ExecuteAsync(WorkflowActionContext context, CancellationToken cancellationToken = default);
 }
 
+/// <summary>規則判定結果</summary>
+public enum WorkflowRuleDecision
+{
+    /// <summary>通過</summary>
+    Pass = 0,
+
+    /// <summary>須人工複核（流程條件分支可據此加簽或走較嚴格的關卡）</summary>
+    ManualReview = 1,
+
+    /// <summary>阻擋（違反硬性規則）</summary>
+    Block = 2
+}
+
+/// <summary>規則判定節點的輸入</summary>
+public sealed record WorkflowRuleContext(
+    Guid ProcessId,
+    string BusinessModule,
+    string BusinessKey,
+    string RuleKey,
+    string NodeId,
+    string? Argument,
+    string? InitiatorUserId,
+    IReadOnlyDictionary<string, object?> Variables);
+
+/// <summary>規則判定結果：<paramref name="Outputs"/> 會合併進流程變數（鍵須為字母開頭的識別字）</summary>
+public sealed record WorkflowRuleResult(WorkflowRuleDecision Decision, IReadOnlyList<string> Reasons, IReadOnlyDictionary<string, object?>? Outputs = null)
+{
+    public static WorkflowRuleResult Pass(params string[] reasons) => new(WorkflowRuleDecision.Pass, reasons);
+    public static WorkflowRuleResult Review(params string[] reasons) => new(WorkflowRuleDecision.ManualReview, reasons);
+    public static WorkflowRuleResult Block(params string[] reasons) => new(WorkflowRuleDecision.Block, reasons);
+}
+
+/// <summary>
+/// 業務模組實作的規則評估器（以 DI 註冊多個，依 <see cref="RuleKey"/> 分派）：流程走到規則判定節點時，
+/// 工作流模組在推進交易內同步呼叫（須快速、確定性、唯讀）；例外或逾時視為 ManualReview，流程不會中斷。
+/// </summary>
+public interface IWorkflowRuleEvaluator
+{
+    /// <summary>規則鍵（不分大小寫），例如 pms.gate.ssdlc</summary>
+    string RuleKey { get; }
+
+    Task<WorkflowRuleResult> EvaluateAsync(WorkflowRuleContext context, CancellationToken cancellationToken = default);
+}
+
+/// <summary>AI 初審輸入：只含流程定義白名單的變數與已遮罩的內容，不含個資與憑證</summary>
+/// <param name="Instruction">流程定義中 AI 節點設定的審查重點（可為 null）</param>
+/// <param name="Inputs">流程定義白名單變數（AiInputVariables）的值</param>
+/// <param name="Context">業務模組放在流程變數 reviewContext 的已遮罩說明文字（可為 null）</param>
+public sealed record WorkflowAiReviewRequest(
+    Guid ProcessId,
+    string BusinessModule,
+    string BusinessKey,
+    string Title,
+    string? Instruction,
+    IReadOnlyDictionary<string, object?> Inputs,
+    string? Context);
+
+/// <summary>AI 初審結果：<paramref name="Success"/> 為 false 代表無法產出可用結果（逾時、模型不可用、輸出無法解析），流程會降級人工</summary>
+public sealed record WorkflowAiReviewResult(bool Success, int RiskScore, string? Summary, IReadOnlyList<string> Findings, string? FailureReason)
+{
+    public static WorkflowAiReviewResult Ok(int riskScore, string? summary, IReadOnlyList<string>? findings = null) =>
+        new(true, Math.Clamp(riskScore, 0, 100), summary, findings ?? [], null);
+
+    public static WorkflowAiReviewResult Fail(string reason) => new(false, 0, null, [], reason);
+}
+
+/// <summary>
+/// AI 初審（輔助，非決策）：由具備本地模型的模組實作，WFL 以 Outbox 非同步呼叫並限制逾時；
+/// 未註冊實作、逾時、例外或回報失敗時，流程自動降級（aiStatus=Fallback）並照常進入人工關卡，絕不卡住。
+/// </summary>
+public interface IWorkflowAiReviewer
+{
+    Task<WorkflowAiReviewResult> ReviewAsync(WorkflowAiReviewRequest request, CancellationToken cancellationToken = default);
+}
+
 /// <summary>
 /// 流程引擎抽象（預留替換為 Elsa 等外部引擎）：WFL M1 以自建輕量狀態機實作。
 /// 業務模組不直接依賴此介面，只透過 <see cref="IWorkflowLauncher"/>。

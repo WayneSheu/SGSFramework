@@ -50,16 +50,19 @@ public sealed class WorkflowOutboxDispatcher(
     WFLDbContext db,
     IEnumerable<IWorkflowCompletionHandler> handlers,
     IEnumerable<IWorkflowActionHandler> actionHandlers,
+    IServiceScopeFactory scopeFactory,
     IOptions<WflOptions> options,
     TimeProvider clock,
-    ILogger<WorkflowOutboxDispatcher> logger)
+    ILogger<WorkflowOutboxDispatcher> logger,
+    IWorkflowAiReviewer? aiReviewer = null)
 {
     public async Task<int> DispatchPendingAsync(CancellationToken ct)
     {
         var now = DateTime.UtcNow;
         var batch = await db.OutboxMessages
             .Where(m => m.ProcessedOnUtc == null && !m.IsDead
-                        && (m.Type == WorkflowRuntime.CompletedEventType || m.Type == WorkflowRuntime.ActionEventType)
+                        && (m.Type == WorkflowRuntime.CompletedEventType || m.Type == WorkflowRuntime.ActionEventType
+                            || m.Type == WorkflowRuntime.AiReviewEventType)
                         && (m.ScheduledAtUtc == null || m.ScheduledAtUtc <= now))
             .OrderBy(m => m.OccurredOnUtc)
             .Take(Math.Clamp(options.Value.OutboxBatchSize, 1, 200))
@@ -71,6 +74,12 @@ public sealed class WorkflowOutboxDispatcher(
             if (message.Type == WorkflowRuntime.ActionEventType)
             {
                 await DispatchActionAsync(message, ct).ConfigureAwait(false);
+                continue;
+            }
+
+            if (message.Type == WorkflowRuntime.AiReviewEventType)
+            {
+                await DispatchAiReviewAsync(message, ct).ConfigureAwait(false);
                 continue;
             }
 
@@ -143,6 +152,74 @@ public sealed class WorkflowOutboxDispatcher(
         }
 
         return result;
+    }
+
+    /// <summary>
+    /// 執行 AI 初審：模型呼叫限時且在任何交易之外；逾時、例外、回報失敗或未安裝模型一律降級（不重試模型），
+    /// 只有「續行寫入失敗」才依 Outbox 機制重試，重試用盡後再嘗試一次降級續行，確保流程不會卡在 AI 節點。
+    /// </summary>
+    private async Task DispatchAiReviewAsync(OutboxMessage message, CancellationToken ct)
+    {
+        AiReviewMessage? payload = null;
+        try
+        {
+            payload = JsonSerializer.Deserialize<AiReviewMessage>(message.Content, WorkflowModel.JsonOptions)
+                ?? throw new InvalidOperationException("Outbox 內容無法解析。");
+
+            WorkflowAiReviewResult? result = null;
+            string? fallback = null;
+            if (aiReviewer is null)
+            {
+                fallback = "未安裝 AI 初審模型。";
+            }
+            else
+            {
+                try
+                {
+                    using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+                    cts.CancelAfter(TimeSpan.FromSeconds(payload.TimeoutSeconds));
+                    result = await aiReviewer.ReviewAsync(payload.Request, cts.Token).ConfigureAwait(false);
+                    if (!result.Success) fallback = result.FailureReason ?? "模型未產出可用結果。";
+                }
+                catch (OperationCanceledException) when (!ct.IsCancellationRequested)
+                {
+                    fallback = $"模型在 {payload.TimeoutSeconds} 秒內未回應。";
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogWarning(ex, "[WFL] 流程 {ProcessId} AI 初審呼叫失敗，降級人工。", payload.ProcessId);
+                    fallback = "AI 初審服務發生例外。";
+                }
+            }
+
+            await ResumeAiAsync(payload, result is { Success: true } ? result : null, fallback, ct).ConfigureAwait(false);
+            message.MarkAsProcessed();
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            logger.LogError(ex, "[WFL] 處理 AI 初審訊息 {MessageId} 失敗（第 {Retry} 次）。", message.Id, message.RetryCount + 1);
+            message.MarkAsFailed(ex.Message.Length > 1000 ? ex.Message[..1000] : ex.Message, options.Value.OutboxMaxRetries);
+            if (message.IsDead && payload is not null)
+            {
+                try
+                {
+                    await ResumeAiAsync(payload, null, "重試用盡，降級人工。", ct).ConfigureAwait(false);
+                }
+                catch (Exception inner) when (inner is not OperationCanceledException)
+                {
+                    logger.LogError(inner, "[WFL] 流程 {ProcessId} AI 初審降級續行仍失敗。", payload.ProcessId);
+                }
+            }
+        }
+    }
+
+    /// <summary>以獨立 Scope（獨立 DbContext）續行，錯誤時可安全丟棄變更而不影響本批訊息的追蹤狀態</summary>
+    private async Task ResumeAiAsync(AiReviewMessage payload, WorkflowAiReviewResult? result, string? fallback, CancellationToken ct)
+    {
+        await using var scope = scopeFactory.CreateAsyncScope();
+        var service = scope.ServiceProvider.GetRequiredService<WorkflowAiReviewService>();
+        var error = await service.ResumeAsync(payload.ProcessId, payload.NodeId, result, fallback, ct).ConfigureAwait(false);
+        if (error is not null) throw new InvalidOperationException(error);
     }
 
     /// <summary>執行 Action 節點的業務動作：失敗重試；最終失敗只在時間軸記警示，不影響流程</summary>

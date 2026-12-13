@@ -414,7 +414,7 @@ public sealed class WflM3ServiceTests : IAsyncLifetime
         await DecideAsync("m1", SGS.Modules.WFL.Application.Contracts.DecisionKind.Approve, "初審過");
         await DecideAsync("m2", SGS.Modules.WFL.Application.Contracts.DecisionKind.Reject, "不承接");
 
-        var dispatcher = new WorkflowOutboxDispatcher(Db, [handler], [_action], Microsoft.Extensions.Options.Options.Create(new WflOptions()),
+        var dispatcher = new WorkflowOutboxDispatcher(Db, [handler], [_action], Sp.GetRequiredService<IServiceScopeFactory>(), Microsoft.Extensions.Options.Options.Create(new WflOptions()),
             TimeProvider.System, Microsoft.Extensions.Logging.Abstractions.NullLogger<WorkflowOutboxDispatcher>.Instance);
         await dispatcher.DispatchPendingAsync(default);
 
