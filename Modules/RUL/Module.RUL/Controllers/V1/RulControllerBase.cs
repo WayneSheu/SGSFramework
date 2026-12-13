@@ -10,6 +10,10 @@ public abstract class RulControllerBase : ControllerBase
     protected Guid CurrentUserId =>
         Guid.TryParse(User.FindFirst(ClaimTypes.NameIdentifier)?.Value, out var id) ? id : Guid.Empty;
 
+    /// <summary>目前使用者的 UserId（工作流程起單／抽單用；無法辨識時為 null）</summary>
+    protected string? ActorUserId =>
+        CurrentUserId == Guid.Empty ? null : CurrentUserId.ToString();
+
     protected string Actor =>
         User.Identity?.Name ?? User.FindFirst(ClaimTypes.NameIdentifier)?.Value ?? "未知使用者";
 

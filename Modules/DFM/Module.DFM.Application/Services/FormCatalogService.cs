@@ -9,6 +9,7 @@ using SGS.Modules.DFM.Infrastructure.Entities;
 using SGSFramework.Core.Abstractions.Governance;
 using SGSFramework.Core.Errors;
 using SGSFramework.Core.Results;
+using SGSFramework.Core.Workflows;
 using SGSFramework.DynamicForms;
 using SGSFramework.DynamicForms.Builder;
 using SGSFramework.DynamicForms.Schema;
@@ -37,6 +38,32 @@ public sealed class FormCatalogService(
         services.GetService(typeof(IWorkflowGovernanceSettings)) is IWorkflowGovernanceSettings governance
             ? await governance.IsDfmApprovalRequiredAsync(ct).ConfigureAwait(false)
             : Options.RequireApproval;
+
+    /// <summary>工作流程鍵：表單版本發佈核准（由 SGS.Modules.WFL 內建種子建立）</summary>
+    public const string WorkflowDefinitionKey = "dfm.version.approval";
+
+    /// <summary>工作流程中的來源模組代碼</summary>
+    public const string WorkflowModule = "DFM";
+
+    public static string WorkflowKey(Guid versionId) => versionId.ToString("N");
+
+    /// <summary>
+    /// 版本核准是否改走工作流程：系統配置啟用、工作流模組已安裝、且流程已發佈。
+    /// 任一條件不成立即回到 DFM 內建 Maker-Checker（向下相容）。
+    /// </summary>
+    private async Task<IWorkflowLauncher?> WorkflowLauncherAsync(CancellationToken ct)
+    {
+        if (services.GetService(typeof(IWorkflowGovernanceSettings)) is not IWorkflowGovernanceSettings governance
+            || !await governance.IsDfmWorkflowEnabledAsync(ct).ConfigureAwait(false))
+            return null;
+        if (services.GetService(typeof(IWorkflowLauncher)) is not IWorkflowLauncher launcher || !launcher.IsAvailable) return null;
+        return await launcher.HasPublishedDefinitionAsync(WorkflowDefinitionKey, ct).ConfigureAwait(false) ? launcher : null;
+    }
+
+    /// <summary>版本目前是否有進行中的工作流程（有則不可在 DFM 直接核准 / 駁回）</summary>
+    private async Task<bool> InWorkflowAsync(Guid versionId, CancellationToken ct) =>
+        services.GetService(typeof(IWorkflowLauncher)) is IWorkflowLauncher { IsAvailable: true } launcher
+        && await launcher.GetStateAsync(WorkflowModule, WorkflowKey(versionId), ct).ConfigureAwait(false) == WorkflowProcessState.Running;
 
     // ===================== 表單主檔 =====================
 
@@ -334,7 +361,8 @@ public sealed class FormCatalogService(
         v.UpdatedAtUtc = now;
 
         var published = false;
-        if (!await RequireApprovalAsync(ct).ConfigureAwait(false))
+        var requireApproval = await RequireApprovalAsync(ct).ConfigureAwait(false);
+        if (!requireApproval)
         {
             await PublishAsync(v, def, actor, "未啟用審核，送出即發佈", now, ct).ConfigureAwait(false);
             published = true;
@@ -343,6 +371,43 @@ public sealed class FormCatalogService(
         try { await db.SaveChangesAsync(ct).ConfigureAwait(false); }
         catch (DbUpdateConcurrencyException) { return Result.Failure<FormVersionDto>(DfmErrors.Concurrency); }
         if (published) auditor.Record(DfmAuditActions.VersionAutoPublish, true, actor, "未經審核直接發佈表單 {FormCode} 第 {Version} 版", def.Code, v.VersionNumber);
+
+        if (requireApproval && await WorkflowLauncherAsync(ct).ConfigureAwait(false) is { } launcher)
+        {
+            // 版本先以待審狀態落庫，再起單；起單失敗則退回草稿，避免出現無人可簽的待審版本
+            var started = await launcher.StartAsync(new WorkflowStartRequest
+            {
+                DefinitionKey = WorkflowDefinitionKey,
+                BusinessModule = WorkflowModule,
+                BusinessKey = WorkflowKey(v.Id),
+                Title = $"表單 {def.Code}「{def.Name}」第 {v.VersionNumber} 版發佈核准",
+                InitiatorUserId = actor.UserId,
+                InitiatorName = actor.UserName,
+                BusinessUrl = $"/sgs.modules.dfm/forms/{def.Id}/design",
+                Variables = new Dictionary<string, object?>
+                {
+                    ["businessType"] = "DFM",
+                    ["formCode"] = def.Code,
+                    ["version"] = v.VersionNumber,
+                    ["categoryCode"] = def.CategoryCode
+                }
+            }, ct).ConfigureAwait(false);
+
+            if (!started.Started)
+            {
+                v.Status = FormVersionStatus.Draft;
+                v.SchemaJson = null;
+                v.SchemaHash = null;
+                v.SubmittedBy = null;
+                v.SubmittedById = null;
+                v.SubmittedAtUtc = null;
+                await db.SaveChangesAsync(ct).ConfigureAwait(false);
+                return Result.Failure<FormVersionDto>(Error.Unprocessable("DFM.WORKFLOW_START", $"無法啟動簽核流程：{started.Error}"));
+            }
+
+            auditor.Record(DfmAuditActions.VersionApprove, true, actor, "表單 {FormCode} 第 {Version} 版送審並啟動工作流程 {ProcessId}", def.Code, v.VersionNumber, started.ProcessId);
+        }
+
         return Result.Success(ToDto(v, def));
     }
 
@@ -355,6 +420,10 @@ public sealed class FormCatalogService(
             return Result.Failure<FormVersionDto>(Error.Conflict("DFM.VERSION_STATE", "只有待審核的版本可以撤回。"));
         if (!DfmRules.IsSelfApproval(v.SubmittedById, v.SubmittedBy, actor.UserId, actor.UserName))
             return Result.Failure<FormVersionDto>(DfmErrors.Forbidden("只有送審者可以撤回。"));
+
+        // 走工作流程的版本：一併抽單（結案事件 Withdrawn 由處理器冪等忽略）
+        if (services.GetService(typeof(IWorkflowLauncher)) is IWorkflowLauncher { IsAvailable: true } launcher)
+            await launcher.WithdrawAsync(WorkflowModule, WorkflowKey(v.Id), actor.UserId, "送審者撤回表單版本", ct).ConfigureAwait(false);
 
         v.Status = FormVersionStatus.Draft;
         v.SchemaJson = null;
@@ -373,6 +442,8 @@ public sealed class FormCatalogService(
         if (v is null) return Result.Failure<FormVersionDto>(DfmErrors.VersionNotFound);
         if (v.Status != FormVersionStatus.PendingApproval)
             return Result.Failure<FormVersionDto>(Error.Conflict("DFM.VERSION_STATE", "只有待審核的版本可以核准。"));
+        if (await InWorkflowAsync(v.Id, ct).ConfigureAwait(false))
+            return Result.Failure<FormVersionDto>(Error.Conflict("DFM.IN_WORKFLOW", "此版本正在工作流程簽核中，請至「我的待辦」簽核。"));
         if (await RequireApprovalAsync(ct).ConfigureAwait(false) && DfmRules.IsSelfApproval(v.SubmittedById, v.SubmittedBy, actor.UserId, actor.UserName))
         {
             auditor.Record(DfmAuditActions.VersionApprove, false, actor, "嘗試核准自己送審的版本 {VersionId}（職責分離拒絕）", v.Id);
@@ -395,6 +466,8 @@ public sealed class FormCatalogService(
         if (v is null) return Result.Failure<FormVersionDto>(DfmErrors.VersionNotFound);
         if (v.Status != FormVersionStatus.PendingApproval)
             return Result.Failure<FormVersionDto>(Error.Conflict("DFM.VERSION_STATE", "只有待審核的版本可以駁回。"));
+        if (await InWorkflowAsync(v.Id, ct).ConfigureAwait(false))
+            return Result.Failure<FormVersionDto>(Error.Conflict("DFM.IN_WORKFLOW", "此版本正在工作流程簽核中，請至「我的待辦」簽核。"));
         if (await RequireApprovalAsync(ct).ConfigureAwait(false) && DfmRules.IsSelfApproval(v.SubmittedById, v.SubmittedBy, actor.UserId, actor.UserName))
         {
             auditor.Record(DfmAuditActions.VersionReject, false, actor, "嘗試駁回自己送審的版本 {VersionId}（職責分離拒絕）", v.Id);
@@ -432,6 +505,53 @@ public sealed class FormCatalogService(
         if (def.LatestVersionNumber == v.VersionNumber) def.LatestVersionNumber -= 1;
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
         return Result.Success(true);
+    }
+
+    /// <summary>
+    /// 工作流程結案回呼（冪等）：核准 → 發佈（舊版封存）；駁回 → 已駁回；抽單 → 回到草稿。
+    /// 版本已不在待審狀態（例如重送或已處理）時不做任何事。
+    /// </summary>
+    public async Task ApplyWorkflowOutcomeAsync(WorkflowCompletedEvent completed, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(completed);
+        if (!Guid.TryParseExact(completed.BusinessKey, "N", out var versionId)) return;
+
+        var v = await db.FormVersions.FirstOrDefaultAsync(x => x.Id == versionId, ct).ConfigureAwait(false);
+        if (v is null || v.Status != FormVersionStatus.PendingApproval) return;
+        // 同一版本已重新送審且有新的進行中流程：此為舊流程的過期事件，忽略
+        if (await InWorkflowAsync(versionId, ct).ConfigureAwait(false)) return;
+        var def = await db.FormDefinitions.FirstAsync(f => f.Id == v.FormDefinitionId, ct).ConfigureAwait(false);
+
+        var actor = new DfmActor(completed.DecidedByUserId ?? "WORKFLOW", completed.DecidedByName ?? "工作流程", new HashSet<string>());
+        var now = clock.GetUtcNow();
+        switch (completed.Outcome)
+        {
+            case WorkflowOutcome.Approved:
+                await PublishAsync(v, def, actor, completed.FinalComment, now, ct).ConfigureAwait(false);
+                break;
+            case WorkflowOutcome.Rejected:
+                v.Status = FormVersionStatus.Rejected;
+                v.ReviewedBy = actor.UserName;
+                v.ReviewedById = actor.UserId;
+                v.ReviewedAtUtc = now;
+                v.ReviewComment = string.IsNullOrWhiteSpace(completed.FinalComment) ? "工作流程駁回" : completed.FinalComment.Trim();
+                v.SchemaJson = null;
+                v.SchemaHash = null;
+                v.UpdatedBy = actor.UserName;
+                v.UpdatedAtUtc = now;
+                break;
+            default:
+                v.Status = FormVersionStatus.Draft;
+                v.SchemaJson = null;
+                v.SchemaHash = null;
+                v.UpdatedBy = actor.UserName;
+                v.UpdatedAtUtc = now;
+                break;
+        }
+
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+        auditor.Record(completed.Outcome == WorkflowOutcome.Rejected ? DfmAuditActions.VersionReject : DfmAuditActions.VersionApprove, true, actor,
+            "工作流程 {ProcessId} 結案（{Outcome}）：表單 {FormCode} 第 {Version} 版", completed.ProcessId, completed.Outcome, def.Code, v.VersionNumber);
     }
 
     private async Task PublishAsync(FormVersion v, FormDefinition def, DfmActor actor, string? comment, DateTimeOffset now, CancellationToken ct)

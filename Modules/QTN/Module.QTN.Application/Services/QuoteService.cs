@@ -17,7 +17,8 @@ public sealed partial class QuoteService(
     QtnAccess access,
     QtnMailNotifier notifier,
     IQuoteContractIntegration contracts,
-    TimeProvider clock)
+    TimeProvider clock,
+    IServiceProvider? services = null)
 {
     private const int MaxPageSize = 200;
     private const int MaxWbsItems = 500;
@@ -749,13 +750,14 @@ public sealed partial class QuoteService(
         var isSales = QtnAccess.Has(o, caller.UserId, OpportunityRole.Sales);
         var isMember = o.Members.Any(m => m.UserId == caller.UserId);
         var editable = QuoteWorkflow.IsEditable(q.Status, q.IsLocked);
+        var inWorkflow = q.Status == QuoteStatus.PendingApproval && await InWorkflowAsync(q, ct).ConfigureAwait(false);
 
         var actions = new QuoteActionsDto(
             CanEditEstimate(q, caller),
             CanEditPrice(q, caller),
             editable && caller.CanEditEstimate && QtnAccess.Has(o, caller.UserId, OpportunityRole.TechLead) && q.WbsItems.Count > 0,
             editable && isSales && caller.CanEditPrice && a.SeesPrice() && q.TechReviewedAt is not null,
-            decide.CanDecide, decide.Role, decide.Blocked,
+            decide.CanDecide && !inWorkflow, decide.Role, decide.Blocked,
             QuoteWorkflow.CanRevise(q.Status) && !siblingsOpen && QtnAccess.Has(o, caller.UserId, OpportunityRole.Sales, OpportunityRole.TechLead, OpportunityRole.Pm),
             q.Status == QuoteStatus.Approved && isSales,
             isSales && (QuoteWorkflow.CanMarkWon(q.Status, q.ValidUntil, today).IsOk || QuoteWorkflow.CanMarkLost(q.Status).IsOk),
@@ -784,7 +786,7 @@ public sealed partial class QuoteService(
                 s.Cycle, s.Seq, s.Role, MarginLightPolicy.RoleName(s.Role), s.State, s.DecidedBy, s.DecidedByName, s.DecidedAt, s.Comment)).ToList(),
             logs.Select(l => new QuoteLogDto(l.Action, l.Role, l.Cycle, l.ActorName, l.IpAddress, l.At, l.Message)).ToList(),
             q.Attachments.Where(x => !x.IsDeleted).OrderByDescending(x => x.CreatedAtUtc).Select(QuoteAttachmentService.ToDto).ToList(),
-            a, actions, RowVersions.Format(q.RowVersion));
+            a, actions, RowVersions.Format(q.RowVersion), inWorkflow);
     }
 
     private static decimal PeriodPrice(QuoteVersion q, int periods) =>

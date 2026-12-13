@@ -5,7 +5,9 @@ using SGS.Modules.RUL.Application.Contracts;
 using SGS.Modules.RUL.Application.Rules;
 using SGS.Modules.RUL.Infrastructure.Dbcontexts;
 using SGS.Modules.RUL.Infrastructure.Entities;
+using SGSFramework.Core.Abstractions.Governance;
 using SGSFramework.Core.Rules;
+using SGSFramework.Core.Workflows;
 
 namespace SGS.Modules.RUL.Application.Services;
 
@@ -16,8 +18,35 @@ public sealed class RuleAdminService(
     IRuleTargetCatalog catalog,
     IRuleTester tester,
     RuleSnapshotProvider snapshots,
-    TimeProvider clock)
+    TimeProvider clock,
+    IServiceProvider? services = null)
 {
+    /// <summary>工作流程鍵：規則變更核准（由 SGS.Modules.WFL 內建種子建立）</summary>
+    public const string WorkflowDefinitionKey = "rul.change.approval";
+
+    /// <summary>工作流程中的來源模組代碼</summary>
+    public const string WorkflowModule = "RUL";
+
+    /// <summary>
+    /// 變更核准是否改走工作流程：系統配置啟用、工作流模組已安裝、且流程已發佈；任一不成立即回到內建 Maker-Checker。
+    /// </summary>
+    private async Task<IWorkflowLauncher?> WorkflowLauncherAsync(CancellationToken ct)
+    {
+        if (services?.GetService(typeof(IWorkflowGovernanceSettings)) is not IWorkflowGovernanceSettings governance
+            || !await governance.IsWorkflowEnabledAsync(WorkflowModuleKeys.Rul, ct).ConfigureAwait(false))
+            return null;
+        if (services.GetService(typeof(IWorkflowLauncher)) is not IWorkflowLauncher launcher || !launcher.IsAvailable) return null;
+        return await launcher.HasPublishedDefinitionAsync(WorkflowDefinitionKey, ct).ConfigureAwait(false) ? launcher : null;
+    }
+
+    private IWorkflowLauncher? InstalledLauncher() =>
+        services?.GetService(typeof(IWorkflowLauncher)) is IWorkflowLauncher { IsAvailable: true } l ? l : null;
+
+    /// <summary>變更申請目前是否有進行中的工作流程（有則不可在 RUL 直接核准 / 駁回）</summary>
+    private async Task<bool> InWorkflowAsync(long changeId, CancellationToken ct) =>
+        InstalledLauncher() is { } launcher
+        && await launcher.GetStateAsync(WorkflowModule, changeId.ToString(), ct).ConfigureAwait(false) == WorkflowProcessState.Running;
+
     internal static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web)
     {
         Converters = { new JsonStringEnumConverter() }
@@ -59,7 +88,16 @@ public sealed class RuleAdminService(
         var total = await q.CountAsync(ct).ConfigureAwait(false);
         var (page, size) = Clamp(req.Page, req.PageSize);
         var rows = await q.OrderByDescending(c => c.Id).Skip((page - 1) * size).Take(size).ToListAsync(ct).ConfigureAwait(false);
-        return new PagedList<ChangeDto>(rows.Select(ToDto).ToList(), total);
+        var items = new List<ChangeDto>(rows.Count);
+        var launcher = InstalledLauncher();
+        foreach (var row in rows)
+        {
+            var inWorkflow = launcher is not null && row.Status == RuleChangeStatus.Pending
+                && await launcher.GetStateAsync(WorkflowModule, row.Id.ToString(), ct).ConfigureAwait(false) == WorkflowProcessState.Running;
+            items.Add(ToDto(row) with { InWorkflow = inWorkflow });
+        }
+
+        return new PagedList<ChangeDto>(items, total);
     }
 
     public async Task<IReadOnlyList<RuleVersionDto>> GetVersionsAsync(long ruleId, CancellationToken ct)
@@ -93,7 +131,8 @@ public sealed class RuleAdminService(
 
     // ── 變更申請（Maker） ─────────────────────────────────
 
-    public async Task<RulResult<ChangeDto>> SubmitChangeAsync(string actor, SubmitChangeRequest req, CancellationToken ct)
+    /// <param name="actorUserId">申請人 UserId（走工作流程起單用；未提供時一律使用內建審批）</param>
+    public async Task<RulResult<ChangeDto>> SubmitChangeAsync(string actor, SubmitChangeRequest req, CancellationToken ct, string? actorUserId = null)
     {
         if (string.IsNullOrWhiteSpace(req.Reason) || req.Reason.Length > 500)
             return Fail<ChangeDto>("申請理由必填且不可超過 500 字。");
@@ -107,11 +146,13 @@ public sealed class RuleAdminService(
         }
         else proposed = null;
 
+        string? ruleName = proposed?.Name;
         if (req.ChangeType != RuleChangeType.Create)
         {
             if (req.RuleId is null) return Fail<ChangeDto>("缺少規則 Id。");
             var rule = await db.Rules.AsNoTracking().FirstOrDefaultAsync(r => r.Id == req.RuleId, ct).ConfigureAwait(false);
             if (rule is null) return RulResult<ChangeDto>.Failure(RulError.NotFound("規則不存在。"));
+            ruleName ??= rule.Name;
             if (req.ChangeType == RuleChangeType.Disable && rule.Status == RuleStatus.Disabled) return Fail<ChangeDto>("規則已停用。");
             if (req.ChangeType == RuleChangeType.Enable && rule.Status == RuleStatus.Active) return Fail<ChangeDto>("規則已啟用。");
             if (await db.ChangeRequests.AnyAsync(c => c.RuleId == req.RuleId && c.Status == RuleChangeStatus.Pending, ct).ConfigureAwait(false))
@@ -131,10 +172,50 @@ public sealed class RuleAdminService(
         };
         db.ChangeRequests.Add(entity);
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
+
+        if (!string.IsNullOrWhiteSpace(actorUserId) && await WorkflowLauncherAsync(ct).ConfigureAwait(false) is { } launcher)
+        {
+            // 變更申請先落庫取得 Id 再起單；起單失敗則移除申請，避免出現無人可簽的待審申請
+            var started = await launcher.StartAsync(new WorkflowStartRequest
+            {
+                DefinitionKey = WorkflowDefinitionKey,
+                BusinessModule = WorkflowModule,
+                BusinessKey = entity.Id.ToString(),
+                Title = $"規則變更（{ChangeTypeText(req.ChangeType)}）：{ruleName}",
+                InitiatorUserId = actorUserId,
+                InitiatorName = actor,
+                BusinessUrl = "/sgs.modules.rul/changes",
+                Variables = new Dictionary<string, object?>
+                {
+                    ["businessType"] = "RUL",
+                    ["changeType"] = req.ChangeType.ToString(),
+                    ["ruleName"] = ruleName
+                }
+            }, ct).ConfigureAwait(false);
+
+            if (!started.Started)
+            {
+                db.ChangeRequests.Remove(entity);
+                await db.SaveChangesAsync(ct).ConfigureAwait(false);
+                return RulResult<ChangeDto>.Failure(RulError.Validation($"無法啟動簽核流程：{started.Error}"));
+            }
+
+            return RulResult<ChangeDto>.Success(ToDto(entity) with { InWorkflow = true });
+        }
+
         return RulResult<ChangeDto>.Success(ToDto(entity));
     }
 
-    public async Task<RulResult<ChangeDto>> RollbackAsync(string actor, RollbackRequest req, CancellationToken ct)
+    private static string ChangeTypeText(RuleChangeType t) => t switch
+    {
+        RuleChangeType.Create => "新增",
+        RuleChangeType.Update => "修改",
+        RuleChangeType.Disable => "停用",
+        RuleChangeType.Enable => "啟用",
+        _ => t.ToString()
+    };
+
+    public async Task<RulResult<ChangeDto>> RollbackAsync(string actor, RollbackRequest req, CancellationToken ct, string? actorUserId = null)
     {
         var v = await db.Versions.AsNoTracking().FirstOrDefaultAsync(x => x.RuleId == req.RuleId && x.Version == req.Version, ct).ConfigureAwait(false);
         if (v is null) return RulResult<ChangeDto>.Failure(RulError.NotFound("指定版本不存在。"));
@@ -144,16 +225,20 @@ public sealed class RuleAdminService(
             ChangeType = RuleChangeType.Update,
             Proposed = Deserialize(v.SnapshotJson),
             Reason = $"回滾至 v{req.Version}：{req.Reason}"
-        }, ct).ConfigureAwait(false);
+        }, ct, actorUserId).ConfigureAwait(false);
     }
 
-    public async Task<RulResult<bool>> CancelAsync(string actor, long id, CancellationToken ct)
+    public async Task<RulResult<bool>> CancelAsync(string actor, long id, CancellationToken ct, string? actorUserId = null)
     {
         var c = await db.ChangeRequests.FirstOrDefaultAsync(x => x.Id == id, ct).ConfigureAwait(false);
         if (c is null) return RulResult<bool>.Failure(RulError.NotFound("變更申請不存在。"));
         if (c.Status != RuleChangeStatus.Pending) return RulResult<bool>.Failure(RulError.Conflict("RUL.NOT_PENDING", "只有待審批的申請可以撤回。"));
         if (!string.Equals(c.RequestedBy, actor, StringComparison.OrdinalIgnoreCase))
             return RulResult<bool>.Failure(RulError.Forbidden("只有申請者可以撤回。"));
+        // 走工作流程的申請：一併抽單（結案事件 Withdrawn 由處理器冪等忽略）
+        if (InstalledLauncher() is { } launcher)
+            await launcher.WithdrawAsync(WorkflowModule, c.Id.ToString(), actorUserId ?? actor, "申請者撤回規則變更", ct).ConfigureAwait(false);
+
         c.Status = RuleChangeStatus.Cancelled;
         c.UpdatedBy = actor;
         c.UpdatedAtUtc = clock.GetUtcNow();
@@ -163,12 +248,21 @@ public sealed class RuleAdminService(
 
     // ── 審核（Checker） ─────────────────────────────────
 
-    public async Task<RulResult<ChangeDto>> ApproveAsync(string actor, long id, ReviewRequest req, CancellationToken ct)
+    public Task<RulResult<ChangeDto>> ApproveAsync(string actor, long id, ReviewRequest req, CancellationToken ct) =>
+        ApproveCoreAsync(actor, id, req, viaWorkflow: false, ct);
+
+    /// <summary>工作流程核准回呼：簽核人已由工作流程依職責分離篩選，不再比對申請者；其餘驗證與生效邏輯與內建核准完全相同。</summary>
+    internal Task<RulResult<ChangeDto>> ApproveViaWorkflowAsync(string decidedBy, long id, string? comment, CancellationToken ct) =>
+        ApproveCoreAsync(decidedBy, id, new ReviewRequest(comment), viaWorkflow: true, ct);
+
+    private async Task<RulResult<ChangeDto>> ApproveCoreAsync(string actor, long id, ReviewRequest req, bool viaWorkflow, CancellationToken ct)
     {
         var c = await db.ChangeRequests.FirstOrDefaultAsync(x => x.Id == id, ct).ConfigureAwait(false);
         if (c is null) return RulResult<ChangeDto>.Failure(RulError.NotFound("變更申請不存在。"));
         if (c.Status != RuleChangeStatus.Pending) return RulResult<ChangeDto>.Failure(RulError.Conflict("RUL.NOT_PENDING", "此申請已處理。"));
-        if (RuleApprovalRules.IsSelfApproval(c.RequestedBy, actor))
+        if (!viaWorkflow && await InWorkflowAsync(id, ct).ConfigureAwait(false))
+            return RulResult<ChangeDto>.Failure(RulError.Conflict("RUL.IN_WORKFLOW", "此申請由工作流程簽核中，請至「我的待辦」處理。"));
+        if (!viaWorkflow && RuleApprovalRules.IsSelfApproval(c.RequestedBy, actor))
             return RulResult<ChangeDto>.Failure(RulError.Forbidden("申請者不可審核自己的變更（職責分離）。", "RUL.SELF_APPROVAL"));
 
         var now = clock.GetUtcNow();
@@ -228,12 +322,21 @@ public sealed class RuleAdminService(
         return RulResult<ChangeDto>.Success(ToDto(c));
     }
 
-    public async Task<RulResult<ChangeDto>> RejectAsync(string actor, long id, ReviewRequest req, CancellationToken ct)
+    public Task<RulResult<ChangeDto>> RejectAsync(string actor, long id, ReviewRequest req, CancellationToken ct) =>
+        RejectCoreAsync(actor, id, req, viaWorkflow: false, ct);
+
+    /// <summary>工作流程駁回回呼：未填意見時補上固定說明（內建駁回必填理由，工作流程的駁回意見為選填）。</summary>
+    internal Task<RulResult<ChangeDto>> RejectViaWorkflowAsync(string decidedBy, long id, string? comment, CancellationToken ct) =>
+        RejectCoreAsync(decidedBy, id, new ReviewRequest(string.IsNullOrWhiteSpace(comment) ? "工作流程駁回" : comment), viaWorkflow: true, ct);
+
+    private async Task<RulResult<ChangeDto>> RejectCoreAsync(string actor, long id, ReviewRequest req, bool viaWorkflow, CancellationToken ct)
     {
         var c = await db.ChangeRequests.FirstOrDefaultAsync(x => x.Id == id, ct).ConfigureAwait(false);
         if (c is null) return RulResult<ChangeDto>.Failure(RulError.NotFound("變更申請不存在。"));
         if (c.Status != RuleChangeStatus.Pending) return RulResult<ChangeDto>.Failure(RulError.Conflict("RUL.NOT_PENDING", "此申請已處理。"));
-        if (RuleApprovalRules.IsSelfApproval(c.RequestedBy, actor))
+        if (!viaWorkflow && await InWorkflowAsync(id, ct).ConfigureAwait(false))
+            return RulResult<ChangeDto>.Failure(RulError.Conflict("RUL.IN_WORKFLOW", "此申請由工作流程簽核中，請至「我的待辦」處理。"));
+        if (!viaWorkflow && RuleApprovalRules.IsSelfApproval(c.RequestedBy, actor))
             return RulResult<ChangeDto>.Failure(RulError.Forbidden("申請者不可審核自己的變更（職責分離）；如需取消請撤回。", "RUL.SELF_APPROVAL"));
         if (string.IsNullOrWhiteSpace(req?.Comment)) return Fail<ChangeDto>("駁回必須填寫理由。");
 

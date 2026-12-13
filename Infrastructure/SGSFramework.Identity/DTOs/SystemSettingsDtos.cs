@@ -83,6 +83,21 @@ namespace SGSFramework.Identity.DTOs
         /// <summary>動態表單版本發佈是否須經他人核准（停用時送審即發佈）</summary>
         public bool DfmApprovalRequired { get; set; } = true;
 
+        /// <summary>動態表單版本核准改走工作流程引擎（需安裝 SGS.Modules.WFL 並發佈 dfm.version.approval 流程）</summary>
+        public bool DfmUseWorkflow { get; set; }
+
+        /// <summary>規則變更（RUL）核准改走工作流程引擎</summary>
+        public bool RulUseWorkflow { get; set; }
+
+        /// <summary>PMS 合約核決改走工作流程引擎</summary>
+        public bool PmsContractUseWorkflow { get; set; }
+
+        /// <summary>PMS 變更單（CR）內部簽核改走工作流程引擎</summary>
+        public bool PmsCrUseWorkflow { get; set; }
+
+        /// <summary>QTN 報價審批改走工作流程引擎</summary>
+        public bool QtnUseWorkflow { get; set; }
+
         public DateTimeOffset? UpdatedAt { get; set; }
 
         public string? UpdatedBy { get; set; }

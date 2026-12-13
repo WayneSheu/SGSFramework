@@ -90,7 +90,8 @@ public sealed record ContractDto(
     IReadOnlyList<ContractDeliverableItemDto> DeliverableItems, IReadOnlyList<ContractSlaLevelDto> SlaLevels,
     IReadOnlyList<ContractProjectDto> Projects, IReadOnlyList<ContractAttachmentDto> Attachments, IReadOnlyList<ContractEventDto> Events,
     ContractActionsDto Actions, string CreatedBy, DateTimeOffset CreatedAtUtc, string RowVersion,
-    IReadOnlyList<ContractComplianceItemDto>? ComplianceItems = null);
+    IReadOnlyList<ContractComplianceItemDto>? ComplianceItems = null,
+    bool InWorkflow = false);
 
 public sealed record CreateContractRequest(ContractTermsDto Terms);
 

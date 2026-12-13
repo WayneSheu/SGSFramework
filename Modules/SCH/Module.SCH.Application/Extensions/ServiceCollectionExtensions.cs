@@ -121,6 +121,13 @@ public static class ServiceCollectionExtensions
             services.AddRecurringJob<DfmOrphanUploadPurgeJob>(DfmOrphanUploadPurgeJob.JobId, "DFM 未連結上傳清除", "50 3 * * *");
         }
 
+        // WFL 簽核逾期巡檢（端點由 SGS.Modules.WFL 外掛提供）：僅於 Wfl:SlaPatrolEnabled 時註冊，每 15 分鐘（排程管理頁可調整）。
+        // 排程帳號須在系統帳號管理授與 scope：wfl.sla.patrol
+        if (configuration.GetValue<bool>("Wfl:SlaPatrolEnabled"))
+        {
+            services.AddRecurringJob<WflSlaPatrolJob>(WflSlaPatrolJob.JobId, "WFL 簽核逾期巡檢", "*/15 * * * *");
+        }
+
         // HLT 健康探針定期執行（端點由 SGS.Modules.HLT 外掛提供）：僅於 HealthMonitor:Enabled 時註冊，每 5 分鐘（排程管理頁可調整，下限 5 分鐘）
         if (configuration.GetValue<bool>("HealthMonitor:Enabled"))
         {

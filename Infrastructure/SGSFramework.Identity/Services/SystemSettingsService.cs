@@ -3,6 +3,7 @@ using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
 using SGSFramework.AuthTokenBucket.Services;
 using SGSFramework.Core.Abstractions.Entities.SystemSettings;
+using SGSFramework.Core.Abstractions.Governance;
 using SGSFramework.Core.Abstractions.Identities;
 using SGSFramework.Identity.Abstractions;
 using SGSFramework.Identity.DTOs;
@@ -105,6 +106,11 @@ namespace SGSFramework.Identity.Services
                     ContractSeparationRequired = await _workflowGovernance.IsContractSeparationRequiredAsync(cancellationToken),
                     CrDualSignoffRequired = await _workflowGovernance.IsCrDualSignoffRequiredAsync(cancellationToken),
                     DfmApprovalRequired = await _workflowGovernance.IsDfmApprovalRequiredAsync(cancellationToken),
+                    DfmUseWorkflow = await _workflowGovernance.IsDfmWorkflowEnabledAsync(cancellationToken),
+                    RulUseWorkflow = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.Rul, cancellationToken),
+                    PmsContractUseWorkflow = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.PmsContract, cancellationToken),
+                    PmsCrUseWorkflow = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.PmsCr, cancellationToken),
+                    QtnUseWorkflow = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.Qtn, cancellationToken),
                     UpdatedAt = workflowRow?.UpdatedAt,
                     UpdatedBy = workflowRow?.UpdatedByName
                 };
@@ -112,7 +118,8 @@ namespace SGSFramework.Identity.Services
                 {
                     ContractSeparationRequired = _workflowGovernance.DefaultContractSeparationRequired,
                     CrDualSignoffRequired = _workflowGovernance.DefaultCrDualSignoffRequired,
-                    DfmApprovalRequired = _workflowGovernance.DefaultDfmApprovalRequired
+                    DfmApprovalRequired = _workflowGovernance.DefaultDfmApprovalRequired,
+                    DfmUseWorkflow = _workflowGovernance.DefaultDfmWorkflowEnabled
                 };
             }
 
@@ -208,7 +215,33 @@ namespace SGSFramework.Identity.Services
             var previousSeparation = await _workflowGovernance.IsContractSeparationRequiredAsync(cancellationToken);
             var previousDual = await _workflowGovernance.IsCrDualSignoffRequiredAsync(cancellationToken);
             var previousDfm = await _workflowGovernance.IsDfmApprovalRequiredAsync(cancellationToken);
+            var previousDfmWorkflow = await _workflowGovernance.IsDfmWorkflowEnabledAsync(cancellationToken);
+            var previousModules = new Dictionary<string, bool>
+            {
+                [WorkflowModuleKeys.Rul] = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.Rul, cancellationToken),
+                [WorkflowModuleKeys.PmsContract] = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.PmsContract, cancellationToken),
+                [WorkflowModuleKeys.PmsCr] = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.PmsCr, cancellationToken),
+                [WorkflowModuleKeys.Qtn] = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.Qtn, cancellationToken)
+            };
+            var nextModules = new Dictionary<string, bool>
+            {
+                [WorkflowModuleKeys.Rul] = settings.RulUseWorkflow,
+                [WorkflowModuleKeys.PmsContract] = settings.PmsContractUseWorkflow,
+                [WorkflowModuleKeys.PmsCr] = settings.PmsCrUseWorkflow,
+                [WorkflowModuleKeys.Qtn] = settings.QtnUseWorkflow
+            };
+            var moduleLabels = new Dictionary<string, string>
+            {
+                [WorkflowModuleKeys.Rul] = "規則變更核准", [WorkflowModuleKeys.PmsContract] = "PMS 合約核決",
+                [WorkflowModuleKeys.PmsCr] = "PMS 變更單內部簽核", [WorkflowModuleKeys.Qtn] = "QTN 報價審批"
+            };
             var changes = new List<string>();
+
+            foreach (var (key, label) in moduleLabels)
+            {
+                if (previousModules[key] != nextModules[key])
+                    changes.Add($"{label}走工作流程：{Format(previousModules[key])} → {Format(nextModules[key])}（僅影響之後的送審，在途單據依原方式完成）");
+            }
 
             if (previousSeparation != settings.ContractSeparationRequired)
             {
@@ -237,10 +270,17 @@ namespace SGSFramework.Identity.Services
                 }
             }
 
+            if (previousDfmWorkflow != settings.DfmUseWorkflow)
+            {
+                changes.Add($"動態表單核准走工作流程：{Format(previousDfmWorkflow)} → {Format(settings.DfmUseWorkflow)}（僅影響之後的送審，在途版本依原方式完成）");
+            }
+
             // 與 appsettings 預設相同時不保留自訂設定，讓 appsettings 持續作為預設來源
             var isDefault = settings.ContractSeparationRequired == _workflowGovernance.DefaultContractSeparationRequired &&
                             settings.CrDualSignoffRequired == _workflowGovernance.DefaultCrDualSignoffRequired &&
-                            settings.DfmApprovalRequired == _workflowGovernance.DefaultDfmApprovalRequired;
+                            settings.DfmApprovalRequired == _workflowGovernance.DefaultDfmApprovalRequired &&
+                            settings.DfmUseWorkflow == _workflowGovernance.DefaultDfmWorkflowEnabled &&
+                            nextModules.Values.All(v => !v);
             var hasRow = await FindAsync(SystemSettingKeys.WorkflowGovernance, tracking: false, cancellationToken) is not null;
 
             if (changes.Count == 0)
@@ -256,7 +296,8 @@ namespace SGSFramework.Identity.Services
                 if (isDefault) changes.Add("已恢復為 appsettings 預設值");
 
                 await SaveAsync(SystemSettingKeys.WorkflowGovernance,
-                    isDefault ? null : new SGSFramework.Core.Abstractions.Governance.WorkflowGovernanceSettingValue(settings.ContractSeparationRequired, settings.CrDualSignoffRequired, settings.DfmApprovalRequired),
+                    isDefault ? null : new SGSFramework.Core.Abstractions.Governance.WorkflowGovernanceSettingValue(settings.ContractSeparationRequired, settings.CrDualSignoffRequired, settings.DfmApprovalRequired, settings.DfmUseWorkflow,
+                        nextModules.Where(m => m.Value).ToDictionary(m => m.Key, m => m.Value)),
                     changes, clientIp, cancellationToken);
 
                 _logger.LogInformation("專案 / 合約審批設定已更新並立即生效：{Changes}", string.Join("；", changes));
@@ -269,6 +310,11 @@ namespace SGSFramework.Identity.Services
                 ContractSeparationRequired = settings.ContractSeparationRequired,
                 CrDualSignoffRequired = settings.CrDualSignoffRequired,
                 DfmApprovalRequired = settings.DfmApprovalRequired,
+                DfmUseWorkflow = settings.DfmUseWorkflow,
+                RulUseWorkflow = settings.RulUseWorkflow,
+                PmsContractUseWorkflow = settings.PmsContractUseWorkflow,
+                PmsCrUseWorkflow = settings.PmsCrUseWorkflow,
+                QtnUseWorkflow = settings.QtnUseWorkflow,
                 UpdatedAt = row?.UpdatedAt,
                 UpdatedBy = row?.UpdatedByName
             };

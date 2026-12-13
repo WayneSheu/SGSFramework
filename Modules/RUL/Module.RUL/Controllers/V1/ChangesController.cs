@@ -32,7 +32,7 @@ public sealed class ChangesController(RuleAdminService rules) : RulControllerBas
     [RequiresPermission("RUL.RULE.MANAGE", "維護動態規則", ActionCategory.Administrative)]
     [ProducesResponseType(typeof(ChangeDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<ChangeDto>> Submit([FromBody] SubmitChangeRequest request, CancellationToken ct = default) =>
-        FromResult(await rules.SubmitChangeAsync(Actor, request, ct).ConfigureAwait(false));
+        FromResult(await rules.SubmitChangeAsync(Actor, request, ct, ActorUserId).ConfigureAwait(false));
 
     /// <summary>以歷史版本內容提出回滾申請</summary>
     [HttpPost("rollback")]
@@ -40,7 +40,7 @@ public sealed class ChangesController(RuleAdminService rules) : RulControllerBas
     [RequiresPermission("RUL.RULE.MANAGE", "維護動態規則", ActionCategory.Administrative)]
     [ProducesResponseType(typeof(ChangeDto), StatusCodes.Status200OK)]
     public async Task<ActionResult<ChangeDto>> Rollback([FromBody] RollbackRequest request, CancellationToken ct = default) =>
-        FromResult(await rules.RollbackAsync(Actor, request, ct).ConfigureAwait(false));
+        FromResult(await rules.RollbackAsync(Actor, request, ct, ActorUserId).ConfigureAwait(false));
 
     /// <summary>撤回自己的待審申請</summary>
     [HttpPost("{id:long}/cancel")]
@@ -48,7 +48,7 @@ public sealed class ChangesController(RuleAdminService rules) : RulControllerBas
     [RequiresPermission("RUL.RULE.MANAGE", "維護動態規則", ActionCategory.Administrative)]
     [ProducesResponseType(StatusCodes.Status204NoContent)]
     public async Task<ActionResult> Cancel(long id, CancellationToken ct = default) =>
-        NoContentFrom(await rules.CancelAsync(Actor, id, ct).ConfigureAwait(false));
+        NoContentFrom(await rules.CancelAsync(Actor, id, ct, ActorUserId).ConfigureAwait(false));
 
     /// <summary>核准（規則立即生效）</summary>
     [HttpPost("{id:long}/approve")]

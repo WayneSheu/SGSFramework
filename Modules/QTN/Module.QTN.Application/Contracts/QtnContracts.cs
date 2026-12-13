@@ -227,7 +227,8 @@ public sealed record QuoteDto(
     DateTimeOffset? ApprovedAt, string? OutcomeNote, Guid? PmsContractId, string? PmsContractNo, string? Notes,
     IReadOnlyList<WbsItemDto> Wbs, IReadOnlyList<ExpenseDto> Expenses, IReadOnlyList<MilestoneDto> Milestones, IReadOnlyList<ClauseDto> Clauses,
     IReadOnlyList<SlaLevelDto> SlaLevels, QuoteEvaluationDto Evaluation, IReadOnlyList<ApprovalStepDto> ApprovalSteps, IReadOnlyList<QuoteLogDto> Logs,
-    IReadOnlyList<QuoteAttachmentDto> Attachments, QuoteFieldAccess Access, QuoteActionsDto Actions, string RowVersion);
+    IReadOnlyList<QuoteAttachmentDto> Attachments, QuoteFieldAccess Access, QuoteActionsDto Actions, string RowVersion,
+    bool InWorkflow = false);
 
 // ----- 報價編修（草稿；一次儲存，null 區段＝不變） -----
 

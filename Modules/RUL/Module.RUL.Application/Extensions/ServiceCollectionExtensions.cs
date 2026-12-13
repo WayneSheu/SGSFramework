@@ -23,6 +23,7 @@ public static class ServiceCollectionExtensions
         services.Replace(ServiceDescriptor.Singleton<IRuleSnapshotProvider>(sp => sp.GetRequiredService<RuleSnapshotProvider>()));
         services.AddScoped<RuleAdminService>();
         services.AddScoped<RuleTestService>();
+        services.AddScoped<SGSFramework.Core.Workflows.IWorkflowCompletionHandler, RulWorkflowCompletionHandler>();
         return services;
     }
 }

@@ -88,6 +88,9 @@ namespace SGSFramework.Core.Extensions
             // 使用者通知：SGS.Modules.NTF 外掛載入時以 AddScoped 覆蓋；未安裝時不發送（業務流程照常）
             builder.Services.TryAddScoped<SGSFramework.Core.UserNotifications.IUserNotificationPublisher, SGSFramework.Core.UserNotifications.NullUserNotificationPublisher>();
 
+            // 工作流程起單：SGS.Modules.WFL 外掛載入時以 AddScoped 覆蓋；未安裝時 IsAvailable=false，業務模組維持原本審批
+            builder.Services.TryAddScoped<SGSFramework.Core.Workflows.IWorkflowLauncher, SGSFramework.Core.Workflows.NullWorkflowLauncher>();
+
 
         }
     }

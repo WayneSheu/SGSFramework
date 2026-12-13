@@ -64,7 +64,8 @@ public sealed record SubmitChangeRequest
 }
 
 public sealed record ChangeDto(long Id, long? RuleId, RuleChangeType ChangeType, RuleInput? Proposed, string Reason, RuleChangeStatus Status,
-    string RequestedBy, DateTimeOffset RequestedAtUtc, string? ReviewedBy, DateTimeOffset? ReviewedAtUtc, string? ReviewComment);
+    string RequestedBy, DateTimeOffset RequestedAtUtc, string? ReviewedBy, DateTimeOffset? ReviewedAtUtc, string? ReviewComment,
+    bool InWorkflow = false);
 
 public sealed record ChangeSearchRequest
 {

@@ -23,6 +23,18 @@ public sealed class WorkflowGovernanceSettings(
 
     public bool DefaultDfmApprovalRequired => configuration.GetValue("Dfm:RequireApproval", true);
 
+    public bool DefaultDfmWorkflowEnabled => configuration.GetValue("Dfm:UseWorkflow", false);
+
+    /// <remarks>舊資料列沒有 DfmUseWorkflow 屬性時（null）採用 appsettings 預設。</remarks>
+    public async Task<bool> IsDfmWorkflowEnabledAsync(CancellationToken cancellationToken = default) =>
+        (await LoadAsync(cancellationToken).ConfigureAwait(false))?.DfmUseWorkflow ?? DefaultDfmWorkflowEnabled;
+
+    public async Task<bool> IsWorkflowEnabledAsync(string moduleCode, CancellationToken cancellationToken = default)
+    {
+        var modules = (await LoadAsync(cancellationToken).ConfigureAwait(false))?.WorkflowModules;
+        return modules is not null && modules.TryGetValue(moduleCode, out var enabled) && enabled;
+    }
+
     /// <remarks>舊資料列沒有 DfmApprovalRequired 屬性時（null）採用 appsettings 預設。</remarks>
     public async Task<bool> IsDfmApprovalRequiredAsync(CancellationToken cancellationToken = default) =>
         (await LoadAsync(cancellationToken).ConfigureAwait(false))?.DfmApprovalRequired ?? DefaultDfmApprovalRequired;

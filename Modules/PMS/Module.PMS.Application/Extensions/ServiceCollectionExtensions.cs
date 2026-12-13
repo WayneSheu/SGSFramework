@@ -32,6 +32,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<GanttService>();
         services.AddScoped<GanttExportService>();
         services.AddScoped<ContractService>();
+        services.AddScoped<SGSFramework.Core.Workflows.IWorkflowCompletionHandler, ContractWorkflowCompletionHandler>();
+        services.AddScoped<SGSFramework.Core.Workflows.IWorkflowCompletionHandler, CrWorkflowCompletionHandler>();
         services.AddScoped<ContractAttachmentService>();
         services.AddScoped<ContractFulfillmentService>();
         services.AddScoped<ContractWatchService>();

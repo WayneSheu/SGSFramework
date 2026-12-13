@@ -1,0 +1,181 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using System.Text.Json.Serialization;
+using SGS.Modules.WFL.Infrastructure.Entities;
+
+namespace SGS.Modules.WFL.Application.Engine;
+
+/// <summary>節點類型</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum NodeType
+{
+    Start,
+    Approval,
+    Condition,
+    /// <summary>自動化動作節點：不需人工處理，依 <see cref="ActionKind"/> 通知、寫入流程變數或呼叫業務模組動作後自動前進</summary>
+    Action,
+    End
+}
+
+/// <summary>自動化動作類型</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum ActionKind
+{
+    /// <summary>通知 Approvers 指定的對象（內容為 ActionArgument）</summary>
+    Notify,
+
+    /// <summary>把 VariableValue 寫入流程變數 VariableName</summary>
+    SetVariable,
+
+    /// <summary>呼叫業務模組登錄的 IWorkflowActionHandler（ActionKey），經 Outbox 非同步、至少一次</summary>
+    Invoke
+}
+
+/// <summary>簽核人策略</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum ApproverKind
+{
+    /// <summary>指定人員：Value = UserId</summary>
+    User,
+
+    /// <summary>角色成員：Value = 角色名稱</summary>
+    Role,
+
+    /// <summary>申請人主管鏈：Level = 1 直屬主管、2 隔級主管…</summary>
+    InitiatorManager,
+
+    /// <summary>指定部門主管：Value = org.Organization.Id</summary>
+    DeptManager,
+
+    /// <summary>核決矩陣：依變數 amount 與 Value（單據類型，空白時取變數 businessType）找出最低核決職級，再沿主管鏈往上取第一位符合者</summary>
+    AmountMatrix,
+
+    /// <summary>流程變數：Value = 變數名，內容為使用者 Id 陣列（或單一 Id 字串），由起單的業務模組帶入</summary>
+    Variable
+}
+
+/// <summary>簽核人規格</summary>
+public sealed record ApproverSpec
+{
+    public ApproverKind Type { get; init; }
+    public string? Value { get; init; }
+    public int Level { get; init; } = 1;
+}
+
+/// <summary>條件分支（When 為 JSON Logic，資料為流程變數）</summary>
+public sealed record ConditionBranch
+{
+    public JsonNode? When { get; init; }
+    public string Next { get; init; } = string.Empty;
+    public string? Label { get; init; }
+}
+
+/// <summary>流程節點</summary>
+public sealed record WorkflowNode
+{
+    public string Id { get; init; } = string.Empty;
+    public NodeType Type { get; init; }
+    public string? Name { get; init; }
+
+    /// <summary>Start 節點：下一節點</summary>
+    public string? Next { get; init; }
+
+    // ---- Approval ----
+    public SignMode SignMode { get; init; } = SignMode.Single;
+    public IReadOnlyList<ApproverSpec> Approvers { get; init; } = [];
+
+    /// <summary>同意出口</summary>
+    public string? OnApproved { get; init; }
+
+    /// <summary>駁回出口（未設定時視為駁回結案）</summary>
+    public string? OnRejected { get; init; }
+
+    /// <summary>是否允許退回至先前已走過的簽核關卡</summary>
+    public bool AllowReturn { get; init; } = true;
+
+    /// <summary>是否允許申請人簽核自己的單（預設否：職責分離，自動排除申請人）</summary>
+    public bool AllowSelfApproval { get; init; }
+
+    /// <summary>同一人不得簽核本流程中的多個關卡：解析時排除已在先前關卡決議過的人（流程變數 allowRepeatApprover = true 時放寬）</summary>
+    public bool ExcludePriorApprovers { get; init; }
+
+    /// <summary>簽核期限（工作小時數，排除假日；0 表不設）。逾期時由排程巡檢提醒</summary>
+    public int DueHours { get; init; }
+
+    /// <summary>逾期後每 N 個工作小時再提醒一次（0＝只提醒一次）</summary>
+    public int ReminderHours { get; init; }
+
+    /// <summary>逾期後再過 N 個工作小時升級給簽核人的上層主管（0＝不升級；需設定 DueHours）</summary>
+    public int EscalateAfterHours { get; init; }
+
+    /// <summary>是否允許簽核人加簽（前加簽／後加簽）</summary>
+    public bool AllowAddSign { get; init; } = true;
+
+    /// <summary>是否允許簽核人轉辦</summary>
+    public bool AllowTransfer { get; init; } = true;
+
+    // ---- Condition ----
+    public IReadOnlyList<ConditionBranch> Branches { get; init; } = [];
+    public string? Else { get; init; }
+
+    // ---- Action ----
+    public ActionKind ActionType { get; init; } = ActionKind.Notify;
+
+    /// <summary>Invoke：業務模組動作鍵</summary>
+    public string? ActionKey { get; init; }
+
+    /// <summary>Notify：通知內容；Invoke：傳給動作的參數字串</summary>
+    public string? ActionArgument { get; init; }
+
+    /// <summary>SetVariable：目標變數名</summary>
+    public string? VariableName { get; init; }
+
+    /// <summary>SetVariable：要寫入的值</summary>
+    public JsonNode? VariableValue { get; init; }
+
+    // ---- End ----
+    public ProcessStatus Outcome { get; init; } = ProcessStatus.Approved;
+}
+
+/// <summary>流程定義模型（存於 WorkflowDefinition.DefinitionJson）</summary>
+public sealed record WorkflowModel
+{
+    public IReadOnlyList<WorkflowNode> Nodes { get; init; } = [];
+
+    public static readonly JsonSerializerOptions JsonOptions = new(JsonSerializerDefaults.Web)
+    {
+        WriteIndented = false,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Converters = { new JsonStringEnumConverter() }
+    };
+
+    public WorkflowNode? Find(string? id) =>
+        id is null ? null : Nodes.FirstOrDefault(n => string.Equals(n.Id, id, StringComparison.Ordinal));
+
+    public WorkflowNode? StartNode => Nodes.FirstOrDefault(n => n.Type == NodeType.Start);
+
+    /// <summary>解析 JSON；格式錯誤時回傳 null 與錯誤訊息</summary>
+    public static WorkflowModel? TryParse(string? json, out string? error)
+    {
+        error = null;
+        if (string.IsNullOrWhiteSpace(json))
+        {
+            error = "流程定義內容為空白。";
+            return null;
+        }
+
+        try
+        {
+            var model = JsonSerializer.Deserialize<WorkflowModel>(json, JsonOptions);
+            if (model is null) error = "流程定義內容無法解析。";
+            return model;
+        }
+        catch (JsonException ex)
+        {
+            error = $"流程定義 JSON 格式錯誤：{ex.Message}";
+            return null;
+        }
+    }
+
+    public string ToJson() => JsonSerializer.Serialize(this, JsonOptions);
+}

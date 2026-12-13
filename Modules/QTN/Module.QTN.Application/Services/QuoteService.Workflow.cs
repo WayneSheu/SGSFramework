@@ -101,8 +101,26 @@ public sealed partial class QuoteService
             $"送審第 {q.ApprovalCycle} 輪（{MarginLightPolicy.LightName(evaluation.Light)}；路徑 {route}）{(request.Comment is null ? string.Empty : "：" + request.Comment.Trim())}");
         if (q.SpecialApproval) AddLog(q, QuoteLogAction.SpecialApprovalRequested, caller, $"申請戰略客戶毛利特批：{q.SpecialApprovalReason}");
 
+        // 啟用工作流程：送審內容先落庫（含雜湊與關卡），再起單；起單失敗則復原為草稿
+        var workflow = await WorkflowLauncherAsync(ct).ConfigureAwait(false);
+        var startRequest = workflow is null ? null : await BuildStartRequestAsync(q, caller, evaluation, ct).ConfigureAwait(false);
+
         var result = await SaveAndGetAsync(caller, id, ct).ConfigureAwait(false);
-        if (result.IsSuccess) await NotifyStepAsync(q.Id, ct).ConfigureAwait(false);
+        if (!result.IsSuccess) return result;
+
+        if (workflow is not null && startRequest is not null)
+        {
+            var started = await workflow.StartAsync(startRequest, ct).ConfigureAwait(false);
+            if (!started.Started)
+            {
+                await RevertSubmitAsync(q.Id, q.ApprovalCycle, caller, started.Error, ct).ConfigureAwait(false);
+                return QtnError.Validation($"無法啟動簽核流程：{started.Error}");
+            }
+
+            return await GetAsync(caller, id, ct).ConfigureAwait(false);
+        }
+
+        await NotifyStepAsync(q.Id, ct).ConfigureAwait(false);
         return result;
     }
 
@@ -123,6 +141,8 @@ public sealed partial class QuoteService
 
         var step = CurrentStep(q);
         if (step is null) return QtnError.Conflict("QTN.INVALID_TRANSITION", "此報價目前不在審批中。");
+        if (await InWorkflowAsync(q, ct).ConfigureAwait(false))
+            return QtnError.Conflict("QTN.IN_WORKFLOW", "此報價的審批由工作流程進行中，請審批人至「我的待辦」處理。");
         if (!request.Approve && string.IsNullOrWhiteSpace(request.Comment)) return QtnError.Validation("退件須填寫意見。");
         if (request.Comment is { Length: > 1000 }) return QtnError.Validation("審批意見最多 1000 字。");
 

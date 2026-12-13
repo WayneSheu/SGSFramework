@@ -22,6 +22,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<MasterDataService>();
         services.AddScoped<OpportunityService>();
         services.AddScoped<QuoteService>();
+        services.AddScoped<SGSFramework.Core.Workflows.IWorkflowCompletionHandler, QuoteWorkflowCompletionHandler>();
         services.AddScoped<QuoteAttachmentService>();
         services.AddScoped<QuoteExportService>();
         services.AddScoped<ChangeAssessmentService>();

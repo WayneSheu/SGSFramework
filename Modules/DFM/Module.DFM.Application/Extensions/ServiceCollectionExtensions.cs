@@ -31,6 +31,8 @@ public static class ServiceCollectionExtensions
             services.AddScoped<IDfmAuditor, DfmAuditor>();
             services.AddScoped<DataSourceService>();
             services.AddScoped<FormCatalogService>();
+            // 工作流程結案回呼（WFL 未安裝時不會被呼叫）
+            services.AddScoped<SGSFramework.Core.Workflows.IWorkflowCompletionHandler, DfmWorkflowCompletionHandler>();
             services.AddScoped<DfmFileService>();
             services.AddScoped<OrphanUploadService>();
             services.AddScoped<SubmissionService>();
