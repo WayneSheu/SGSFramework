@@ -187,6 +187,9 @@ public class WorkflowProcess
     /// <summary>目前等待中的節點（書籤）</summary>
     public string? CurrentNodeId { get; set; }
 
+    /// <summary>停在計時等待節點（Wait）時的到期時間；到期後由排程巡檢續行（其餘時間為 null）</summary>
+    public DateTimeOffset? WaitUntilUtc { get; set; }
+
     public string VariablesJson { get; set; } = "{}";
 
     /// <summary>已建立的關卡數（下一關 StepOrder = StepCount + 1）</summary>
@@ -216,6 +219,11 @@ public class ApprovalStep
     public int StepOrder { get; set; }
     public string NodeId { get; set; } = string.Empty;
     public string StepName { get; set; } = string.Empty;
+
+    /// <summary>平行分支：此關卡所屬分支的起始節點代碼（非平行分支內為 null）</summary>
+    [System.ComponentModel.DataAnnotations.MaxLength(100)]
+    public string? BranchNodeId { get; set; }
+
     public SignMode SignMode { get; set; } = SignMode.Single;
     public StepStatus Status { get; set; } = StepStatus.Pending;
     public DateTimeOffset CreatedAtUtc { get; set; }

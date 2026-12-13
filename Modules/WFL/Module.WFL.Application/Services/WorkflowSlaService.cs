@@ -25,7 +25,8 @@ public sealed class WorkflowSlaService(
     WflNotifier notifier,
     IOptions<WflOptions> options,
     TimeProvider clock,
-    ILogger<WorkflowSlaService> logger)
+    ILogger<WorkflowSlaService> logger,
+    WorkflowWaitService? waits = null)
 {
     private enum Mode { Remind, Escalate }
 
@@ -65,9 +66,11 @@ public sealed class WorkflowSlaService(
         }
 
         var scanned = remindIds.Union(escalateIds).Count();
-        var message = $"掃描 {scanned} 筆逾期待辦：提醒 {reminded}、升級 {escalated}、失敗 {failed}。";
+        var (resumed, waitFailed) = waits is null ? (0, 0) : await waits.ResumeDueAsync(cancellationToken).ConfigureAwait(false);
+        failed += waitFailed;
+        var message = $"掃描 {scanned} 筆逾期待辦：提醒 {reminded}、升級 {escalated}、失敗 {failed}；等待期滿續行 {resumed} 筆。";
         logger.LogInformation("[WFL] SLA 巡檢：{Message}", message);
-        return new SlaPatrolResultDto(scanned, reminded, escalated, failed, message);
+        return new SlaPatrolResultDto(scanned, reminded, escalated, failed, message, resumed);
     }
 
     /// <returns>true＝已處理；false＝狀態已變更而略過；null＝發生例外</returns>

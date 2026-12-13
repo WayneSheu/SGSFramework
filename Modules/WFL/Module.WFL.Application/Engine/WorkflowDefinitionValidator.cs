@@ -103,13 +103,88 @@ public static partial class WorkflowDefinitionValidator
 
                     RequireTarget(node, node.Else, "預設出口");
                     break;
+                case NodeType.Wait:
+                    RequireTarget(node, node.Next, "下一節點");
+                    if (node.WaitHours is < 1 or > 24 * 90) errors.Add($"等待節點「{node.Id}」的等待時數需介於 1～2160 個工作小時。");
+                    break;
+                case NodeType.Fork:
+                    if (node.ParallelBranches.Count is < 2 or > MaxParallelBranches) errors.Add($"平行分支「{node.Id}」需有 2～{MaxParallelBranches} 條分支。");
+                    if (node.ParallelBranches.Distinct(StringComparer.Ordinal).Count() != node.ParallelBranches.Count) errors.Add($"平行分支「{node.Id}」的分支起點不可重複。");
+                    foreach (var b in node.ParallelBranches) RequireTarget(node, b, "分支起點");
+                    RequireTarget(node, node.JoinNodeId, "合併節點");
+                    if (node.JoinNodeId is not null && model.Find(node.JoinNodeId) is { Type: not NodeType.Join })
+                        errors.Add($"平行分支「{node.Id}」的合併節點「{node.JoinNodeId}」不是合併類型。");
+                    break;
+                case NodeType.Join:
+                    RequireTarget(node, node.Next, "下一節點");
+                    break;
                 case NodeType.End:
                     break;
             }
         }
 
+        if (errors.Count == 0) ValidateParallel(model, errors);
         if (errors.Count == 0) ValidateReachability(model, errors);
         return errors;
+    }
+
+    public const int MaxParallelBranches = 8;
+
+    /// <summary>
+    /// 平行分支結構：每個 Fork 的各分支只能含簽核／條件／動作節點、彼此不交叉、最終都抵達該 Fork 的 Join；
+    /// 分支內簽核關卡的駁回出口只能是結束節點（駁回＝整張單駁回）；不可巢狀；每個 Join 恰屬於一個 Fork。
+    /// </summary>
+    private static void ValidateParallel(WorkflowModel model, List<string> errors)
+    {
+        var forks = model.Nodes.Where(n => n.Type == NodeType.Fork).ToList();
+        foreach (var join in model.Nodes.Where(n => n.Type == NodeType.Join))
+        {
+            var owners = forks.Count(f => string.Equals(f.JoinNodeId, join.Id, StringComparison.Ordinal));
+            if (owners != 1) errors.Add($"合併節點「{join.Id}」必須恰好被一個平行分支節點引用。");
+        }
+
+        var owned = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var fork in forks)
+        {
+            foreach (var start in fork.ParallelBranches)
+            {
+                var seen = new HashSet<string>(StringComparer.Ordinal);
+                var stack = new Stack<string>();
+                stack.Push(start);
+                var reachesJoin = false;
+                while (stack.Count > 0)
+                {
+                    var id = stack.Pop();
+                    if (string.Equals(id, fork.JoinNodeId, StringComparison.Ordinal)) { reachesJoin = true; continue; }
+                    if (!seen.Add(id)) continue;
+                    var node = model.Find(id);
+                    if (node is null) continue;
+                    switch (node.Type)
+                    {
+                        case NodeType.Approval:
+                            if (node.OnRejected is not null && model.Find(node.OnRejected) is not { Type: NodeType.End })
+                                errors.Add($"平行分支內的簽核關卡「{node.Id}」的駁回出口必須是結束節點或留空。");
+                            if (node.OnApproved is not null) stack.Push(node.OnApproved);
+                            break;
+                        case NodeType.Condition:
+                        case NodeType.Action:
+                            foreach (var t in Targets(node)) stack.Push(t);
+                            break;
+                        default:
+                            errors.Add($"平行分支「{fork.Id}」的分支內不可含「{node.Id}」（{node.Type}）；分支只能有簽核、條件、動作節點並抵達合併節點。");
+                            break;
+                    }
+                }
+
+                if (!reachesJoin) errors.Add($"平行分支「{fork.Id}」的分支「{start}」無法抵達合併節點「{fork.JoinNodeId}」。");
+                foreach (var id in seen)
+                {
+                    if (owned.TryGetValue(id, out var other) && other != $"{fork.Id}/{start}")
+                        errors.Add($"節點「{id}」同時屬於多條平行分支（{other}、{fork.Id}/{start}），分支不可交叉。");
+                    else owned[id] = $"{fork.Id}/{start}";
+                }
+            }
+        }
     }
 
     private static void ValidateApprovers(WorkflowNode node, List<string> errors, bool requireAtLeastOne = true)
@@ -248,7 +323,12 @@ public static partial class WorkflowDefinitionValidator
             case NodeType.Action:
             case NodeType.Rule:
             case NodeType.AiReview:
+            case NodeType.Wait:
+            case NodeType.Join:
                 if (node.Next is not null) yield return node.Next;
+                break;
+            case NodeType.Fork:
+                foreach (var b in node.ParallelBranches) yield return b;
                 break;
             case NodeType.Condition:
                 foreach (var b in node.Branches) yield return b.Next;

@@ -20,7 +20,27 @@ public enum NodeType
 
     /// <summary>AI 初審節點：非同步呼叫 IWorkflowAiReviewer 產出風險分數與摘要（僅輔助），逾時／無模型自動降級後續行</summary>
     AiReview,
+
+    /// <summary>計時等待節點：暫停 <see cref="WorkflowNode.WaitHours"/> 個工作小時後，由排程巡檢自動續行（冷靜期、公告期）</summary>
+    Wait,
+
+    /// <summary>平行分支起點：同時進入 <see cref="WorkflowNode.ParallelBranches"/> 的各分支，全部到達（或任一到達）<see cref="WorkflowNode.JoinNodeId"/> 後才繼續</summary>
+    Fork,
+
+    /// <summary>平行分支合併點：依 <see cref="WorkflowNode.JoinMode"/> 判斷是否已可繼續，繼續時走 Next</summary>
+    Join,
     End
+}
+
+/// <summary>合併模式</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum JoinMode
+{
+    /// <summary>所有分支都通過才繼續</summary>
+    All,
+
+    /// <summary>任一分支通過即繼續，其餘分支的待辦自動作廢</summary>
+    Any
 }
 
 /// <summary>自動化動作類型</summary>
@@ -152,6 +172,20 @@ public sealed record WorkflowNode
 
     /// <summary>AiReview：允許送給模型的流程變數名稱（白名單；未列者一律不送出）</summary>
     public IReadOnlyList<string> AiInputVariables { get; init; } = [];
+
+    // ---- Wait ----
+    /// <summary>Wait：等待的工作小時數（1～2160，排除假日）</summary>
+    public int WaitHours { get; init; }
+
+    // ---- Fork / Join ----
+    /// <summary>Fork：各分支的起始節點代碼（2～8 條，各分支節點不可交叉）</summary>
+    public IReadOnlyList<string> ParallelBranches { get; init; } = [];
+
+    /// <summary>Fork：對應的合併節點代碼</summary>
+    public string? JoinNodeId { get; init; }
+
+    /// <summary>Join：合併模式（預設全部通過）</summary>
+    public JoinMode JoinMode { get; init; } = JoinMode.All;
 
     // ---- End ----
     public ProcessStatus Outcome { get; init; } = ProcessStatus.Approved;

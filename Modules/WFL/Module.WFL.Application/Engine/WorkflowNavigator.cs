@@ -13,12 +13,20 @@ public sealed record NavigationResult(WorkflowNode? WaitAt, ProcessStatus? EndOu
     /// <summary>停在需由系統處理的節點（Rule）：呼叫端評估後以 <see cref="WorkflowNavigator.Walk"/> 自該節點的 Next 續行</summary>
     public WorkflowNode? SystemNode { get; init; }
 
+    /// <summary>停在平行分支起點（Fork）：呼叫端為每個分支各自推進並建立關卡</summary>
+    public WorkflowNode? ForkAt { get; init; }
+
+    /// <summary>抵達合併點（Join）：呼叫端登記該分支到達，條件滿足才自 Join.Next 繼續</summary>
+    public WorkflowNode? JoinAt { get; init; }
+
     /// <summary>SetVariable 節點修改後的流程變數（無修改時為 null）</summary>
     public JsonNode? UpdatedVariables { get; init; }
 
     public bool IsError => Error is not null;
     public static NavigationResult Wait(WorkflowNode node) => new(node, null, null);
     public static NavigationResult System(WorkflowNode node) => new(null, null, null) { SystemNode = node };
+    public static NavigationResult Fork(WorkflowNode node) => new(null, null, null) { ForkAt = node };
+    public static NavigationResult Join(WorkflowNode node) => new(null, null, null) { JoinAt = node };
     public static NavigationResult End(ProcessStatus outcome) => new(null, outcome, null);
     public static NavigationResult Fail(string error) => new(null, null, error);
 }
@@ -102,7 +110,12 @@ public static class WorkflowNavigator
                     break;
                 case NodeType.Rule:
                 case NodeType.AiReview:
+                case NodeType.Wait:
                     return Done(NavigationResult.System(node));
+                case NodeType.Fork:
+                    return Done(NavigationResult.Fork(node));
+                case NodeType.Join:
+                    return Done(NavigationResult.Join(node));
                 case NodeType.Condition:
                     currentId = SelectBranch(node, working, out var error);
                     if (error is not null) return NavigationResult.Fail(error);

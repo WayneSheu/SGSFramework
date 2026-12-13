@@ -170,13 +170,40 @@ public sealed class WorkflowQueryService(
 
         var summary = new ProcessSummaryDto(
             p.Id, p.Title, p.BusinessModule, p.BusinessKey, p.BusinessUrl, p.DefinitionKey, p.DefinitionVersion, p.InitiatorName, p.Status,
-            steps.Where(s => s.Status == StepStatus.Pending).OrderByDescending(s => s.StepOrder).Select(s => s.StepName).FirstOrDefault(),
+            string.Join(" ／ ", steps.Where(s => s.Status == StepStatus.Pending).OrderBy(s => s.StepOrder).Select(s => s.StepName)),
             p.CreatedAtUtc, p.CompletedAtUtc, p.ResubmitCount);
 
         var canWithdraw = p.Status == ProcessStatus.Running
             && (string.Equals(p.InitiatorUserId, uid, StringComparison.OrdinalIgnoreCase) || actor.IsWorkflowAdmin);
 
         return new ProcessDetailDto(summary, p.InitiatorUserId, p.FinalComment, p.DecidedByName, stepDtos, timeline, canWithdraw, p.PreviousProcessId, p.ResubmitCount);
+    }
+
+    private static readonly System.Text.Json.JsonSerializerOptions PlainJson = new() { Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    private static readonly System.Text.RegularExpressions.Regex SensitiveName =
+        new("pass|secret|token|key|credential|idcard|national|account|card|phone|mobile|email", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.Compiled);
+
+    /// <summary>流程變數唯讀檢視：與流程明細相同的可見範圍；底線開頭（引擎內部狀態）略過，疑似敏感名稱遮罩，值最長 500 字</summary>
+    public async Task<Result<IReadOnlyList<ProcessVariableDto>>> GetVariablesAsync(Guid processId, WflActor actor, CancellationToken ct)
+    {
+        var detail = await GetProcessAsync(processId, actor, ct).ConfigureAwait(false);
+        if (detail.IsFailure) return Result.Failure<IReadOnlyList<ProcessVariableDto>>(detail.Error);
+
+        var json = await db.Processes.AsNoTracking().Where(p => p.Id == processId).Select(p => p.VariablesJson).FirstOrDefaultAsync(ct).ConfigureAwait(false);
+        var list = new List<ProcessVariableDto>();
+        if (WorkflowRuntime.ParseVariables(json) is System.Text.Json.Nodes.JsonObject obj)
+        {
+            foreach (var (name, value) in obj.OrderBy(kv => kv.Key, StringComparer.Ordinal))
+            {
+                if (name.StartsWith('_')) continue;
+                if (SensitiveName.IsMatch(name)) { list.Add(new ProcessVariableDto(name, "[Masked]", true)); continue; }
+                var text = value?.ToJsonString(PlainJson) ?? "null";
+                list.Add(new ProcessVariableDto(name, text.Length > 500 ? text[..500] + "…" : text, false));
+            }
+        }
+
+        return Result.Success<IReadOnlyList<ProcessVariableDto>>(list);
     }
 
     /// <summary>同一業務單的流程歷程（含抽單、駁回後重送），新到舊；申請人、曾參與的簽核人與工作流管理者可檢視</summary>

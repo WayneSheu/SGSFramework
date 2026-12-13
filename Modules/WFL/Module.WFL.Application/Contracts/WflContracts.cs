@@ -89,7 +89,7 @@ public sealed record AddSignRequest(IReadOnlyList<string> UserIds, string? Comme
 public sealed record TransferRequest(string ToUserId, string? Comment);
 
 /// <summary>SLA 巡檢結果</summary>
-public sealed record SlaPatrolResultDto(int Scanned, int Reminded, int Escalated, int Failed, string Message);
+public sealed record SlaPatrolResultDto(int Scanned, int Reminded, int Escalated, int Failed, string Message, int WaitsResumed = 0);
 
 public sealed record DecideResultDto(Guid ProcessId, ProcessStatus ProcessStatus, StepStatus StepStatus, string? CurrentStepName);
 
@@ -137,3 +137,15 @@ public sealed record ReportAssigneeStatDto(
 public sealed record WorkflowReportDto(
     DateTimeOffset From, DateTimeOffset To, ReportSummaryDto Summary,
     IReadOnlyList<ReportStepStatDto> Steps, IReadOnlyList<ReportAssigneeStatDto> Assignees);
+
+// ---------------- M5-4：版本差異、流程變數、在途單改派 ----------------
+
+public sealed record DefinitionDiffItemDto(string Kind, string NodeId, string? NodeName, IReadOnlyList<string> Changes);
+
+public sealed record DefinitionDiffDto(string DefinitionKey, int FromVersion, int ToVersion, IReadOnlyList<DefinitionDiffItemDto> Items);
+
+public sealed record ProcessVariableDto(string Name, string Value, bool Masked);
+
+public sealed record ReassignRequest(string FromUserId, string ToUserId, string? Reason = null);
+
+public sealed record ReassignResultDto(int Matched, int Reassigned, IReadOnlyList<string> Skipped);

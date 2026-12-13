@@ -83,6 +83,10 @@ namespace SGS.Modules.WFL.Infrastructure.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uniqueidentifier");
 
+                    b.Property<string>("BranchNodeId")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)");
+
                     b.Property<DateTimeOffset?>("CompletedAtUtc")
                         .HasColumnType("datetimeoffset");
 
@@ -580,6 +584,9 @@ namespace SGS.Modules.WFL.Infrastructure.Migrations
                     b.Property<string>("VariablesJson")
                         .IsRequired()
                         .HasColumnType("nvarchar(max)");
+
+                    b.Property<DateTimeOffset?>("WaitUntilUtc")
+                        .HasColumnType("datetimeoffset");
 
                     b.HasKey("Id");
 

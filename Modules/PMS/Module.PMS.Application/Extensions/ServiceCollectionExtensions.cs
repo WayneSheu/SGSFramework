@@ -34,6 +34,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ContractService>();
         services.AddScoped<SGSFramework.Core.Workflows.IWorkflowCompletionHandler, ContractWorkflowCompletionHandler>();
         services.AddScoped<SGSFramework.Core.Workflows.IWorkflowCompletionHandler, CrWorkflowCompletionHandler>();
+        services.AddScoped<PmsAutomationService>();
+        services.AddScoped<SGSFramework.Core.Workflows.IWorkflowCompletionHandler, PmsAutomationCompletionHandler>();
         services.AddScoped<SGSFramework.Core.Workflows.IWorkflowRuleEvaluator, CoopOverdueRuleEvaluator>();
         services.AddScoped<SGSFramework.Core.Workflows.IWorkflowRuleEvaluator, SsdlcGateRuleEvaluator>();
         services.AddScoped<SGSFramework.Core.Workflows.IWorkflowActionHandler, RiskRegisterActionHandler>();

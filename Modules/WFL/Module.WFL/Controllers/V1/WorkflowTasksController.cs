@@ -122,6 +122,28 @@ public sealed class WorkflowProcessesController(WorkflowQueryService queries) : 
         return FromResult(await queries.GetProcessAsync(id, actor, ct).ConfigureAwait(false));
     }
 
+    /// <summary>流程變數唯讀檢視（敏感欄位遮罩、引擎內部狀態不顯示）</summary>
+    [HttpGet("{id:guid}/variables")]
+    [AuthenticatedOnly]
+    [Function("WflGetProcessVariables", "流程變數", Order = 4, Description = "唯讀檢視流程變數（遮罩）")]
+    [ProducesResponseType(typeof(IReadOnlyList<ProcessVariableDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<ProcessVariableDto>>> Variables(Guid id, CancellationToken ct = default)
+    {
+        var actor = await ActorAsync(ct).ConfigureAwait(false);
+        return FromResult(await queries.GetVariablesAsync(id, actor, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>批次改派：把某人在執行中流程的待辦改派給另一人（人員離職、長期請假；工作流管理者）</summary>
+    [HttpPost("reassign")]
+    [Function("WflReassignTasks", "批次改派待辦", Order = 5, Description = "人員離職時把在途待辦批次改派他人")]
+    [RequiresPermission(ProcessAdmin, "批次改派在途簽核待辦", ActionCategory.Critical)]
+    [ProducesResponseType(typeof(ReassignResultDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<ReassignResultDto>> Reassign([FromBody] ReassignRequest request, [FromServices] WorkflowReassignService reassign, CancellationToken ct = default)
+    {
+        var actor = await ActorAsync(ct).ConfigureAwait(false);
+        return FromResult(await reassign.ReassignAsync(request, actor, ct).ConfigureAwait(false));
+    }
+
     /// <summary>依業務單查詢最近一筆流程（業務頁面嵌入時間軸）</summary>
     [HttpGet("by-business/{module}/{businessKey}")]
     [AuthenticatedOnly]

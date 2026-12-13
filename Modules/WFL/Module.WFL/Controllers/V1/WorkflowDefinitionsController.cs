@@ -48,6 +48,14 @@ public sealed class WorkflowDefinitionsController(WorkflowDefinitionService defi
     public async Task<ActionResult<IReadOnlyList<DefinitionSummaryDto>>> Versions(string definitionKey, CancellationToken ct = default) =>
         Ok(await definitions.VersionsAsync(definitionKey, ct).ConfigureAwait(false));
 
+    /// <summary>比對同一定義鍵兩個版本的差異（節點新增、移除與欄位變更）</summary>
+    [HttpGet("diff")]
+    [Function("WflDiffDefinitions", "流程定義版本差異", Order = 4, Description = "比對兩個版本的節點差異")]
+    [RequiresPermission(DefinitionRead, "檢視流程定義")]
+    [ProducesResponseType(typeof(DefinitionDiffDto), StatusCodes.Status200OK)]
+    public async Task<ActionResult<DefinitionDiffDto>> Diff([FromQuery] Guid fromId, [FromQuery] Guid toId, CancellationToken ct = default) =>
+        FromResult(await definitions.DiffAsync(fromId, toId, ct).ConfigureAwait(false));
+
     /// <summary>驗證流程定義（不寫入）</summary>
     [HttpPost("validate")]
     [Function("WflValidateDefinition", "驗證流程定義", Order = 5, Description = "檢查流程定義結構")]

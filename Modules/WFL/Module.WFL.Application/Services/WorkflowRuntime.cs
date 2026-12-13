@@ -46,6 +46,12 @@ public static class TimelineEvents
     public const string RuleEvaluated = "RuleEvaluated";
     public const string AiReviewStarted = "AiReviewStarted";
     public const string AiReviewDone = "AiReviewDone";
+    public const string Reassigned = "Reassigned";
+    public const string Waiting = "Waiting";
+    public const string WaitDone = "WaitDone";
+    public const string Forked = "Forked";
+    public const string BranchArrived = "BranchArrived";
+    public const string Joined = "Joined";
 }
 
 /// <summary>
@@ -191,7 +197,7 @@ public sealed class WorkflowRuntime(
     /// 回傳 null 表成功，否則為錯誤訊息（呼叫端應放棄交易）。
     /// </summary>
     public async Task<string?> EnterAsync(
-        WorkflowProcess process, NavigationResult nav, PendingNotifications notifications, CancellationToken ct, WorkflowModel? model = null)
+        WorkflowProcess process, NavigationResult nav, PendingNotifications notifications, CancellationToken ct, WorkflowModel? model = null, string? branchId = null)
     {
         ArgumentNullException.ThrowIfNull(process);
         ArgumentNullException.ThrowIfNull(nav);
@@ -207,6 +213,16 @@ public sealed class WorkflowRuntime(
             if (nav.SystemNode is not { } system) break;
             if (model is null) return $"流程含系統節點「{system.Id}」，但呼叫端未提供流程定義。";
             if (hop >= MaxRuleHops) return "連續規則判定節點過多。";
+
+            if (system.Type == NodeType.Wait)
+            {
+                var waitNow = clock.GetUtcNow();
+                var times = await workdays.ComputeAsync(waitNow, system.WaitHours, 0, ct).ConfigureAwait(false);
+                process.CurrentNodeId = system.Id;
+                process.WaitUntilUtc = times.DueAtUtc ?? waitNow;
+                AddTimeline(process.Id, TimelineEvents.Waiting, system, null, null, $"等待 {system.WaitHours} 個工作小時（至 {process.WaitUntilUtc:yyyy-MM-dd HH:mm} UTC）", waitNow);
+                return null;
+            }
 
             if (system.Type == NodeType.AiReview)
             {
@@ -228,13 +244,129 @@ public sealed class WorkflowRuntime(
             nav = WorkflowNavigator.Walk(model, system.Next, ParseVariables(process.VariablesJson));
         }
 
+        if (nav.ForkAt is { } fork) return await EnterForkAsync(process, fork, model, notifications, ct).ConfigureAwait(false);
+        if (nav.JoinAt is { } join) return await ArriveAtJoinAsync(process, join, branchId, model, notifications, ct).ConfigureAwait(false);
+
         if (nav.EndOutcome is { } outcome)
         {
+            await CancelOpenBranchWorkAsync(process, ct).ConfigureAwait(false);
             Complete(process, outcome, process.DecidedByUserId, process.DecidedByName, process.FinalComment, notifications);
             return null;
         }
 
         var node = nav.WaitAt ?? throw new InvalidOperationException("推進結果缺少等待節點。");
+        return await CreateStepAsync(process, node, branchId, notifications, ct).ConfigureAwait(false);
+    }
+
+    private const string JoinStateKey = "_joins";
+
+    /// <summary>進入平行分支起點：每個分支各自推進並建立關卡；沒有簽核關卡的分支直接視為到達合併點</summary>
+    private async Task<string?> EnterForkAsync(WorkflowProcess process, WorkflowNode fork, WorkflowModel? model, PendingNotifications notifications, CancellationToken ct)
+    {
+        if (model is null) return $"流程含平行分支「{fork.Id}」，但呼叫端未提供流程定義。";
+        var join = model.Find(fork.JoinNodeId);
+        if (join is null) return $"平行分支「{fork.Id}」找不到合併節點。";
+
+        var now = clock.GetUtcNow();
+        process.CurrentNodeId = fork.Id;
+        AddTimeline(process.Id, TimelineEvents.Forked, fork, null, null, $"平行進入 {fork.ParallelBranches.Count} 條分支", now);
+
+        foreach (var start in fork.ParallelBranches)
+        {
+            var n = WorkflowNavigator.Walk(model, start, ParseVariables(process.VariablesJson));
+            if (n.IsError) return n.Error;
+            if (n.UpdatedVariables is { } updated) process.VariablesJson = updated.ToJsonString();
+            await RunActionsAsync(process, n, notifications, ct).ConfigureAwait(false);
+
+            if (n.WaitAt is { } wait)
+            {
+                var error = await CreateStepAsync(process, wait, start, notifications, ct).ConfigureAwait(false);
+                if (error is not null) return error;
+            }
+            else if (n.JoinAt is not null)
+            {
+                RegisterArrival(process, join, start);
+                AddTimeline(process.Id, TimelineEvents.BranchArrived, join, null, null, $"分支「{start}」無需簽核，直接到達合併點", now);
+            }
+            else
+            {
+                return $"平行分支「{fork.Id}」的分支「{start}」推進結果不合法。";
+            }
+        }
+
+        return await ContinueIfJoinedAsync(process, fork, join, model, notifications, ct).ConfigureAwait(false);
+    }
+
+    /// <summary>某分支抵達合併點：登記後判斷是否可繼續</summary>
+    private async Task<string?> ArriveAtJoinAsync(WorkflowProcess process, WorkflowNode join, string? branchId, WorkflowModel? model, PendingNotifications notifications, CancellationToken ct)
+    {
+        if (model is null) return $"流程含合併節點「{join.Id}」，但呼叫端未提供流程定義。";
+        if (branchId is null) return $"合併節點「{join.Id}」只能由平行分支抵達。";
+        var fork = model.Nodes.FirstOrDefault(n => n.Type == NodeType.Fork && string.Equals(n.JoinNodeId, join.Id, StringComparison.Ordinal));
+        if (fork is null) return $"合併節點「{join.Id}」沒有對應的平行分支。";
+
+        RegisterArrival(process, join, branchId);
+        AddTimeline(process.Id, TimelineEvents.BranchArrived, join, null, null, $"分支「{branchId}」已通過，到達合併點", clock.GetUtcNow());
+        return await ContinueIfJoinedAsync(process, fork, join, model, notifications, ct).ConfigureAwait(false);
+    }
+
+    private async Task<string?> ContinueIfJoinedAsync(WorkflowProcess process, WorkflowNode fork, WorkflowNode join, WorkflowModel model, PendingNotifications notifications, CancellationToken ct)
+    {
+        var arrived = Arrivals(process, join.Id);
+        var satisfied = join.JoinMode == JoinMode.Any ? arrived.Count >= 1 : arrived.Count >= fork.ParallelBranches.Count;
+        if (!satisfied) return null;
+
+        if (join.JoinMode == JoinMode.Any) await CancelOpenBranchWorkAsync(process, ct).ConfigureAwait(false);
+        ClearArrivals(process, join.Id);
+        AddTimeline(process.Id, TimelineEvents.Joined, join, null, null,
+            join.JoinMode == JoinMode.Any ? "任一分支通過，繼續後續流程" : "所有分支皆已通過，繼續後續流程", clock.GetUtcNow());
+        process.CurrentNodeId = join.Id;
+
+        var nav = WorkflowNavigator.Walk(model, join.Next, ParseVariables(process.VariablesJson));
+        return await EnterAsync(process, nav, notifications, ct, model, branchId: null).ConfigureAwait(false);
+    }
+
+    private static List<string> Arrivals(WorkflowProcess process, string joinId) =>
+        ParseVariables(process.VariablesJson) is JsonObject root && root[JoinStateKey] is JsonObject joins && joins[joinId] is JsonArray arr
+            ? arr.Select(x => x?.GetValue<string>() ?? string.Empty).Where(x => x.Length > 0).ToList()
+            : [];
+
+    private static void RegisterArrival(WorkflowProcess process, WorkflowNode join, string branchId)
+    {
+        var root = ParseVariables(process.VariablesJson) as JsonObject ?? new JsonObject();
+        var joins = root[JoinStateKey] as JsonObject ?? new JsonObject();
+        var arr = joins[join.Id] as JsonArray ?? new JsonArray();
+        if (!arr.Any(x => string.Equals(x?.GetValue<string>(), branchId, StringComparison.Ordinal))) arr.Add(branchId);
+        joins[join.Id] = arr;
+        root[JoinStateKey] = joins;
+        process.VariablesJson = root.ToJsonString();
+    }
+
+    private static void ClearArrivals(WorkflowProcess process, string joinId)
+    {
+        if (ParseVariables(process.VariablesJson) is JsonObject root && root[JoinStateKey] is JsonObject joins && joins.ContainsKey(joinId))
+        {
+            joins.Remove(joinId);
+            process.VariablesJson = root.ToJsonString();
+        }
+    }
+
+    /// <summary>作廢流程中仍在進行的平行分支關卡與待辦（任一分支駁回結案、Any 模式合併時使用）；非平行流程不受影響</summary>
+    private async Task CancelOpenBranchWorkAsync(WorkflowProcess process, CancellationToken ct)
+    {
+        // 已追蹤的關卡（例如正在決議的那一關）記憶體狀態可能已改變，須再以記憶體狀態過濾，避免覆蓋剛決議的結果
+        var openSteps = (await db.Steps.Where(s => s.ProcessId == process.Id && s.BranchNodeId != null && s.Status == StepStatus.Pending).ToListAsync(ct).ConfigureAwait(false))
+            .Where(s => s.Status == StepStatus.Pending).ToList();
+        if (openSteps.Count == 0) return;
+        var ids = openSteps.Select(s => s.Id).ToList();
+        foreach (var s in openSteps) s.Status = StepStatus.Cancelled;
+        var tasks = await db.Tasks.Where(t => ids.Contains(t.StepId)).ToListAsync(ct).ConfigureAwait(false);
+        foreach (var t in tasks.Where(t => Rules.SignModeEvaluator.ShouldCancelOnFinal(t.Action))) t.Action = TaskAction.Cancelled;
+    }
+
+    /// <summary>在節點建立簽核關卡與待辦（含代理、SLA、通知）；<paramref name="branchId"/> 為平行分支起點（非分支時 null）</summary>
+    private async Task<string?> CreateStepAsync(WorkflowProcess process, WorkflowNode node, string? branchId, PendingNotifications notifications, CancellationToken ct)
+    {
         var now = clock.GetUtcNow();
 
         var resolution = await resolver.ResolveAsync(node,
@@ -255,13 +387,14 @@ public sealed class WorkflowRuntime(
             resolution.Approvers.SelectMany(a => a.ProxyUserId is null ? [a.UserId] : new[] { a.UserId, a.ProxyUserId }), ct).ConfigureAwait(false);
 
         process.StepCount += 1;
-        process.CurrentNodeId = node.Id;
+        if (branchId is null) process.CurrentNodeId = node.Id;
         var step = new ApprovalStep
         {
             Id = Guid.NewGuid(),
             ProcessId = process.Id,
             StepOrder = process.StepCount,
             NodeId = node.Id,
+            BranchNodeId = branchId,
             StepName = Clip(node.Name ?? node.Id, 100),
             SignMode = node.SignMode,
             Status = StepStatus.Pending,
@@ -449,6 +582,7 @@ public sealed class WorkflowRuntime(
         process.Status = outcome;
         process.CompletedAtUtc = now;
         process.CurrentNodeId = null;
+        process.WaitUntilUtc = null;
         process.DecidedByUserId = decidedById;
         process.DecidedByName = decidedByName;
         process.FinalComment = Truncate(comment, WflFieldLimits.Comment);

@@ -107,6 +107,9 @@ public sealed class ApprovalDecisionService(
         }
 
         WorkflowNode? returnTarget = null;
+        if (request.Decision == DecisionKind.Return && step.BranchNodeId is not null)
+            return Error.Validation("WFL.RETURN_IN_PARALLEL", "平行分支內的關卡不可退回，請改用同意或駁回。");
+
         if (request.Decision == DecisionKind.Return)
         {
             var targets = await ReturnTargetsAsync(process.Id, node, ct).ConfigureAwait(false);
@@ -216,7 +219,7 @@ public sealed class ApprovalDecisionService(
                     _ => NavigationResult.Wait(returnTarget ?? node)
                 };
 
-                var advanceError = await runtime.EnterAsync(process, nav, pending, ct, model).ConfigureAwait(false);
+                var advanceError = await runtime.EnterAsync(process, nav, pending, ct, model, step.BranchNodeId).ConfigureAwait(false);
                 if (advanceError is not null)
                 {
                     db.ChangeTracker.Clear();

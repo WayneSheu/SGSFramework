@@ -476,6 +476,18 @@ public sealed class ContractsController(
     public async Task<ActionResult<ContractWatchResult>> Watch(CancellationToken ct = default) =>
         Ok(await watch.ScanAsync(ct).ConfigureAwait(false));
 
+    /// <summary>
+    /// 協力逾期自動升級掃描（排程以系統帳號 scope: pms.coop.escalation 呼叫）：對已逾期的協力事項，以合約 PM 為申請人自動起單
+    /// 「協力逾期升級處理」。每份合約每週最多起單一次，重複執行冪等；流程未發佈時不做任何事。
+    /// </summary>
+    [HttpPost("coop-escalation-scan")]
+    [Function("ScanCoopEscalation", "協力逾期自動升級", Order = 39, Description = "掃描協力逾期並自動起單，登錄風險並交 PM 確認")]
+    [RequiresSystemScope("pms.coop.escalation", Description = "協力逾期自動升級掃描", AllowUsers = true)]
+    [RequiresPermission("PMS.SETTINGS.MANAGE", "維護 PMS 設定", ActionCategory.Administrative)]
+    [ProducesResponseType(typeof(CoopEscalationScanResult), StatusCodes.Status200OK)]
+    public async Task<ActionResult<CoopEscalationScanResult>> ScanCoopEscalation([FromServices] PmsAutomationService automation, CancellationToken ct = default) =>
+        Ok(await automation.ScanAsync(ct).ConfigureAwait(false));
+
     // ---------- 保固維運、合規、儀表與匯出（第三期） ----------
 
     /// <summary>更新產業合規項目（已納入／不適用／待處理；不適用須填原因）</summary>

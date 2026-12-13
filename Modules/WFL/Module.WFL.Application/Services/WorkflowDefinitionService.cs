@@ -75,6 +75,23 @@ public sealed class WorkflowDefinitionService(
     }
 
     /// <summary>建立草稿：新定義鍵為第 1 版；既有定義鍵則以最新版本號 + 1 建立新版本</summary>
+    /// <summary>兩個版本的差異（同一定義鍵）</summary>
+    public async Task<Result<DefinitionDiffDto>> DiffAsync(Guid fromId, Guid toId, CancellationToken ct)
+    {
+        var rows = await db.Definitions.AsNoTracking().Where(d => d.Id == fromId || d.Id == toId)
+            .Select(d => new { d.Id, d.DefinitionKey, d.Version, d.DefinitionJson }).ToListAsync(ct).ConfigureAwait(false);
+        var from = rows.FirstOrDefault(r => r.Id == fromId);
+        var to = rows.FirstOrDefault(r => r.Id == toId);
+        if (from is null || to is null) return Result.Failure<DefinitionDiffDto>(Error.NotFound("WFL.DEF_NOT_FOUND", "找不到流程定義版本。"));
+        if (!string.Equals(from.DefinitionKey, to.DefinitionKey, StringComparison.Ordinal))
+            return Result.Failure<DefinitionDiffDto>(Error.Validation("WFL.DIFF_KEY", "只能比對同一定義鍵的版本。"));
+
+        var a = WorkflowModel.TryParse(from.DefinitionJson, out _);
+        var b = WorkflowModel.TryParse(to.DefinitionJson, out _);
+        if (a is null || b is null) return Result.Failure<DefinitionDiffDto>(Error.Unexpected("WFL.MODEL", "流程定義內容無法解析。"));
+        return Result.Success(new DefinitionDiffDto(from.DefinitionKey, from.Version, to.Version, WorkflowDiff.Compare(a, b)));
+    }
+
     public async Task<Result<DefinitionDto>> CreateAsync(SaveDefinitionRequest request, WflActor actor, CancellationToken ct)
     {
         ArgumentNullException.ThrowIfNull(request);

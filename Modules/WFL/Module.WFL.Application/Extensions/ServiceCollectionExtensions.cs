@@ -43,6 +43,8 @@ public static class ServiceCollectionExtensions
             services.AddScoped<OrgSettingsService>();
             services.AddScoped<WorkflowOutboxDispatcher>();
             services.AddScoped<WorkflowAiReviewService>();
+            services.AddScoped<WorkflowWaitService>();
+            services.AddScoped<WorkflowReassignService>();
             services.AddScoped<WflSeeder>();
             services.AddHostedService<WorkflowOutboxWorker>();
             return services;
@@ -63,6 +65,7 @@ public sealed class WflSeeder(WorkflowDefinitionService definitions)
     public const string PmsContractApprovalKey = "pms.contract.approval";
     public const string PmsCrApprovalKey = "pms.cr.approval";
     public const string QtnQuoteApprovalKey = "qtn.quote.approval";
+    public const string PmsCoopEscalationKey = "pms.coop.escalation";
 
     public async Task SeedAsync(CancellationToken ct = default)
     {
@@ -108,7 +111,51 @@ public sealed class WflSeeder(WorkflowDefinitionService definitions)
             + "任一關退件＝整張退件，須衍生新版本。節點代碼（tl / sm / pmo / cfo / ceo / legal）與條件變數請勿更動。",
             QtnQuoteApproval(),
             ct).ConfigureAwait(false);
+
+        await definitions.SeedPublishedAsync(
+            PmsCoopEscalationKey,
+            "協力逾期升級處理",
+            "PMS_AUTO",
+            "由 PMS 協力逾期掃描自動起單：規則 pms.coop.overdue 判定為 Block（逾通知期限未通知）時先自動登錄專案風險，再交 PM 確認處理（通知甲方／展延）；"
+            + "ManualReview 直接交 PM 確認。申請人為合約 PM，PM 可自行確認。節點代碼（rule / risk / pm）請勿更動。",
+            PmsCoopEscalation(),
+            ct).ConfigureAwait(false);
     }
+
+    /// <summary>協力逾期升級：規則判定 → Block 先登錄風險 → PM 確認；Pass 直接結案</summary>
+    public static WorkflowModel PmsCoopEscalation() => new()
+    {
+        Nodes =
+        [
+            new WorkflowNode { Id = "start", Type = NodeType.Start, Name = "協力逾期偵測", Next = "rule" },
+            new WorkflowNode { Id = "rule", Type = NodeType.Rule, Name = "協力逾期判定", RuleKey = "pms.coop.overdue", Next = "route" },
+            new WorkflowNode
+            {
+                Id = "route", Type = NodeType.Condition, Name = "依判定分流",
+                Branches =
+                [
+                    new ConditionBranch { When = System.Text.Json.Nodes.JsonNode.Parse("""{"==":[{"var":"ruleDecision"},"Block"]}"""), Next = "risk", Label = "逾通知期限" },
+                    new ConditionBranch { When = System.Text.Json.Nodes.JsonNode.Parse("""{"==":[{"var":"ruleDecision"},"Pass"]}"""), Next = "approved", Label = "已無逾期" }
+                ],
+                Else = "pm"
+            },
+            new WorkflowNode
+            {
+                Id = "risk", Type = NodeType.Action, Name = "登錄專案風險", ActionType = ActionKind.Invoke, ActionKey = "pms.risk.register",
+                ActionArgument = """{"title":"甲方協力事項逾期且逾書面通知期限","level":"High","mitigation":"儘速發出書面通知並評估工期展延（CR）"}""",
+                Next = "pm"
+            },
+            new WorkflowNode
+            {
+                Id = "pm", Type = NodeType.Approval, Name = "PM 確認處理", SignMode = SignMode.Or,
+                Approvers = [new ApproverSpec { Type = ApproverKind.Variable, Value = "pmApprovers" }],
+                OnApproved = "approved", OnRejected = "rejected", AllowReturn = false, AllowSelfApproval = true,
+                DueHours = 16, ReminderHours = 8
+            },
+            new WorkflowNode { Id = "approved", Type = NodeType.End, Name = "已處理", Outcome = ProcessStatus.Approved },
+            new WorkflowNode { Id = "rejected", Type = NodeType.End, Name = "略過", Outcome = ProcessStatus.Rejected }
+        ]
+    };
 
     /// <summary>CR 內部簽核：雙簽時 PM → Tech Lead（同一人不得兼簽）；停用雙簽時 PM 或 Tech Lead 任一人</summary>
     public static WorkflowModel PmsCrApproval() => new()

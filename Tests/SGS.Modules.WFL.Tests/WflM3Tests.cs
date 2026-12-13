@@ -145,6 +145,16 @@ public sealed class WflM3EngineTests
     }
 
     [Fact]
+    public void Seeded_Coop_Escalation_Definition_Is_Valid_And_Routes_By_Rule()
+    {
+        var model = SGS.Modules.WFL.Application.Extensions.WflSeeder.PmsCoopEscalation();
+        WorkflowDefinitionValidator.Validate(model).Should().BeEmpty();
+        model.Nodes.Select(n => n.Id).Should().Contain(["rule", "route", "risk", "pm"]);
+        model.Find("rule")!.RuleKey.Should().Be("pms.coop.overdue");
+        model.Find("risk")!.ActionKey.Should().Be("pms.risk.register");
+    }
+
+    [Fact]
     public void Seeded_Qtn_Definition_Is_Valid_And_Has_All_Role_Nodes()
     {
         var model = SGS.Modules.WFL.Application.Extensions.WflSeeder.QtnQuoteApproval();
