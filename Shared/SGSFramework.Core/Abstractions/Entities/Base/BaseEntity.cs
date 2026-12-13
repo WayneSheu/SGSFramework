@@ -13,9 +13,9 @@ namespace SGSFramework.Core.Abstractions.Entities.Base
             Id = Guid.NewGuid();
         }
 
-        private List<Event> _domainEvents;
+        private List<Event>? _domainEvents;
 
-        public IReadOnlyCollection<Event> DomainEvents => _domainEvents?.AsReadOnly();
+        public IReadOnlyCollection<Event> DomainEvents => _domainEvents?.AsReadOnly() ?? (IReadOnlyCollection<Event>)Array.Empty<Event>();
 
         public void AddDomainEvent(Event domainEvent)
         {

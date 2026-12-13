@@ -62,7 +62,7 @@ public class DatabaseMenuResolutionStrategy : IMenuResolutionStrategy
                     Title = m.DisplayName,
                     Path = m.Route,
                     Component = m.Component,
-                    Icon = m.Icon,
+                    Icon = m.Icon ?? string.Empty,
                     Order = m.DisplayOrder,
                     Type = m.Type,
                     ModuleName = m.ModuleName,

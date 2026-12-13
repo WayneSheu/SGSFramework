@@ -73,7 +73,10 @@ public class UserLabMapping : IAuditable
 
     [DisplayName("建立人員識別鍵")]
     [Comment("建立人員識別鍵")]    
+    // CreatedBy 欄位允許 NULL（舊資料無建立者）；IAuditable 宣告為非 Null，為避免變動 EF 欄位而局部抑制 CS8766
+#pragma warning disable CS8766
     public string? CreatedBy { get; set; }
+#pragma warning restore CS8766
 
     [DisplayName("最後更新時間")]
     [Comment("最後更新時間")]

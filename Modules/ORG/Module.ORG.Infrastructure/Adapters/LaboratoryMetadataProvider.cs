@@ -22,11 +22,11 @@ namespace SGS.Modules.ORG.Infrastructure.Adapters
                 .AsNoTracking()
                 .FirstOrDefaultAsync(l => l.Id == labId, cancellationToken);
 
-            if (lab is null) return null;
+            if (lab is null || lab.TenantLabId is not { } tenantId) return null;
 
             return new LaboratoryMetadataDto(
                 LabId: lab.Id,
-                TenantLabId: lab.TenantLabId.Value,
+                TenantLabId: tenantId,
                 Category: lab.Code,
                 DepartmentCode: lab.Code,
                 Code: lab.Code,
@@ -40,11 +40,11 @@ namespace SGS.Modules.ORG.Infrastructure.Adapters
                 .AsNoTracking()
                 .FirstOrDefaultAsync(l => l.TenantLabId == tenantLabId, cancellationToken);
 
-            if (lab is null) return null;
+            if (lab is null || lab.TenantLabId is not { } tenantId) return null;
 
             return new LaboratoryMetadataDto(
                 LabId: lab.Id,
-                TenantLabId: lab.TenantLabId.Value,
+                TenantLabId: tenantId,
                 Category: lab.Code,
                 DepartmentCode: lab.Code,
                 Code: lab.Code,

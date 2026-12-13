@@ -12,6 +12,7 @@ namespace SGSFramework.Core.CQRS.Behaviors
     /// <typeparam name="TRequest">The type of the request being handled.</typeparam>
     /// <typeparam name="TResponse">The type of the response returned by the handler.</typeparam>
     public class PerformanceBehavior<TRequest, TResponse> : IPipelineBehavior<TRequest, TResponse>
+        where TRequest : notnull
     {
         private readonly ILogger<PerformanceBehavior<TRequest, TResponse>> _logger;
 

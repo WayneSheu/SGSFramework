@@ -171,7 +171,7 @@ public class DynamicPermissionRegistry : IPermissionRegistry
                 ControllerTitle = controllerName,
                 ModuleTitle = moduleName,
                 ActionTitle = actionName,
-                PermissionTitle = null
+                PermissionTitle = string.Empty
             };
 
             _permissions[registryKey] = permission;
@@ -331,7 +331,7 @@ public class DynamicPermissionRegistry : IPermissionRegistry
                     ControllerTitle = controllerTitle,
                     ModuleTitle = string.IsNullOrEmpty(moduleTitle) ? moduleName : moduleTitle,
                     ActionTitle = string.IsNullOrEmpty(actionTitle) ? actionName : actionTitle,
-                    PermissionTitle = permissionTitle
+                    PermissionTitle = permissionTitle ?? string.Empty
                 };
                 _permissions[registryKey] = permission;
                 _reverseIndex[bitPos] = permissionKey;

@@ -61,14 +61,14 @@ namespace SGSFramework.AuditLog.DTOs
 
         // 這些屬性是為了脫離 EF Core 後還能生存的資料
         public string Schema { get; set; }
-        public string TableName { get; set; }
+        public string? TableName { get; set; }
         public string Action { get; set; } // Insert, Update, Delete
         public DateTime Timestamp { get; set; }
 
 
-        public Dictionary<string, object> KeyValues { get; } = new();
-        public Dictionary<string, object> OldValues { get; } = new();
-        public Dictionary<string, object> NewValues { get; } = new();
+        public Dictionary<string, object?> KeyValues { get; } = new();
+        public Dictionary<string, object?> OldValues { get; } = new();
+        public Dictionary<string, object?> NewValues { get; } = new();
 
         //來自 HTTP Context 的環境資訊
         public string? TraceId { get; set; }
@@ -101,7 +101,7 @@ namespace SGSFramework.AuditLog.DTOs
 
         // 專門用於多對多關聯的資訊
         public RelationMetadata? RelationInfo { get; set; }
-        public object EncriptionHelper { get; private set; }
+        public object? EncriptionHelper { get; private set; }
     }
 
     /// <summary>
@@ -111,9 +111,9 @@ namespace SGSFramework.AuditLog.DTOs
 
     public class RelationMetadata
     {
-        public string LeftEntityName { get; set; }  // 例如：Student
-        public string LeftId { get; set; }          // 例如：StudentId = 1
-        public string RightEntityName { get; set; } // 例如：Course
-        public string RightId { get; set; }         // 例如：CourseId = 101
+        public string LeftEntityName { get; set; } = string.Empty;  // 例如：Student
+        public string LeftId { get; set; } = string.Empty;          // 例如：StudentId = 1
+        public string RightEntityName { get; set; } = string.Empty; // 例如：Course
+        public string RightId { get; set; } = string.Empty;         // 例如：CourseId = 101
     }
 }

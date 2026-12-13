@@ -39,7 +39,7 @@ namespace SGSFramework.Core.Mask
         /// </summary>
         /// <param name="input">內容</param>
         /// <param name="propertyName">屬性名稱 (若提供可觸發姓名遮罩)</param>
-        public string MaskString(string input, string propertyName = "")
+        public string MaskString(string input, string? propertyName = "")
         {
             if (string.IsNullOrWhiteSpace(input)) return input;
             string result = input;

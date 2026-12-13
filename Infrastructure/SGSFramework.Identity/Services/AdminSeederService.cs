@@ -89,7 +89,7 @@ namespace SGSFramework.Identity.Services
                 // ==========================================
                 // 1. 透過 Options 配置動態初始化系統預設角色範本 (整合 ARBAC Scope 與 Hierarchy)
                 // ==========================================
-                foreach (var rule in _seedOptions.Roles)
+                foreach (var rule in _seedOptions.Roles ?? [])
                 {
                     cancellationToken.ThrowIfCancellationRequested();
 
@@ -207,8 +207,9 @@ namespace SGSFramework.Identity.Services
                 // ==========================================
                 // 3. 動態取得管理員角色名稱並安全綁定角色與全域 Claim
                 // ==========================================
-                var adminRoleRule = _seedOptions.Roles.FirstOrDefault(r => r.AssignAll)
-                                    ?? _seedOptions.Roles.FirstOrDefault();
+                var seedRoles = _seedOptions.Roles ?? [];
+                var adminRoleRule = seedRoles.FirstOrDefault(r => r.AssignAll)
+                                    ?? seedRoles.FirstOrDefault();
                 string targetRoleName = adminRoleRule?.RoleName ?? "系統管理員";
 
                 if (!await _roleManager.RoleExistsAsync(targetRoleName).ConfigureAwait(false))

@@ -71,7 +71,7 @@ namespace SGSFramework.AuthTokenBucket.Queries.Menuitems
                     Title = menuItem.DisplayName,
                     Path = menuItem.Route,
                     Component = menuItem.Component,
-                    Icon = menuItem.Icon,
+                    Icon = menuItem.Icon ?? string.Empty,
                     Order = menuItem.DisplayOrder,
                     Type = menuItem.Type,
                     ModuleName = menuItem.ModuleName,

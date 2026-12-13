@@ -12,7 +12,10 @@ namespace SGSFramework.ReportEngine.Generators
 {
     public abstract class ReportGeneratorBase<TReportData> where TReportData : IReportData
     {
-        protected TReportData _reportData;
+        private TReportData? _reportData;
+
+        /// <summary>已設定的報表資料；尚未呼叫 <see cref="SetReportData"/> 時拋出例外。</summary>
+        protected TReportData ReportData => _reportData ?? throw new InvalidOperationException("尚未設定報表資料。");
 
         /// <summary>報表預設中文字型（可子集化，檔案小）。部署主機需安裝 Noto Sans TC，否則退回後備字型。</summary>
         protected const string PrimaryFontFamily = "Noto Sans TC";
@@ -28,7 +31,7 @@ namespace SGSFramework.ReportEngine.Generators
 
         public byte[] GeneratePdf()
         {
-            if (_reportData == null) throw new InvalidOperationException("尚未設定報表資料。");
+            _ = ReportData; // 驗證已設定報表資料
 
             //QuestPDF.Settings.License = LicenseType.Community;
 
@@ -67,8 +70,8 @@ namespace SGSFramework.ReportEngine.Generators
         {
             container.Row(row =>
             {
-                row.RelativeItem().Text(_reportData.ReportTitle).FontSize(16).SemiBold();
-                row.RelativeItem().AlignRight().Text($"{_reportData.QueryDate} | 查詢人: {_reportData.OperatorName}");
+                row.RelativeItem().Text(ReportData.ReportTitle).FontSize(16).SemiBold();
+                row.RelativeItem().AlignRight().Text($"{ReportData.QueryDate} | 查詢人: {ReportData.OperatorName}");
             });
         }
 

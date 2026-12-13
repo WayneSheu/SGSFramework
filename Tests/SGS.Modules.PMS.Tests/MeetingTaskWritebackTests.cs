@@ -90,11 +90,11 @@ public class MeetingTaskWritebackTests
     }
 
     [Fact]
-    public void The_null_implementation_fails_every_item_with_a_clear_reason()
+    public async Task The_null_implementation_fails_every_item_with_a_clear_reason()
     {
         var items = new[] { new MeetingTaskItem(Guid.NewGuid(), "A", null, null, null), new MeetingTaskItem(Guid.NewGuid(), "B", null, null, null) };
 
-        var results = new NullMeetingTaskWriteback().CreateTasksAsync(Request(items)).GetAwaiter().GetResult();
+        var results = await new NullMeetingTaskWriteback().CreateTasksAsync(Request(items));
 
         results.Should().HaveCount(2).And.OnlyContain(r => !r.Succeeded && r.Error!.Contains("未安裝"));
         results.Select(r => r.ActionItemId).Should().Equal(items.Select(i => i.ActionItemId));

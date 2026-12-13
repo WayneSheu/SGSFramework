@@ -22,6 +22,7 @@ namespace SGSFramework.ModulePlugin.Systems.Module.Services
             var watcher = new FileSystemWatcher(path, "*.dll");
             watcher.Deleted += async (s, e) => {
                 var moduleName = Path.GetFileNameWithoutExtension(e.Name);
+                if (string.IsNullOrEmpty(moduleName)) return;
                 //await _unloader.UnloadModuleAsync(moduleName);
                 // 當事件觸發時，建立獨立的 Scope 來執行 Unloader
                 using var scope = _scopeFactory.CreateScope();

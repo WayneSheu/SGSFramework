@@ -24,6 +24,12 @@ namespace SGSFramework.DataProtection.Strategies
 
         public async Task<string> EncryptAsync(string plainText, string keyAlias)
         {
+            // DPAPI 僅限 Windows；其他平台（如 Linux 容器）應改用其他加密策略
+            if (!OperatingSystem.IsWindows())
+            {
+                throw new PlatformNotSupportedException("Windows DPAPI 加密策略僅支援 Windows 平台。");
+            }
+
             try
             {
                 byte[] data = Encoding.UTF8.GetBytes(plainText);
@@ -40,6 +46,12 @@ namespace SGSFramework.DataProtection.Strategies
 
         public async Task<string> DecryptAsync(string cipherText, string keyAlias)
         {
+            // DPAPI 僅限 Windows；其他平台（如 Linux 容器）應改用其他加密策略
+            if (!OperatingSystem.IsWindows())
+            {
+                throw new PlatformNotSupportedException("Windows DPAPI 加密策略僅支援 Windows 平台。");
+            }
+
             try
             {
                 byte[] data = Convert.FromBase64String(cipherText);

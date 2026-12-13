@@ -1335,7 +1335,7 @@ public class PermissionManagementService<TDbContext> : IPermissionManagementServ
                 {
                     matchingRoles = await _roleManager.Roles
                         .AsNoTracking()
-                        .Where(r => targetRoleIds.Contains(r.Name))
+                        .Where(r => r.Name != null && targetRoleIds.Contains(r.Name))
                         .ToListAsync(cancellationToken)
                         .ConfigureAwait(false);
                 }
