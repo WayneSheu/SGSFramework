@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -15,6 +15,7 @@
 	<VersionPrefix>2026.08.15.1920</VersionPrefix>
 	  
 	<GenerateDocumentationFile>true</GenerateDocumentationFile>
+    <UserSecretsId>047a9fba-f28f-45ea-898c-340a623c99ad</UserSecretsId>
   </PropertyGroup>
 
   <ItemGroup>

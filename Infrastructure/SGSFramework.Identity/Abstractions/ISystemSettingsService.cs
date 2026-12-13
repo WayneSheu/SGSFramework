@@ -10,8 +10,12 @@ namespace SGSFramework.Identity.Abstractions
     /// </summary>
     public interface ISystemSettingsService
     {
-        /// <summary>取得完整系統配置（含 Identity 預設值）</summary>
-        Task<SystemSettingsDto> GetSettingsAsync(CancellationToken cancellationToken = default);
+        /// <summary>
+        /// 取得系統配置（含 Identity 預設值）。
+        /// <paramref name="category"/> 為 null / 空白時回傳全部；指定類別時僅填入該類別的區段（見 <see cref="SystemSettingCategories"/>），其餘區段維持預設空值。
+        /// </summary>
+        /// <exception cref="System.ArgumentException">類別代碼不存在</exception>
+        Task<SystemSettingsDto> GetSettingsAsync(string? category = null, CancellationToken cancellationToken = default);
 
         /// <summary>取得外觀識別設定（快取，供登入頁與 Layout 使用）</summary>
         Task<BrandingSettingsDto> GetBrandingAsync(CancellationToken cancellationToken = default);
@@ -38,7 +42,8 @@ namespace SGSFramework.Identity.Abstractions
         /// </summary>
         Task<WorkflowGovernanceSettingsDto> UpdateWorkflowGovernanceAsync(WorkflowGovernanceSettingsDto settings, string? clientIp, CancellationToken cancellationToken = default);
 
-        /// <summary>取得系統配置異動歷程（新到舊）</summary>
-        Task<IReadOnlyList<SystemSettingChangeLogDto>> GetChangeLogsAsync(int take, CancellationToken cancellationToken = default);
+        /// <summary>取得系統配置異動歷程（新到舊）；可依類別篩選（null / 空白為全部）</summary>
+        /// <exception cref="System.ArgumentException">類別代碼不存在</exception>
+        Task<IReadOnlyList<SystemSettingChangeLogDto>> GetChangeLogsAsync(int take, string? category = null, CancellationToken cancellationToken = default);
     }
 }

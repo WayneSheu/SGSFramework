@@ -31,6 +31,9 @@ namespace SGSFramework.Identity.Services
         /// <summary>未自訂時的預設系統標題</summary>
         public const string DefaultSystemTitle = "PhysLIMS 實驗室資訊管理系統";
 
+        /// <summary>未自訂時的預設系統次標題（登入頁標題下方）</summary>
+        public const string DefaultSystemSubtitle = "企業級身份驗證中心";
+
         /// <summary>Logo 圖檔大小上限 (解碼後位元組)</summary>
         public const int MaxLogoBytes = 256 * 1024;
 
@@ -50,44 +53,78 @@ namespace SGSFramework.Identity.Services
         [GeneratedRegex(@"^data:image/(png|jpeg|gif|webp|svg\+xml);base64,([A-Za-z0-9+/]+={0,2})$", RegexOptions.CultureInvariant)]
         private static partial Regex LogoDataUrlRegex();
 
-        public async Task<SystemSettingsDto> GetSettingsAsync(CancellationToken cancellationToken = default)
+        public async Task<SystemSettingsDto> GetSettingsAsync(string? category = null, CancellationToken cancellationToken = default)
         {
-            var branding = await GetBrandingAsync(cancellationToken);
-
-            var identityRow = await FindAsync(SystemSettingKeys.IdentityPolicy, tracking: false, cancellationToken);
-            var identityPolicy = _identityPolicyRuntime.Current;
-            identityPolicy.UpdatedAt = identityRow?.UpdatedAt;
-            identityPolicy.UpdatedBy = identityRow?.UpdatedByName;
-
-            var governanceRow = await FindAsync(SystemSettingKeys.RoleGovernance, tracking: false, cancellationToken);
-            var workflowRow = await FindAsync(SystemSettingKeys.WorkflowGovernance, tracking: false, cancellationToken);
-
-            return new SystemSettingsDto
+            if (!SystemSettingCategories.TryNormalize(category, out var normalized))
             {
-                Branding = branding,
-                IdentityPolicy = identityPolicy,
-                IdentityPolicyDefaults = _identityPolicyRuntime.Defaults,
-                RoleGovernance = new RoleGovernanceSettingsDto
+                throw new ArgumentException($"不支援的系統配置類別：{category}。", nameof(category));
+            }
+
+            // category 為 null 時全部載入；指定類別時僅查詢該類別，其餘區段維持預設空值
+            bool Wants(string name) => normalized is null || string.Equals(normalized, name, StringComparison.OrdinalIgnoreCase);
+
+            var branding = new BrandingSettingsDto();
+            var identityPolicy = new IdentityPolicySettingsDto();
+            var identityDefaults = new IdentityPolicySettingsDto();
+            var roleGovernance = new RoleGovernanceSettingsDto();
+            var roleGovernanceDefaults = new RoleGovernanceSettingsDto();
+            var workflow = new WorkflowGovernanceSettingsDto();
+            var workflowDefaults = new WorkflowGovernanceSettingsDto();
+
+            if (Wants(SystemSettingCategories.Branding))
+            {
+                branding = await GetBrandingAsync(cancellationToken);
+            }
+
+            if (Wants(SystemSettingCategories.IdentityPolicy))
+            {
+                var identityRow = await FindAsync(SystemSettingKeys.IdentityPolicy, tracking: false, cancellationToken);
+                identityPolicy = _identityPolicyRuntime.Current;
+                identityPolicy.UpdatedAt = identityRow?.UpdatedAt;
+                identityPolicy.UpdatedBy = identityRow?.UpdatedByName;
+                identityDefaults = _identityPolicyRuntime.Defaults;
+            }
+
+            if (Wants(SystemSettingCategories.RoleGovernance))
+            {
+                var governanceRow = await FindAsync(SystemSettingKeys.RoleGovernance, tracking: false, cancellationToken);
+                roleGovernance = new RoleGovernanceSettingsDto
                 {
                     RequireApproval = await _roleGovernanceService.IsApprovalRequiredAsync(cancellationToken),
                     UpdatedAt = governanceRow?.UpdatedAt,
                     UpdatedBy = governanceRow?.UpdatedByName
-                },
-                RoleGovernanceDefaults = new RoleGovernanceSettingsDto { RequireApproval = _roleGovernanceService.DefaultRequireApproval },
-                WorkflowGovernance = new WorkflowGovernanceSettingsDto
+                };
+                roleGovernanceDefaults = new RoleGovernanceSettingsDto { RequireApproval = _roleGovernanceService.DefaultRequireApproval };
+            }
+
+            if (Wants(SystemSettingCategories.WorkflowGovernance))
+            {
+                var workflowRow = await FindAsync(SystemSettingKeys.WorkflowGovernance, tracking: false, cancellationToken);
+                workflow = new WorkflowGovernanceSettingsDto
                 {
                     ContractSeparationRequired = await _workflowGovernance.IsContractSeparationRequiredAsync(cancellationToken),
                     CrDualSignoffRequired = await _workflowGovernance.IsCrDualSignoffRequiredAsync(cancellationToken),
                     DfmApprovalRequired = await _workflowGovernance.IsDfmApprovalRequiredAsync(cancellationToken),
                     UpdatedAt = workflowRow?.UpdatedAt,
                     UpdatedBy = workflowRow?.UpdatedByName
-                },
-                WorkflowGovernanceDefaults = new WorkflowGovernanceSettingsDto
+                };
+                workflowDefaults = new WorkflowGovernanceSettingsDto
                 {
                     ContractSeparationRequired = _workflowGovernance.DefaultContractSeparationRequired,
                     CrDualSignoffRequired = _workflowGovernance.DefaultCrDualSignoffRequired,
                     DfmApprovalRequired = _workflowGovernance.DefaultDfmApprovalRequired
-                }
+                };
+            }
+
+            return new SystemSettingsDto
+            {
+                Branding = branding,
+                IdentityPolicy = identityPolicy,
+                IdentityPolicyDefaults = identityDefaults,
+                RoleGovernance = roleGovernance,
+                RoleGovernanceDefaults = roleGovernanceDefaults,
+                WorkflowGovernance = workflow,
+                WorkflowGovernanceDefaults = workflowDefaults
             };
         }
 
@@ -252,6 +289,11 @@ namespace SGSFramework.Identity.Services
                 branding.SystemTitle = DefaultSystemTitle;
             }
 
+            if (string.IsNullOrWhiteSpace(branding.SystemSubtitle))
+            {
+                branding.SystemSubtitle = DefaultSystemSubtitle;
+            }
+
             branding.UpdatedAt = row?.UpdatedAt;
             branding.UpdatedBy = row?.UpdatedByName;
 
@@ -266,12 +308,18 @@ namespace SGSFramework.Identity.Services
             var normalized = new BrandingSettingsDto
             {
                 SystemTitle = branding.SystemTitle?.Trim() ?? string.Empty,
+                SystemSubtitle = string.IsNullOrWhiteSpace(branding.SystemSubtitle) ? null : branding.SystemSubtitle.Trim(),
                 LogoDataUrl = string.IsNullOrWhiteSpace(branding.LogoDataUrl) ? null : branding.LogoDataUrl.Trim()
             };
 
             if (normalized.SystemTitle.Length is 0 or > 100)
             {
                 throw new ArgumentException("系統標題不可為空，且長度不可超過 100 字。");
+            }
+
+            if (normalized.SystemSubtitle is { Length: > 100 })
+            {
+                throw new ArgumentException("系統次標題長度不可超過 100 字。");
             }
 
             if (normalized.LogoDataUrl is not null)
@@ -285,6 +333,12 @@ namespace SGSFramework.Identity.Services
             if (!string.Equals(previous.SystemTitle, normalized.SystemTitle, StringComparison.Ordinal))
             {
                 changes.Add($"系統標題：{previous.SystemTitle} → {normalized.SystemTitle}");
+            }
+            // previous 已套用預設值，故以「生效值」比較，清空次標題等同恢復預設
+            var effectiveSubtitle = normalized.SystemSubtitle ?? DefaultSystemSubtitle;
+            if (!string.Equals(previous.SystemSubtitle, effectiveSubtitle, StringComparison.Ordinal))
+            {
+                changes.Add($"系統次標題：{previous.SystemSubtitle} → {effectiveSubtitle}");
             }
             if (!string.Equals(previous.LogoDataUrl, normalized.LogoDataUrl, StringComparison.Ordinal))
             {
@@ -356,12 +410,23 @@ namespace SGSFramework.Identity.Services
             return current;
         }
 
-        public async Task<IReadOnlyList<SystemSettingChangeLogDto>> GetChangeLogsAsync(int take, CancellationToken cancellationToken = default)
+        public async Task<IReadOnlyList<SystemSettingChangeLogDto>> GetChangeLogsAsync(int take, string? category = null, CancellationToken cancellationToken = default)
         {
             take = Math.Clamp(take, 1, 500);
 
-            return await _dbContext.Set<SystemSettingChangeLog>()
-                .AsNoTracking()
+            if (!SystemSettingCategories.TryNormalize(category, out var normalized))
+            {
+                throw new ArgumentException($"不支援的系統配置類別：{category}。", nameof(category));
+            }
+
+            var query = _dbContext.Set<SystemSettingChangeLog>().AsNoTracking();
+            if (normalized is not null)
+            {
+                var settingKey = SystemSettingCategories.KeyByCategory[normalized];
+                query = query.Where(l => l.SettingKey == settingKey);
+            }
+
+            return await query
                 .OrderByDescending(l => l.CreatedAt)
                 .Take(take)
                 .Select(l => new SystemSettingChangeLogDto

@@ -44,13 +44,22 @@ public sealed class SystemSettingsController : ApiControllerBase
     [Function("GetSystemSettings", "系統配置", Icon = "fa-solid fa-sliders", Order = 1, Description = "檢視與維護系統外觀識別與 Identity 安全規則", IsMenu = true, Path = "/sgsframework.system/systemsettings")]
     [RequiresPermission("SYSTEM.SYSTEMSETTINGS.READ")]
     [EndpointSummary("取得系統配置")]
-    [EndpointDescription("取得外觀識別、目前生效的 Identity 規則與預設規則。")]
+    [EndpointDescription("取得外觀識別、目前生效的 Identity 規則與預設規則。可用 category 指定類別（branding、identity-policy、role-governance、workflow-governance），未指定則回傳全部。")]
     [ProducesResponseType(typeof(SystemSettingsDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
-    public async Task<IActionResult> GetSettings(CancellationToken cancellationToken = default)
+    public async Task<IActionResult> GetSettings([FromQuery] string? category = null, CancellationToken cancellationToken = default)
     {
-        var settings = await _systemSettingsService.GetSettingsAsync(cancellationToken);
-        return Ok(settings);
+        try
+        {
+            var settings = await _systemSettingsService.GetSettingsAsync(category, cancellationToken);
+            return Ok(settings);
+        }
+        catch (ArgumentException ex)
+        {
+            _logger.LogWarning(ex, "取得系統配置之類別參數無效。");
+            return InvalidRequest(ex.Message);
+        }
     }
 
     /// <summary>
@@ -70,6 +79,7 @@ public sealed class SystemSettingsController : ApiControllerBase
         return Ok(new BrandingSettingsDto
         {
             SystemTitle = branding.SystemTitle,
+            SystemSubtitle = branding.SystemSubtitle,
             LogoDataUrl = branding.LogoDataUrl,
             UpdatedAt = branding.UpdatedAt
         });
@@ -181,12 +191,24 @@ public sealed class SystemSettingsController : ApiControllerBase
     [Function("GetSystemSettingChangeLogs", "系統配置異動紀錄", Icon = "fa-solid fa-clock-rotate-left", Order = 5, Description = "檢視系統配置異動歷程")]
     [RequiresPermission("SYSTEM.SYSTEMSETTINGS.READ")]
     [EndpointSummary("系統配置異動紀錄")]
-    [EndpointDescription("取得系統配置異動歷程（新到舊，預設 100 筆）。")]
+    [EndpointDescription("取得系統配置異動歷程（新到舊，預設 100 筆）；可用 category 篩選單一配置類別。")]
     [ProducesResponseType(typeof(IReadOnlyList<SystemSettingChangeLogDto>), StatusCodes.Status200OK)]
-    public async Task<IActionResult> GetChangeLogs([FromQuery] int take = 100, CancellationToken cancellationToken = default)
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> GetChangeLogs(
+        [FromQuery] int take = 100,
+        [FromQuery] string? category = null,
+        CancellationToken cancellationToken = default)
     {
-        var logs = await _systemSettingsService.GetChangeLogsAsync(take, cancellationToken);
-        return Ok(logs);
+        try
+        {
+            var logs = await _systemSettingsService.GetChangeLogsAsync(take, category, cancellationToken);
+            return Ok(logs);
+        }
+        catch (ArgumentException ex)
+        {
+            _logger.LogWarning(ex, "取得系統配置異動紀錄之類別參數無效。");
+            return InvalidRequest(ex.Message);
+        }
     }
 
     private string? ClientIp => HttpContext.Connection.RemoteIpAddress?.ToString();

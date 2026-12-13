@@ -5,6 +5,45 @@ using System.ComponentModel.DataAnnotations;
 namespace SGSFramework.Identity.DTOs
 {
     /// <summary>
+    /// 系統配置類別代碼（供 GetSettings / 異動紀錄查詢篩選）。
+    /// 每個類別對應一筆 core.SystemSettings 的 Key，亦即異動紀錄的 SettingKey。
+    /// </summary>
+    public static class SystemSettingCategories
+    {
+        public const string Branding = "branding";
+        public const string IdentityPolicy = "identity-policy";
+        public const string RoleGovernance = "role-governance";
+        public const string WorkflowGovernance = "workflow-governance";
+
+        /// <summary>類別代碼 → 異動紀錄 SettingKey</summary>
+        public static IReadOnlyDictionary<string, string> KeyByCategory { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            [Branding] = "Branding",
+            [IdentityPolicy] = "IdentityPolicy",
+            [RoleGovernance] = SGSFramework.AuthTokenBucket.Services.RoleGovernanceSettingKeys.Key,
+            [WorkflowGovernance] = SGSFramework.Core.Abstractions.Governance.WorkflowGovernanceSettingKeys.Key
+        };
+
+        /// <summary>嘗試正規化類別代碼；空白視為不篩選（回傳 true 且 category 為 null）</summary>
+        public static bool TryNormalize(string? input, out string? category)
+        {
+            category = null;
+            if (string.IsNullOrWhiteSpace(input)) return true;
+
+            var trimmed = input.Trim();
+            foreach (var name in KeyByCategory.Keys)
+            {
+                if (string.Equals(name, trimmed, StringComparison.OrdinalIgnoreCase))
+                {
+                    category = name;
+                    return true;
+                }
+            }
+            return false;
+        }
+    }
+
+    /// <summary>
     /// 系統配置總覽（管理頁面使用）
     /// </summary>
     public sealed class SystemSettingsDto
@@ -79,6 +118,10 @@ namespace SGSFramework.Identity.DTOs
         [Required(AllowEmptyStrings = false, ErrorMessage = "系統標題不可為空。")]
         [StringLength(100, ErrorMessage = "系統標題長度不可超過 100 字。")]
         public string SystemTitle { get; set; } = string.Empty;
+
+        /// <summary>系統次標題（顯示於登入頁標題下方）；null 或空白表示使用預設文字</summary>
+        [StringLength(100, ErrorMessage = "系統次標題長度不可超過 100 字。")]
+        public string? SystemSubtitle { get; set; }
 
         /// <summary>Logo 圖片 (data:image/...;base64,...)；null 表示使用系統預設圖示</summary>
         public string? LogoDataUrl { get; set; }
