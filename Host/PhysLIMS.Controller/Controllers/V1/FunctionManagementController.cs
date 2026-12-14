@@ -25,17 +25,108 @@ namespace SGSFramework.ApiInfrastructure.Controllers.V1;
 public sealed class FunctionManagementController : ApiControllerBase
 {
     private readonly IControllerMetadataService _controllerMetadataService;
+    private readonly IOrphanFunctionService _orphanFunctionService;
     private readonly ILogger<FunctionManagementController> _logger;
 
     public FunctionManagementController(
         IControllerMetadataService controllerMetadataService,
+        IOrphanFunctionService orphanFunctionService,
         ILogger<FunctionManagementController> logger)
     {
         ArgumentNullException.ThrowIfNull(controllerMetadataService);
+        ArgumentNullException.ThrowIfNull(orphanFunctionService);
         ArgumentNullException.ThrowIfNull(logger);
 
         _controllerMetadataService = controllerMetadataService;
+        _orphanFunctionService = orphanFunctionService;
         _logger = logger;
+    }
+
+    /// <summary>
+    /// 預覽孤兒功能 (程式碼已移除、資料庫仍殘留的功能中繼資料)，唯讀不異動資料
+    /// </summary>
+    [HttpGet("orphans")]
+    [Function("GetOrphanFunctions", "預覽孤兒功能", Icon = "fa-solid fa-ghost", Order = 10, Description = "列出程式碼已移除但資料庫仍殘留的功能中繼資料 (唯讀預覽)。")]
+    [RequiresPermission("SYSTEM.FUNCTIONMANAGEMENT.PURGEORPHANS", "清除孤兒功能")]
+    [EndpointSummary("預覽孤兒功能")]
+    [ProducesResponseType(typeof(IReadOnlyList<OrphanFunctionDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> GetOrphanFunctions(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return Ok(await _orphanFunctionService.GetOrphansAsync(cancellationToken));
+        }
+        catch (OperationCanceledException)
+        {
+            return StatusCode(StatusCodes.Status499ClientClosedRequest);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "預覽孤兒功能時發生非預期錯誤。");
+            return StatusCode(StatusCodes.Status500InternalServerError, new ProblemDetails
+            {
+                Status = StatusCodes.Status500InternalServerError,
+                Title = "伺服器內部錯誤",
+                Detail = "預覽孤兒功能時發生系統異常，請聯繫系統管理員。",
+                Instance = HttpContext.Request.Path
+            });
+        }
+    }
+
+    /// <summary>
+    /// 清除指定的孤兒功能 (含其選單頁面節點)；不刪除權限定義、角色授權與權限位元
+    /// </summary>
+    [HttpPost("orphans/purge")]
+    [Function("PurgeOrphanFunctions", "清除孤兒功能", Icon = "fa-solid fa-broom", Order = 11, Description = "刪除管理者確認的孤兒功能中繼資料與其選單頁面節點，並寫入稽核紀錄。")]
+    [RequiresPermission("SYSTEM.FUNCTIONMANAGEMENT.PURGEORPHANS", "清除孤兒功能")]
+    [EndpointSummary("清除孤兒功能")]
+    [ProducesResponseType(typeof(OrphanPurgeResultDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> PurgeOrphanFunctions(
+        [FromBody] PurgeOrphanFunctionsRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        try
+        {
+            var result = await _orphanFunctionService.PurgeAsync(
+                request.Ids,
+                HttpContext.Connection.RemoteIpAddress?.ToString(),
+                cancellationToken);
+            return Ok(result);
+        }
+        catch (ArgumentException ex)
+        {
+            _logger.LogWarning(ex, "清除孤兒功能之請求內容無效。");
+            return BadRequest(new ProblemDetails
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Title = "無效的請求參數",
+                Detail = ex.Message,
+                Instance = HttpContext.Request.Path
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            return StatusCode(StatusCodes.Status499ClientClosedRequest);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "清除孤兒功能時發生非預期錯誤。");
+            return StatusCode(StatusCodes.Status500InternalServerError, new ProblemDetails
+            {
+                Status = StatusCodes.Status500InternalServerError,
+                Title = "伺服器內部錯誤",
+                Detail = "清除孤兒功能時發生系統異常，請聯繫系統管理員。",
+                Instance = HttpContext.Request.Path
+            });
+        }
     }
 
     /// <summary>

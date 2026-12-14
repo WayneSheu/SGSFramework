@@ -15,8 +15,6 @@ using SGSFramework.Core.Controllers.Providers;
 using SGSFramework.Core.Converters; // 引用 NullableGuidJsonConverter 所在的命名空間
 using SGSFramework.Identity.Abstractions;
 using SGSFramework.Identity.Services;
-using SGSFramework.SPAModulePlugin.Extensions;
-using SGSFramework.SPAModulePlugin.Presentation.Controllers.v1;
 
 public static class ServiceCollectionExtensions
 {
@@ -49,13 +47,18 @@ public static class ServiceCollectionExtensions
             options.JsonSerializerOptions.Converters.Add(new NullableGuidJsonConverter());
         });
 
-        // 確保 SPAModuleController 所在的 Assembly 被 MVC 框架發現
-        mvcBuilder.AddApplicationPart(typeof(SPAModuleController).Assembly);
-
         services.AddScoped<IControllerMetadataService, ControllerMetadataService>();
+        services.AddScoped<IOrphanFunctionService, OrphanFunctionService>();
 
         // 系統配置管理：設定服務 + Identity 規則執行期套用 (啟動時自資料庫載入)
         services.AddScoped<ISystemSettingsService, SystemSettingsService>();
+        // 系統配置類別目錄：核心類別在此宣告；外掛模組若要登錄自己的配置類別，可於各自 DI 註冊 ISystemSettingCategoryContributor / AddSystemSettingCategory<T>（目前決議：外掛模組配置回歸各模組自己的設定頁，不在系統配置顯示），
+        // 目錄依「所屬模組是否已載入且啟用」決定可見性（卸載 / 停用 / 未安裝皆不顯示）。
+        foreach (var contributor in SGSFramework.Identity.Services.BuiltInSettingCategories.Create())
+        {
+            services.AddSingleton(contributor);
+        }
+        services.AddScoped<SGSFramework.Identity.Abstractions.ISystemSettingCategoryCatalog, SGSFramework.Identity.Services.SystemSettingCategoryCatalog>();
         // 動態規則引擎（引擎本體由 Host 載入；規則來源由 RUL 外掛覆寫）
         services.AddDynamicRuleEngine();
         services.AddRuleTarget<SGSFramework.Core.Abstractions.Entities.Identities.ApplicationUser>("使用者（使用者管理的成員範圍）");
@@ -72,7 +75,6 @@ public static class ServiceCollectionExtensions
         services.AddScoped<IEntityDescriptionProvider, EfModelDescriptionProvider>();
         services.AddScoped<IMigrationHistoryProvider, EfMigrationHistoryProvider>();
         services.AddScoped<IDatabaseSchemaService, SqlServerDatabaseSchemaService>();
-        services.AddSPAModulePlugin();
 
         return services;
     }

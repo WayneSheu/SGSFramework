@@ -5,6 +5,7 @@ using SGSFramework.AuthTokenBucket.Services;
 using SGSFramework.Core.Abstractions.Entities.SystemSettings;
 using SGSFramework.Core.Abstractions.Governance;
 using SGSFramework.Core.Abstractions.Identities;
+using SGSFramework.Core.SystemSettings;
 using SGSFramework.Identity.Abstractions;
 using SGSFramework.Identity.DTOs;
 using System;
@@ -23,6 +24,8 @@ namespace SGSFramework.Identity.Services
         IMemoryCache cache,
         ICurrentUserService currentUserService,
         IPermissionChangeNotifier permissionChangeNotifier,
+        IModuleStatusReader moduleStatusReader,
+        ISystemSettingCategoryCatalog categoryCatalog,
         IdentityPolicyRuntime identityPolicyRuntime,
         IRoleGovernanceService roleGovernanceService,
         SGSFramework.Core.Abstractions.Governance.IWorkflowGovernanceSettings workflowGovernanceSettings,
@@ -45,6 +48,8 @@ namespace SGSFramework.Identity.Services
         private readonly IMemoryCache _cache = cache ?? throw new ArgumentNullException(nameof(cache));
         private readonly ICurrentUserService _currentUserService = currentUserService ?? throw new ArgumentNullException(nameof(currentUserService));
         private readonly IPermissionChangeNotifier _permissionChangeNotifier = permissionChangeNotifier ?? throw new ArgumentNullException(nameof(permissionChangeNotifier));
+        private readonly IModuleStatusReader _moduleStatus = moduleStatusReader ?? throw new ArgumentNullException(nameof(moduleStatusReader));
+        private readonly ISystemSettingCategoryCatalog _catalog = categoryCatalog ?? throw new ArgumentNullException(nameof(categoryCatalog));
         private readonly IdentityPolicyRuntime _identityPolicyRuntime = identityPolicyRuntime ?? throw new ArgumentNullException(nameof(identityPolicyRuntime));
         private readonly IRoleGovernanceService _roleGovernanceService = roleGovernanceService ?? throw new ArgumentNullException(nameof(roleGovernanceService));
         private readonly SGSFramework.Core.Abstractions.Governance.IWorkflowGovernanceSettings _workflowGovernance = workflowGovernanceSettings ?? throw new ArgumentNullException(nameof(workflowGovernanceSettings));
@@ -56,10 +61,9 @@ namespace SGSFramework.Identity.Services
 
         public async Task<SystemSettingsDto> GetSettingsAsync(string? category = null, CancellationToken cancellationToken = default)
         {
-            if (!SystemSettingCategories.TryNormalize(category, out var normalized))
-            {
-                throw new ArgumentException($"不支援的系統配置類別：{category}。", nameof(category));
-            }
+            // 以類別目錄驗證：未登錄 → 400（列出有效代碼）；所屬模組未安裝 / 已停用 / 已卸載 → 400
+            var normalized = await ResolveCategoryAsync(category, cancellationToken);
+            var availableCategories = await _catalog.GetAvailableAsync(cancellationToken);
 
             // category 為 null 時全部載入；指定類別時僅查詢該類別，其餘區段維持預設空值
             bool Wants(string name) => normalized is null || string.Equals(normalized, name, StringComparison.OrdinalIgnoreCase);
@@ -112,7 +116,8 @@ namespace SGSFramework.Identity.Services
                     PmsCrUseWorkflow = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.PmsCr, cancellationToken),
                     QtnUseWorkflow = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.Qtn, cancellationToken),
                     UpdatedAt = workflowRow?.UpdatedAt,
-                    UpdatedBy = workflowRow?.UpdatedByName
+                    UpdatedBy = workflowRow?.UpdatedByName,
+                    UnavailableFields = availableCategories.FirstOrDefault(a => a.Contributor?.Code == SystemSettingCategories.WorkflowGovernance)?.UnavailableFields.ToList() ?? []
                 };
                 workflowDefaults = new WorkflowGovernanceSettingsDto
                 {
@@ -133,6 +138,28 @@ namespace SGSFramework.Identity.Services
                 WorkflowGovernance = workflow,
                 WorkflowGovernanceDefaults = workflowDefaults
             };
+        }
+
+        /// <summary>
+        /// 驗證並正規化類別代碼；空白代表不篩選（回傳 null）。
+        /// </summary>
+        /// <exception cref="ArgumentException">類別未登錄，或所屬模組不可用</exception>
+        private async Task<string?> ResolveCategoryAsync(string? category, CancellationToken cancellationToken)
+        {
+            if (string.IsNullOrWhiteSpace(category)) return null;
+
+            var availability = await _catalog.GetAvailabilityAsync(category, cancellationToken);
+            if (!availability.Registered)
+            {
+                throw new ArgumentException($"不支援的系統配置類別：{category}。有效類別：{string.Join('、', _catalog.RegisteredCodes)}。", nameof(category));
+            }
+
+            if (!availability.Available)
+            {
+                throw new ArgumentException($"系統配置類別目前不可用（所屬模組未安裝、已停用或已卸載）：{availability.Contributor!.Code}。", nameof(category));
+            }
+
+            return availability.Contributor!.Code;
         }
 
         public async Task<RoleGovernanceSettingsDto> UpdateRoleGovernanceAsync(RoleGovernanceSettingsDto settings, string? clientIp, CancellationToken cancellationToken = default)
@@ -193,7 +220,7 @@ namespace SGSFramework.Identity.Services
 
                 _logger.LogInformation("角色權限審核設定已更新並立即生效：{Changes}", string.Join("；", changes));
 
-                await BroadcastAsync(cancellationToken);
+                await BroadcastAsync(SystemSettingCategories.RoleGovernance, cancellationToken);
             }
 
             var row = await FindAsync(SystemSettingKeys.RoleGovernance, tracking: false, cancellationToken);
@@ -212,6 +239,14 @@ namespace SGSFramework.Identity.Services
         {
             ArgumentNullException.ThrowIfNull(settings);
 
+            // 外掛模組專屬欄位：所屬模組不可用時，該欄位不可修改（保留既有值，模組裝回後設定仍在）
+            var availability = await _catalog.GetAvailabilityAsync(SystemSettingCategories.WorkflowGovernance, cancellationToken);
+            if (!availability.Available)
+            {
+                throw new ArgumentException($"系統配置類別目前不可用（所屬模組未安裝、已停用或已卸載）：{SystemSettingCategories.WorkflowGovernance}。");
+            }
+            var unavailable = availability.UnavailableFields.ToHashSet(StringComparer.Ordinal);
+
             var previousSeparation = await _workflowGovernance.IsContractSeparationRequiredAsync(cancellationToken);
             var previousDual = await _workflowGovernance.IsCrDualSignoffRequiredAsync(cancellationToken);
             var previousDfm = await _workflowGovernance.IsDfmApprovalRequiredAsync(cancellationToken);
@@ -223,6 +258,22 @@ namespace SGSFramework.Identity.Services
                 [WorkflowModuleKeys.PmsCr] = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.PmsCr, cancellationToken),
                 [WorkflowModuleKeys.Qtn] = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.Qtn, cancellationToken)
             };
+            // 以既有值取代不可用欄位的傳入值：不影響 changes、isDefault 判斷與儲存內容
+            bool Keep(string property, bool incoming, bool previous) =>
+                unavailable.Contains(System.Text.Json.JsonNamingPolicy.CamelCase.ConvertName(property)) ? previous : incoming;
+
+            settings = new WorkflowGovernanceSettingsDto
+            {
+                ContractSeparationRequired = Keep(nameof(settings.ContractSeparationRequired), settings.ContractSeparationRequired, previousSeparation),
+                CrDualSignoffRequired = Keep(nameof(settings.CrDualSignoffRequired), settings.CrDualSignoffRequired, previousDual),
+                DfmApprovalRequired = Keep(nameof(settings.DfmApprovalRequired), settings.DfmApprovalRequired, previousDfm),
+                DfmUseWorkflow = Keep(nameof(settings.DfmUseWorkflow), settings.DfmUseWorkflow, previousDfmWorkflow),
+                RulUseWorkflow = Keep(nameof(settings.RulUseWorkflow), settings.RulUseWorkflow, previousModules[WorkflowModuleKeys.Rul]),
+                PmsContractUseWorkflow = Keep(nameof(settings.PmsContractUseWorkflow), settings.PmsContractUseWorkflow, previousModules[WorkflowModuleKeys.PmsContract]),
+                PmsCrUseWorkflow = Keep(nameof(settings.PmsCrUseWorkflow), settings.PmsCrUseWorkflow, previousModules[WorkflowModuleKeys.PmsCr]),
+                QtnUseWorkflow = Keep(nameof(settings.QtnUseWorkflow), settings.QtnUseWorkflow, previousModules[WorkflowModuleKeys.Qtn])
+            };
+
             var nextModules = new Dictionary<string, bool>
             {
                 [WorkflowModuleKeys.Rul] = settings.RulUseWorkflow,
@@ -301,7 +352,7 @@ namespace SGSFramework.Identity.Services
                     changes, clientIp, cancellationToken);
 
                 _logger.LogInformation("專案 / 合約審批設定已更新並立即生效：{Changes}", string.Join("；", changes));
-                await BroadcastAsync(cancellationToken);
+                await BroadcastAsync(SystemSettingCategories.WorkflowGovernance, cancellationToken);
             }
 
             var row = await FindAsync(SystemSettingKeys.WorkflowGovernance, tracking: false, cancellationToken);
@@ -316,7 +367,8 @@ namespace SGSFramework.Identity.Services
                 PmsCrUseWorkflow = settings.PmsCrUseWorkflow,
                 QtnUseWorkflow = settings.QtnUseWorkflow,
                 UpdatedAt = row?.UpdatedAt,
-                UpdatedBy = row?.UpdatedByName
+                UpdatedBy = row?.UpdatedByName,
+                UnavailableFields = unavailable.ToList()
             };
         }
 
@@ -399,7 +451,7 @@ namespace SGSFramework.Identity.Services
             await SaveAsync(SystemSettingKeys.Branding, normalized, changes, clientIp, cancellationToken);
             _cache.Remove(BrandingCacheKey);
 
-            await BroadcastAsync(cancellationToken);
+            await BroadcastAsync(SystemSettingCategories.Branding, cancellationToken);
             return await GetBrandingAsync(cancellationToken);
         }
 
@@ -445,7 +497,7 @@ namespace SGSFramework.Identity.Services
             _identityPolicyRuntime.Apply(normalized);
             _logger.LogInformation("Identity 規則已更新並立即生效：{Changes}", string.Join("；", changes));
 
-            await BroadcastAsync(cancellationToken);
+            await BroadcastAsync(SystemSettingCategories.IdentityPolicy, cancellationToken);
 
             var current = _identityPolicyRuntime.Current;
             if (!isDefault)
@@ -460,15 +512,13 @@ namespace SGSFramework.Identity.Services
         {
             take = Math.Clamp(take, 1, 500);
 
-            if (!SystemSettingCategories.TryNormalize(category, out var normalized))
-            {
-                throw new ArgumentException($"不支援的系統配置類別：{category}。", nameof(category));
-            }
+            var normalized = await ResolveCategoryAsync(category, cancellationToken);
 
             var query = _dbContext.Set<SystemSettingChangeLog>().AsNoTracking();
             if (normalized is not null)
             {
-                var settingKey = SystemSettingCategories.KeyByCategory[normalized];
+                // 唯讀的外掛類別（來自 appsettings）沒有異動紀錄：回傳空清單
+                if (!SystemSettingCategories.KeyByCategory.TryGetValue(normalized, out var settingKey)) return [];
                 query = query.Where(l => l.SettingKey == settingKey);
             }
 
@@ -485,6 +535,79 @@ namespace SGSFramework.Identity.Services
                     CreatedAt = l.CreatedAt
                 })
                 .ToListAsync(cancellationToken);
+        }
+
+        public async Task<SystemSettingVersionsDto> GetVersionsAsync(CancellationToken cancellationToken = default)
+        {
+            // 版本以異動紀錄的最新時間戳為準：任何儲存（含恢復預設）都會寫入紀錄，故版本單調遞增。
+            // 類別清單以類別目錄為準：外掛模組登錄後自動涵蓋；所屬模組不可用的類別整個不列出。
+            var available = await _catalog.GetAvailableAsync(cancellationToken);
+
+            var keys = SystemSettingCategories.KeyByCategory.Values.ToList();
+            var latest = await _dbContext.Set<SystemSettingChangeLog>()
+                .AsNoTracking()
+                .Where(l => keys.Contains(l.SettingKey))
+                .GroupBy(l => l.SettingKey)
+                .Select(g => new { SettingKey = g.Key, UpdatedAt = g.Max(l => l.CreatedAt) })
+                .ToListAsync(cancellationToken);
+
+            var versions = new Dictionary<string, SystemSettingVersionItemDto>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in available)
+            {
+                var code = item.Contributor!.Code;
+                // 沒有資料庫設定鍵的外掛唯讀類別：版本固定為 0（值隨 appsettings 變動，不經系統配置頁異動）
+                var row = SystemSettingCategories.KeyByCategory.TryGetValue(code, out var settingKey)
+                    ? latest.FirstOrDefault(x => string.Equals(x.SettingKey, settingKey, StringComparison.Ordinal))
+                    : null;
+
+                versions[code] = new SystemSettingVersionItemDto
+                {
+                    Version = row?.UpdatedAt.ToUnixTimeMilliseconds() ?? 0,
+                    UpdatedAt = row?.UpdatedAt,
+                    UnavailableFields = item.UnavailableFields
+                };
+            }
+
+            return new SystemSettingVersionsDto { Versions = versions };
+        }
+
+        public async Task<SystemSettingCategoriesDto> GetCategoriesAsync(CancellationToken cancellationToken = default)
+        {
+            var available = await _catalog.GetAvailableAsync(cancellationToken);
+            var versions = (await GetVersionsAsync(cancellationToken)).Versions;
+
+            var categories = available.Select(item =>
+            {
+                var c = item.Contributor!;
+                versions.TryGetValue(c.Code, out var version);
+                return new SystemSettingCategoryInfoDto
+                {
+                    Code = c.Code,
+                    Title = c.Title,
+                    OwnerModule = c.OwnerModule,
+                    ConfigSection = c.ConfigSection,
+                    Source = c.Source switch
+                    {
+                        SystemSettingSource.Database => "database",
+                        SystemSettingSource.AppSettingsAndDatabase => "appsettings+database",
+                        _ => "appsettings"
+                    },
+                    Editable = c.Editable,
+                    Endpoint = c.Endpoint,
+                    Version = version?.Version ?? 0,
+                    UpdatedAt = version?.UpdatedAt,
+                    UnavailableFields = item.UnavailableFields,
+                    Fields = c.Fields.Select(f => new SystemSettingFieldInfoDto
+                    {
+                        Name = f.Name,
+                        OwnerModule = f.OwnerModule ?? c.OwnerModule,
+                        Sensitive = f.Sensitive,
+                        Available = !item.UnavailableFields.Contains(f.Name, StringComparer.Ordinal)
+                    }).ToList()
+                };
+            }).ToList();
+
+            return new SystemSettingCategoriesDto { Categories = categories };
         }
 
         private static void ValidateLogo(string dataUrl)
@@ -593,11 +716,11 @@ namespace SGSFramework.Identity.Services
         private static T? Deserialize<T>(SystemSetting? row) where T : class =>
             string.IsNullOrWhiteSpace(row?.Value) ? null : JsonSerializer.Deserialize<T>(row.Value, SystemSettingKeys.JsonOptions);
 
-        private async Task BroadcastAsync(CancellationToken cancellationToken)
+        private async Task BroadcastAsync(string category, CancellationToken cancellationToken)
         {
             try
             {
-                await _permissionChangeNotifier.BroadcastAsync(SystemSettingKeys.ChangedReason, cancellationToken);
+                await _permissionChangeNotifier.BroadcastAsync(SystemSettingKeys.ChangedReason, category, cancellationToken);
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

@@ -67,6 +67,7 @@ namespace SGSFramework.Identity.DTOs
 
         /// <summary>appsettings 中的專案管理 / 合約管理審批預設值</summary>
         public WorkflowGovernanceSettingsDto WorkflowGovernanceDefaults { get; init; } = new();
+
     }
 
     /// <summary>
@@ -101,6 +102,12 @@ namespace SGSFramework.Identity.DTOs
         public DateTimeOffset? UpdatedAt { get; set; }
 
         public string? UpdatedBy { get; set; }
+
+        /// <summary>
+        /// （僅回應）所屬外掛模組已停用、已卸載或未安裝，因而不應顯示的欄位（camelCase 屬性名，例如 rulUseWorkflow）。
+        /// 這些欄位的值僅為保留的既有值，前端應隱藏且不可修改；儲存時伺服器會忽略其傳入值。
+        /// </summary>
+        public List<string> UnavailableFields { get; set; } = [];
     }
 
     /// <summary>
@@ -194,6 +201,27 @@ namespace SGSFramework.Identity.DTOs
     /// <summary>
     /// 系統配置異動歷程
     /// </summary>
+    public sealed class SystemSettingVersionsDto
+    {
+        /// <summary>類別代碼 → 版本資訊（類別代碼見 <see cref="SystemSettingCategories"/>）</summary>
+        public IReadOnlyDictionary<string, SystemSettingVersionItemDto> Versions { get; init; } = new Dictionary<string, SystemSettingVersionItemDto>();
+    }
+
+    /// <summary>單一配置類別的版本</summary>
+    public sealed class SystemSettingVersionItemDto
+    {
+        /// <summary>版本（最新異動的 Unix 毫秒時間戳；0 表示從未異動）</summary>
+        public long Version { get; init; }
+
+        public DateTimeOffset? UpdatedAt { get; init; }
+
+        /// <summary>
+        /// 所屬外掛模組不可用而不應顯示的欄位（camelCase）；模組卸載 / 裝回時此清單改變，
+        /// 前端應視為「該類別需重新載入」（與 version 變動同等處理）。
+        /// </summary>
+        public IReadOnlyList<string> UnavailableFields { get; init; } = [];
+    }
+
     public sealed class SystemSettingChangeLogDto
     {
         public Guid Id { get; init; }
@@ -202,5 +230,60 @@ namespace SGSFramework.Identity.DTOs
         public string? ActorName { get; init; }
         public string? ClientIp { get; init; }
         public DateTimeOffset CreatedAt { get; init; }
+    }
+}
+
+
+namespace SGSFramework.Identity.DTOs
+{
+    /// <summary>配置類別的欄位資訊（類別目錄用）</summary>
+    public sealed class SystemSettingFieldInfoDto
+    {
+        public string Name { get; init; } = string.Empty;
+
+        /// <summary>欄位所屬模組；null 表示核心</summary>
+        public string? OwnerModule { get; init; }
+
+        public bool Sensitive { get; init; }
+
+        /// <summary>所屬模組是否可用（false 時前端應隱藏）</summary>
+        public bool Available { get; init; } = true;
+    }
+
+    /// <summary>
+    /// 系統配置類別目錄項目：前端依此得知「有哪些類別、對應 appsettings 哪一段、誰擁有、能否編輯」。
+    /// 只列出所屬模組已載入且啟用的類別。
+    /// </summary>
+    public sealed class SystemSettingCategoryInfoDto
+    {
+        public string Code { get; init; } = string.Empty;
+        public string Title { get; init; } = string.Empty;
+
+        /// <summary>擁有此類別的外掛模組；null 表示核心配置</summary>
+        public string? OwnerModule { get; init; }
+
+        /// <summary>對應的 appsettings 區段路徑；無則為 null</summary>
+        public string? ConfigSection { get; init; }
+
+        /// <summary>appsettings | database | appsettings+database</summary>
+        public string Source { get; init; } = "appsettings";
+
+        public bool Editable { get; init; }
+
+        /// <summary>專屬端點（相對於 /api/v1）；null 表示由 system-settings 端點提供</summary>
+        public string? Endpoint { get; init; }
+
+        public long Version { get; init; }
+
+        public DateTimeOffset? UpdatedAt { get; init; }
+
+        public IReadOnlyList<string> UnavailableFields { get; init; } = [];
+
+        public IReadOnlyList<SystemSettingFieldInfoDto> Fields { get; init; } = [];
+    }
+
+    public sealed class SystemSettingCategoriesDto
+    {
+        public IReadOnlyList<SystemSettingCategoryInfoDto> Categories { get; init; } = [];
     }
 }

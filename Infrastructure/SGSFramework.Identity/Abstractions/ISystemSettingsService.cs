@@ -42,6 +42,15 @@ namespace SGSFramework.Identity.Abstractions
         /// </summary>
         Task<WorkflowGovernanceSettingsDto> UpdateWorkflowGovernanceAsync(WorkflowGovernanceSettingsDto settings, string? clientIp, CancellationToken cancellationToken = default);
 
+        /// <summary>
+        /// 取得各配置類別的版本（最新異動時間戳），供不使用 SignalR 的前端以輕量輪詢偵測異動；
+        /// 版本變動時再以 category 重新取得該類別內容。
+        /// </summary>
+        Task<SystemSettingVersionsDto> GetVersionsAsync(CancellationToken cancellationToken = default);
+
+        /// <summary>取得類別目錄（僅所屬模組已載入且啟用的類別），含 appsettings 區段對照、擁有模組與欄位可用性。</summary>
+        Task<SystemSettingCategoriesDto> GetCategoriesAsync(CancellationToken cancellationToken = default);
+
         /// <summary>取得系統配置異動歷程（新到舊）；可依類別篩選（null / 空白為全部）</summary>
         /// <exception cref="System.ArgumentException">類別代碼不存在</exception>
         Task<IReadOnlyList<SystemSettingChangeLogDto>> GetChangeLogsAsync(int take, string? category = null, CancellationToken cancellationToken = default);

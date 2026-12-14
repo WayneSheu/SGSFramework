@@ -25,7 +25,6 @@ using SGSFramework.Core.Security.FieldEncryption;
 using SGSFramework.ModulePlugin.Extensions;
 using SGSFramework.ModulePlugin.Systems.Controller.Providers;
 using SGSFramework.Persistent.Repositories.Generally;
-using SGSFramework.SPAModulePlugin.Application.Queries;
 using SGSFramework.SystemLog.Extensions;
 using SGSFramework.SystemLog.Middlewares;
 
@@ -105,8 +104,7 @@ try
     builder.Services.AddMediatR(cfg =>
     {
         cfg.RegisterServicesFromAssemblies(
-         typeof(GetFullMenuTreeQueryHandler).Assembly,
-         typeof(GetAuthorizedSPAModulesQueryHandler).Assembly //掃描 SPAModulePlugin 的 Handlers
+         typeof(GetFullMenuTreeQueryHandler).Assembly
      );
     });
 

@@ -15,6 +15,7 @@
     <PackageReference Include="NSubstitute" Version="5.3.0" />
     <!-- 7.x 為 Apache-2.0 授權；8.x 起改為商業授權 -->
     <PackageReference Include="FluentAssertions" Version="7.0.0" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>

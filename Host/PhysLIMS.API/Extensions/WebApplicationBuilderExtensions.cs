@@ -21,8 +21,6 @@ using SGSFramework.Core.Migrations;
 using SGSFramework.Core.SSOs;
 using SGSFramework.Identity.Extensions;
 using SGSFramework.Persistent.Extensions;
-using SGSFramework.SPAModulePlugin.Extensions;
-using SGSFramework.SPAModulePlugin.Presentation.Controllers.v1;
 using SGSFramework.VerifyLedger.Extensions;
 using System.Reflection;
 
@@ -249,7 +247,8 @@ public static class WebApplicationBuilderExtensions
                       .AllowAnyMethod()
                       .AllowAnyHeader()
                       // 讓跨來源的前端 (7252 → 7253) 讀得到追蹤碼，用於錯誤回報與日誌追朔
-                      .WithExposedHeaders("X-Correlation-ID", "Content-Disposition")
+                      // ETag：系統配置版本端點（GET system-settings/versions）供非 SignalR 前端（Vue）輪詢時讀取並回送 If-None-Match
+                      .WithExposedHeaders("X-Correlation-ID", "Content-Disposition", "ETag")
                       .AllowCredentials();
             });
         });
