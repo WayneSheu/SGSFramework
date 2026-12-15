@@ -163,7 +163,16 @@ public sealed class PermissionController : ApiControllerBase
             }).ConfigureAwait(false);
 
             // view=menu：依選單群組分組（與側邊選單同結構）；預設依程式模組分組
-            var tree = string.Equals(view, "menu", StringComparison.OrdinalIgnoreCase) ? treeSet?.Menu : treeSet?.Legacy;
+            var isMenuView = string.Equals(view, "menu", StringComparison.OrdinalIgnoreCase);
+            var tree = isMenuView ? treeSet?.Menu : treeSet?.Legacy;
+
+            // 模組檢視（系統權限清單、實驗室功能範圍）隱藏「從未安裝或已卸載」模組殘留的歷史權限資料列；
+            // 選單檢視（角色 / 使用者指派）維持完整，避免儲存時誤動既有的權限綁定。資料列本身不刪除（位元位置需保持穩定）。
+            if (!isMenuView && tree is not null)
+            {
+                var installed = await _moduleStatusReader.GetInstalledModuleNamesAsync(cancellationToken).ConfigureAwait(false);
+                tree = tree.Where(m => installed.Contains(m.ModuleName)).ToList();
+            }
 
             // 模組 / 功能停用狀態於讀取時套用 (快取內容不含此狀態)，停用 / 啟用後立即反映；以複製避免改動共用快取物件
             var inactiveModules = await _moduleStatusReader.GetInactiveModuleNamesAsync(cancellationToken).ConfigureAwait(false);
