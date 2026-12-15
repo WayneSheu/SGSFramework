@@ -199,7 +199,41 @@ public static class ModuleLoaderExtensions
             Log.Fatal(ex, "初始化模組載入路徑時發生未預期的系統錯誤。");
             throw;
         }
+
+        PruneUnloadedModuleParts(services.GetApplicationPartManager());
         return services;
+    }
+
+    /// <summary>
+    /// 移除「Host 專案直接參考、因而被 MVC 預設掃描加入」但實際未從 plugins 目錄載入的外掛模組組件。
+    /// 否則其 Controller 會出現在 Scalar / OpenAPI 與路由中（卻沒有執行 DI 註冊、Migration 與功能目錄），
+    /// 造成「plugins 只放 ORG，文件卻顯示全部模組」。已由外掛 ALC 載入者（含取代後的版本）一律保留。
+    /// </summary>
+    private static void PruneUnloadedModuleParts(ApplicationPartManager partManager)
+    {
+        var loaded = LoadedModulesRegistry.Values
+            .Select(v => v.Assembly)
+            .ToList();
+
+        var stale = partManager.ApplicationParts
+            .OfType<AssemblyPart>()
+            .Where(p =>
+            {
+                string? name = p.Assembly.GetName().Name;
+                return name is not null
+                    && name.StartsWith("SGS.Modules.", StringComparison.OrdinalIgnoreCase)
+                    && !loaded.Any(a => ReferenceEquals(a, p.Assembly))
+                    && AssemblyLoadContext.GetLoadContext(p.Assembly) is { } ctx
+                    && ctx == AssemblyLoadContext.Default;
+            })
+            .ToList();
+
+        foreach (var part in stale)
+        {
+            partManager.ApplicationParts.Remove(part);
+            Log.Information(">>> [MVC 註冊] 模組 {AssemblyName} 未存在於 plugins 目錄，已自 ApplicationParts 移除（不產生路由與 API 文件）。",
+                part.Assembly.GetName().Name);
+        }
     }
 
     public static async Task UseModularModulesAsync(this IApplicationBuilder app)
