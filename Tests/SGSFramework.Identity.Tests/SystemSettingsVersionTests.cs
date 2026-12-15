@@ -255,6 +255,17 @@ public sealed class SystemSettingsVersionTests
     }
 
     [Fact]
+    public async Task GetSettings_NoOwnerModuleActive_ReportsAllFieldsUnavailable()
+    {
+        SetupWorkflowGovernanceDefaults(rulUseWorkflow: false);
+        SetActiveModules(); // 所有外掛模組皆未啟用
+
+        var result = await CreateSut().GetSettingsAsync();
+
+        result.WorkflowGovernance.UnavailableFields.Should().NotBeEmpty("類別整體不可用時，前端須據此隱藏所有卡片");
+    }
+
+    [Fact]
     public async Task GetSettings_AllModulesAvailable_NoUnavailableFields()
     {
         SetupWorkflowGovernanceDefaults(rulUseWorkflow: false);

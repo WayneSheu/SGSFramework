@@ -121,7 +121,9 @@ namespace SGSFramework.Identity.Services
                     QtnUseWorkflow = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.Qtn, cancellationToken),
                     UpdatedAt = workflowRow?.UpdatedAt,
                     UpdatedBy = workflowRow?.UpdatedByName,
-                    UnavailableFields = availableCategories.FirstOrDefault(a => a.Contributor?.Code == SystemSettingCategories.WorkflowGovernance)?.UnavailableFields.ToList() ?? []
+                    // 類別整體不可用（所有擁有模組皆未啟用）時 availableCategories 不含它，
+                    // 必須直接評估才能回報全部欄位不可用，否則前端會誤顯示所有卡片
+                    UnavailableFields = [.. (await _catalog.GetAvailabilityAsync(SystemSettingCategories.WorkflowGovernance, cancellationToken)).UnavailableFields]
                 };
                 workflowDefaults = new WorkflowGovernanceSettingsDto
                 {
