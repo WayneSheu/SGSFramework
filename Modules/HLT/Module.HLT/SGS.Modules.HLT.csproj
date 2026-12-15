@@ -12,7 +12,7 @@
     <PackageId>SES.Modules.HLT</PackageId>
     <Version>1.0.0</Version>
     <Company>SES</Company>
-    <Description>健康監控外掛模組：探針執行、歷史趨勢與狀態轉換告警</Description>
+    <Description>系統監控外掛模組：探針執行、歷史趨勢與狀態轉換告警</Description>
     <SignAssembly>True</SignAssembly>
     <AssemblyOriginatorKeyFile>$(MSBuildThisFileDirectory)..\..\..\MyModuleKey.snk</AssemblyOriginatorKeyFile>
     <!-- 外掛部署目錄：不依賴 $(SolutionDir)，單獨建置專案亦可正確複製 -->
