@@ -2379,6 +2379,109 @@ namespace PhysLIMS.API.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SGSFramework.Core.Abstractions.Entities.SystemConfigurations.SystemConfiguration", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasComment("識別主鍵");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasComment("參數分類（前端分組顯示）");
+
+                    b.Property<string>("DefaultValue")
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)")
+                        .HasComment("預設值（IsMasked 為 true 時，此欄不得存放機密）");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasComment("參數說明");
+
+                    b.Property<string>("EffectiveStage")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasComment("生效階段：Deploy（部署寫入、唯讀）/ Startup（重啟或重載後生效）/ Runtime（儲存後立即生效）");
+
+                    b.Property<bool>("IsMasked")
+                        .HasColumnType("bit")
+                        .HasComment("是否遮蔽：true 時前端僅顯示遮罩，且參數值以密文儲存");
+
+                    b.Property<bool>("IsReadOnly")
+                        .HasColumnType("bit")
+                        .HasComment("是否唯讀：true 時不可由前端修改");
+
+                    b.Property<bool>("IsRequired")
+                        .HasColumnType("bit")
+                        .HasComment("是否必填：true 時不可儲存為空值");
+
+                    b.Property<string>("ModuleCode")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasComment("所屬模組代碼；System 範圍固定為空字串");
+
+                    b.Property<string>("ParamName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .HasComment("參數名稱");
+
+                    b.Property<string>("ParamValue")
+                        .HasMaxLength(8000)
+                        .HasColumnType("nvarchar(max)")
+                        .HasComment("參數值；IsMasked 為 true 時儲存密文（enc:v1: 前綴）");
+
+                    b.Property<string>("ScopeType")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasComment("範圍類型：System（主系統）/ Plugin（外掛模組）");
+
+                    b.Property<string>("SetupGuide")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)")
+                        .HasComment("設定指引（說明如何取得或設定此參數）");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasComment("更新時間");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)")
+                        .HasComment("更新者名稱");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasComment("版本：樂觀鎖與快取同步戳記，每次更新遞增");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ScopeType", "ModuleCode", "Category");
+
+                    b.HasIndex("ScopeType", "ModuleCode", "ParamName")
+                        .IsUnique();
+
+                    b.ToTable("SystemConfigurations", "core", t =>
+                        {
+                            t.HasComment("配置管理參數：集中管理主系統與外掛模組參數，支援執行期讀取與前端動態渲染。");
+
+                            t.HasCheckConstraint("CK_SystemConfigurations_EffectiveStage", "[EffectiveStage] IN ('Deploy','Startup','Runtime')");
+
+                            t.HasCheckConstraint("CK_SystemConfigurations_ModuleCode", "([ScopeType] = 'System' AND [ModuleCode] = '') OR ([ScopeType] = 'Plugin' AND [ModuleCode] <> '')");
+
+                            t.HasCheckConstraint("CK_SystemConfigurations_ScopeType", "[ScopeType] IN ('System','Plugin')");
+                        });
+                });
+
             modelBuilder.Entity("SGSFramework.Core.Abstractions.Entities.SystemSettings.SystemSetting", b =>
                 {
                     b.Property<string>("Key")

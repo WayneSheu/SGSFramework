@@ -79,6 +79,8 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<SGSFramework.Identity.Services.HealthSettingsStartupLoader>();
         // 唯讀系統參數的欄位說明：啟動時以內建預設值寫入 core.SystemSettingFieldDescriptions（不覆蓋已自訂列）
         services.AddHostedService<SGSFramework.Identity.Services.SystemSettingFieldDescriptionSeeder>();
+        // 配置管理組件（SystemConfigurations）：外掛預設參數同步、隔離讀取、快取與版本輪詢同步、參數維護 API
+        SGSFramework.Identity.Services.ConfigurationManagement.ConfigurationManagementServiceCollectionExtensions.AddConfigurationManagement(services);
         services.AddScoped<SGSFramework.Identity.Abstractions.ISystemSettingCategoryCatalog, SGSFramework.Identity.Services.SystemSettingCategoryCatalog>();
         // 動態規則引擎（引擎本體由 Host 載入；規則來源由 RUL 外掛覆寫）
         services.AddDynamicRuleEngine();
