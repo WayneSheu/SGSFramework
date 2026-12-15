@@ -395,13 +395,26 @@ public static class ModuleLoaderExtensions
             Log.Information(">>> 模組 [{ModuleName}] 已由管理者停用，維持停用狀態 (其 API 與選單將被攔截)。", moduleName);
         }
 
+        // 外掛以記憶體串流載入時 Assembly.Location 為空：無法取得實體路徑 / 計算 Hash 時，
+        // 沿用資料庫既有值，避免啟動流程把部署時寫入的 Checksum 與路徑覆寫為空字串
+        if (string.IsNullOrEmpty(checksum) && existingModule is not null && !string.IsNullOrEmpty(existingModule.Checksum))
+        {
+            checksum = existingModule.Checksum;
+        }
+
+        string assemblyPath = string.IsNullOrEmpty(targetPath) ? primaryAssembly.Location : targetPath;
+        if (string.IsNullOrEmpty(assemblyPath) && existingModule is not null)
+        {
+            assemblyPath = existingModule.AssemblyPath ?? string.Empty;
+        }
+
         // 寫入/更新當前模組的中繼資料 (包含 ModuleTitle)
         var moduleMeta = new ModuleMetadata
         {
             ModuleName = moduleName,
             ModuleTitle = moduleTitle,
             Version = primaryAssembly.GetName().Version?.ToString() ?? "1.0.0",
-            AssemblyPath = string.IsNullOrEmpty(targetPath) ? primaryAssembly.Location : targetPath,
+            AssemblyPath = assemblyPath,
             IsActive = isActive,
             LastLoadedAt = DateTime.UtcNow,
             Checksum = checksum,

@@ -124,21 +124,29 @@ public sealed class OrphanFunctionServiceTests
     }
 
     [Fact]
-    public async Task 啟用中_手動停用_核心模組_停用模組_已卸載模組_皆不列為孤兒()
+    public async Task 啟用中_手動停用_核心模組_停用模組_皆不列為孤兒()
     {
         AddRow("Mod", "GoneController", "Active", active: true);
         AddRow("Mod", "GoneController", "Manual", manual: true);
         AddRow(FunctionStatusRules.ProtectedModuleName, "GoneController", "Core");
         AddRow("InactiveMod", "GoneController", "X");
-        AddRow("RemovedMod", "GoneController", "Y");
         _moduleStatus.GetInactiveModuleNamesAsync(Arg.Any<CancellationToken>())
             .Returns(new HashSet<string>(["InactiveMod"], StringComparer.OrdinalIgnoreCase));
+
+        var result = await CreateSut().GetOrphansAsync();
+        result.Should().BeEmpty();
+    }
+
+    [Fact]
+    public async Task 已卸載模組的殘留功能列_即使程式碼仍在_也列為孤兒供清除()
+    {
+        AddRow("RemovedMod", LiveName, "Keep", active: false);
         FunctionStatusRules.MarkModuleRemoved("RemovedMod");
 
         try
         {
             var result = await CreateSut().GetOrphansAsync();
-            result.Should().BeEmpty();
+            result.Should().ContainSingle(o => o.ModuleName == "RemovedMod");
         }
         finally
         {

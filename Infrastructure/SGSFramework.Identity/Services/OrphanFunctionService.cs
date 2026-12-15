@@ -15,7 +15,8 @@ namespace SGSFramework.Identity.Services
     /// <summary>
     /// 孤兒功能偵測與手動清除。
     /// 孤兒 = 中繼資料列已被同步軟停用 (IsActive=false、非管理者手動停用)，且其 Controller / Action 已不存在於目前載入的 MVC 動作中。
-    /// 刻意不處理：核心模組、已卸載或停用的模組 (其列需保留以便重新部署後自動復原)、管理者手動停用的列。
+    /// 已卸載模組的殘留功能列亦視為孤兒（管理者確認清除後，重新部署需重新設定自訂名稱與授權）。
+    /// 刻意不處理：核心模組、停用中的模組 (其列需保留以便重新啟用後自動復原)、管理者手動停用的列。
     /// </summary>
     public sealed class OrphanFunctionService(
         DbContext dbContext,
@@ -246,14 +247,20 @@ namespace SGSFramework.Identity.Services
 
             var candidates = await query.ToListAsync(cancellationToken).ConfigureAwait(false);
 
+            // 已卸載的模組：模組資料列與 plugins 檔案皆已移除，其功能列僅剩軟停用的殘留。
+            // 管理者於「孤兒功能」明確確認後可一併清除，因此不要求程式碼不存在
+            // （卸載後 MVC 動作清單可能尚未重新整理；編譯進主程式的模組重啟後會自動重新註冊）。
+            bool IsRemovedModule(ControllerMetadata m) =>
+                removedModules.Contains(m.ModuleName, StringComparer.OrdinalIgnoreCase);
+
             return candidates
                 .Where(m => !FunctionStatusRules.IsProtectedModule(m.ModuleName))
                 .Where(m => !inactiveModules.Contains(m.ModuleName))
-                .Where(m => !removedModules.Contains(m.ModuleName, StringComparer.OrdinalIgnoreCase))
                 .Where(m => !FunctionStatusRules.IsProtected(m.ControllerName))
-                .Where(m => string.Equals(m.ActionName, IndexActionName, StringComparison.OrdinalIgnoreCase)
-                    ? !controllers.Contains(m.ControllerName)
-                    : !actions.Contains(FunctionStatusRules.BuildKey(m.ControllerName, m.ActionName)))
+                .Where(m => IsRemovedModule(m)
+                    || (string.Equals(m.ActionName, IndexActionName, StringComparison.OrdinalIgnoreCase)
+                        ? !controllers.Contains(m.ControllerName)
+                        : !actions.Contains(FunctionStatusRules.BuildKey(m.ControllerName, m.ActionName))))
                 .ToList();
         }
     }
