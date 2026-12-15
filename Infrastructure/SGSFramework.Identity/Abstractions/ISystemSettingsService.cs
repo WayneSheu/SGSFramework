@@ -43,6 +43,12 @@ namespace SGSFramework.Identity.Abstractions
         Task<WorkflowGovernanceSettingsDto> UpdateWorkflowGovernanceAsync(WorkflowGovernanceSettingsDto settings, string? clientIp, CancellationToken cancellationToken = default);
 
         /// <summary>
+        /// 更新健康檢查參數（探針逾時、快取、限流、停用探針），儲存後立即生效
+        /// </summary>
+        /// <exception cref="System.ArgumentException">參數超出範圍</exception>
+        Task<HealthSettingsDto> UpdateHealthAsync(HealthSettingsDto settings, string? clientIp, CancellationToken cancellationToken = default);
+
+        /// <summary>
         /// 取得各配置類別的版本（最新異動時間戳），供不使用 SignalR 的前端以輕量輪詢偵測異動；
         /// 版本變動時再以 category 重新取得該類別內容。
         /// </summary>

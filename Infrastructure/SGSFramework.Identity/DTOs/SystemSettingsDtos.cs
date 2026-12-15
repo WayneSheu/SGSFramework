@@ -14,6 +14,7 @@ namespace SGSFramework.Identity.DTOs
         public const string IdentityPolicy = "identity-policy";
         public const string RoleGovernance = "role-governance";
         public const string WorkflowGovernance = "workflow-governance";
+        public const string Health = "health";
 
         /// <summary>類別代碼 → 異動紀錄 SettingKey</summary>
         public static IReadOnlyDictionary<string, string> KeyByCategory { get; } = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
@@ -21,7 +22,8 @@ namespace SGSFramework.Identity.DTOs
             [Branding] = "Branding",
             [IdentityPolicy] = "IdentityPolicy",
             [RoleGovernance] = SGSFramework.AuthTokenBucket.Services.RoleGovernanceSettingKeys.Key,
-            [WorkflowGovernance] = SGSFramework.Core.Abstractions.Governance.WorkflowGovernanceSettingKeys.Key
+            [WorkflowGovernance] = SGSFramework.Core.Abstractions.Governance.WorkflowGovernanceSettingKeys.Key,
+            [Health] = "Health"
         };
 
         /// <summary>嘗試正規化類別代碼；空白視為不篩選（回傳 true 且 category 為 null）</summary>
@@ -68,6 +70,17 @@ namespace SGSFramework.Identity.DTOs
         /// <summary>appsettings 中的專案管理 / 合約管理審批預設值</summary>
         public WorkflowGovernanceSettingsDto WorkflowGovernanceDefaults { get; init; } = new();
 
+        /// <summary>
+        /// 指定 category 且該類別為唯讀（來自 appsettings 的 Option）時，目前生效的內容（敏感欄位已遮蔽）；其餘情況為 null。
+        /// </summary>
+        public System.Text.Json.Nodes.JsonObject? Effective { get; init; }
+
+        /// <summary>目前生效的健康檢查參數</summary>
+        public HealthSettingsDto Health { get; init; } = new();
+
+        /// <summary>appsettings 中的健康檢查預設值</summary>
+        public HealthSettingsDto HealthDefaults { get; init; } = new();
+
     }
 
     /// <summary>
@@ -108,6 +121,31 @@ namespace SGSFramework.Identity.DTOs
         /// 這些欄位的值僅為保留的既有值，前端應隱藏且不可修改；儲存時伺服器會忽略其傳入值。
         /// </summary>
         public List<string> UnavailableFields { get; set; } = [];
+    }
+
+    /// <summary>
+    /// 健康檢查參數（匿名端點 /health/*）。儲存後立即生效；與 appsettings 預設相同時不保留自訂值。
+    /// </summary>
+    public sealed class HealthSettingsDto
+    {
+        /// <summary>單一探針逾時秒數（1~60）</summary>
+        [Range(1, 60, ErrorMessage = "探針逾時秒數必須介於 1 到 60 之間。")]
+        public int ProbeTimeoutSeconds { get; set; } = 3;
+
+        /// <summary>探針結果快取秒數（0~60；0 = 不快取）</summary>
+        [Range(0, 60, ErrorMessage = "健康狀態快取秒數必須介於 0 到 60 之間。")]
+        public int CacheSeconds { get; set; } = 5;
+
+        /// <summary>匿名端點每分鐘每來源 IP 最大請求數（10~6000）</summary>
+        [Range(10, 6000, ErrorMessage = "每來源 IP 每分鐘請求上限必須介於 10 到 6000 之間。")]
+        public int RateLimitPerMinute { get; set; } = 120;
+
+        /// <summary>停用的探針名稱清單</summary>
+        public List<string> DisabledProbes { get; set; } = [];
+
+        public DateTimeOffset? UpdatedAt { get; set; }
+
+        public string? UpdatedBy { get; set; }
     }
 
     /// <summary>

@@ -1,6 +1,6 @@
 using System.ComponentModel.DataAnnotations;
 
-namespace PhysLIMS.API.Health;
+namespace SGSFramework.Core.Health;
 
 /// <summary>健康檢查設定（組態節點 Health）。</summary>
 public sealed class HealthOptions

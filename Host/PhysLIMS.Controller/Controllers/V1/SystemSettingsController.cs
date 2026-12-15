@@ -197,6 +197,35 @@ public sealed class SystemSettingsController : ApiControllerBase
     }
 
     /// <summary>
+    /// 更新健康檢查參數
+    /// </summary>
+    [HttpPut("health")]
+    [Function("UpdateHealthSettings", "更新健康檢查參數", Icon = "fa-solid fa-heart-pulse", Order = 10, Description = "調整健康探針逾時、結果快取、匿名端點限流與停用探針")]
+    [RequiresPermission("SYSTEM.SYSTEMSETTINGS.UPDATE")]
+    [EndpointSummary("更新健康檢查參數")]
+    [EndpointDescription("調整探針逾時（1~60 秒）、結果快取（0~60 秒）、匿名端點每來源 IP 每分鐘請求上限（10~6000）與停用探針清單，儲存後立即生效；與 appsettings 預設相同時回復為預設來源。")]
+    [ProducesResponseType(typeof(HealthSettingsDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    public async Task<IActionResult> UpdateHealthSettings(
+        [FromBody] HealthSettingsDto request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        try
+        {
+            var updated = await _systemSettingsService.UpdateHealthAsync(request, ClientIp, cancellationToken);
+            return Ok(updated);
+        }
+        catch (ArgumentException ex)
+        {
+            _logger.LogWarning(ex, "更新健康檢查參數之請求內容無效。");
+            return InvalidRequest(ex.Message);
+        }
+    }
+
+    /// <summary>
     /// 取得系統配置異動歷程
     /// </summary>
     [HttpGet("change-logs")]

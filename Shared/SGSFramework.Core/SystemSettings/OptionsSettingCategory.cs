@@ -134,14 +134,14 @@ public static class SystemSettingCategoryServiceCollectionExtensions
     /// 把外掛模組的 Option 類別登錄為「唯讀」系統配置類別；所屬模組卸載或停用時，目錄會自動隱藏此類別。
     /// </summary>
     /// <param name="code">類別代碼（kebab-case，全系統唯一）</param>
-    /// <param name="ownerModule">所屬模組名稱（如 SGS.Modules.DFM）</param>
+    /// <param name="ownerModule">所屬模組名稱（如 SGS.Modules.DFM）；null 表示核心配置，永遠可用</param>
     /// <param name="configSection">appsettings 區段路徑</param>
     /// <param name="editEndpoint">模組自有的編輯端點（相對於 /api/v1）；null 表示唯讀</param>
     public static IServiceCollection AddSystemSettingCategory<TOptions>(
         this IServiceCollection services,
         string code,
         string title,
-        string ownerModule,
+        string? ownerModule,
         string configSection,
         SystemSettingSource source = SystemSettingSource.AppSettings,
         string? editEndpoint = null)

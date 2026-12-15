@@ -15,6 +15,8 @@ using SGSFramework.Core.Controllers.Providers;
 using SGSFramework.Core.Converters; // 引用 NullableGuidJsonConverter 所在的命名空間
 using SGSFramework.Identity.Abstractions;
 using SGSFramework.Identity.Services;
+using SGSFramework.ApiInfrastructure.Configurations;
+using SGSFramework.Core.SystemSettings;
 
 public static class ServiceCollectionExtensions
 {
@@ -58,6 +60,23 @@ public static class ServiceCollectionExtensions
         {
             services.AddSingleton(contributor);
         }
+        // 核心啟動 / 部署參數：唯讀登錄（多數需重啟才生效，且屬安全基線，不開放線上修改；機密欄位自動遮蔽）
+        services.AddSystemSettingCategory<DatabaseStartupOptions>("database", "資料庫啟動", ownerModule: null, DatabaseStartupOptions.SectionName);
+        services.AddSystemSettingCategory<IisHostingOptions>("iis-hosting", "IIS 託管", ownerModule: null, IisHostingOptions.SectionName);
+        services.AddSystemSettingCategory<SGSFramework.ModulePlugin.Configurations.ModularOptions>("modular-plugins", "外掛模組載入", ownerModule: null, SGSFramework.ModulePlugin.Configurations.ModularOptions.SectionName);
+        services.AddSystemSettingCategory<SGSFramework.CodeSecurity.Options.CodeSecurityOptions>("code-security", "程式碼簽章安全", ownerModule: null, "CodeSecurity");
+        services.AddSystemSettingCategory<SGSFramework.DataProtection.Configurations.EncryptionOptions>("encryption", "加密策略", ownerModule: null, SGSFramework.DataProtection.Configurations.EncryptionOptions.SectionName);
+        services.AddSystemSettingCategory<CorsSettingsOptions>("cors", "跨域政策 (CORS)", ownerModule: null, CorsSettingsOptions.SectionName);
+        // DatabaseSettings 巢狀於 PersistentSettings 之下：只繫結此子區段，避免連同同層的連線字串集合一併顯示
+        services.AddOptions<SGSFramework.Persistent.Configurations.Options.DatabaseOptions>()
+            .Bind(config.GetSection($"{SGSFramework.Persistent.Configurations.Options.PersistentOptions.SectionName}:DatabaseSettings"));
+        services.AddSystemSettingCategory<SGSFramework.Persistent.Configurations.Options.DatabaseOptions>("database-settings", "資料庫連線設定", ownerModule: null, $"{SGSFramework.Persistent.Configurations.Options.PersistentOptions.SectionName}:DatabaseSettings");
+        services.AddSystemSettingCategory<SGSFramework.Identity.Options.SeedAdminOptions>("seed-admin", "初始管理員", ownerModule: null, SGSFramework.Identity.Options.SeedAdminOptions.SectionName);
+        services.AddSystemSettingCategory<SGSFramework.Identity.Options.UserProvisioningOptions>("user-provisioning", "使用者配置策略", ownerModule: null, SGSFramework.Identity.Options.UserProvisioningOptions.SectionName);
+        services.AddSystemSettingCategory<SGSFramework.DataProtection.Configurations.HmsOptions>("hms", "HMS 金鑰管理服務", ownerModule: null, SGSFramework.DataProtection.Configurations.HmsOptions.SectionName);
+        // 健康檢查參數：可線上調整（runtime 直接更新 IOptions 單例，啟動時自資料庫載入）
+        services.AddSingleton<SGSFramework.Identity.Services.HealthSettingsRuntime>();
+        services.AddHostedService<SGSFramework.Identity.Services.HealthSettingsStartupLoader>();
         services.AddScoped<SGSFramework.Identity.Abstractions.ISystemSettingCategoryCatalog, SGSFramework.Identity.Services.SystemSettingCategoryCatalog>();
         // 動態規則引擎（引擎本體由 Host 載入；規則來源由 RUL 外掛覆寫）
         services.AddDynamicRuleEngine();

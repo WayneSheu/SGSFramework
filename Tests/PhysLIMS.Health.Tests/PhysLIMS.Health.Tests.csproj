@@ -29,7 +29,6 @@
     <ProjectReference Include="..\..\Shared\SGSFramework.Core\SGSFramework.Core.csproj" />
     <!-- 以原始檔連結方式測試 Host 聚合器，避免引用 Host 觸發外掛複製的建置後置動作 -->
     <Compile Include="..\..\Host\PhysLIMS.API\Health\ProbeHealthCheck.cs" Link="Health\ProbeHealthCheck.cs" />
-    <Compile Include="..\..\Host\PhysLIMS.API\Health\HealthOptions.cs" Link="Health\HealthOptions.cs" />
   </ItemGroup>
 
 </Project>

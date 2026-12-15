@@ -28,6 +28,7 @@ namespace SGSFramework.Identity.Services
         ISystemSettingCategoryCatalog categoryCatalog,
         IdentityPolicyRuntime identityPolicyRuntime,
         IRoleGovernanceService roleGovernanceService,
+        HealthSettingsRuntime healthSettingsRuntime,
         SGSFramework.Core.Abstractions.Governance.IWorkflowGovernanceSettings workflowGovernanceSettings,
         TimeProvider timeProvider,
         ILogger<SystemSettingsService> logger) : ISystemSettingsService
@@ -51,6 +52,7 @@ namespace SGSFramework.Identity.Services
         private readonly IModuleStatusReader _moduleStatus = moduleStatusReader ?? throw new ArgumentNullException(nameof(moduleStatusReader));
         private readonly ISystemSettingCategoryCatalog _catalog = categoryCatalog ?? throw new ArgumentNullException(nameof(categoryCatalog));
         private readonly IdentityPolicyRuntime _identityPolicyRuntime = identityPolicyRuntime ?? throw new ArgumentNullException(nameof(identityPolicyRuntime));
+        private readonly HealthSettingsRuntime _healthRuntime = healthSettingsRuntime ?? throw new ArgumentNullException(nameof(healthSettingsRuntime));
         private readonly IRoleGovernanceService _roleGovernanceService = roleGovernanceService ?? throw new ArgumentNullException(nameof(roleGovernanceService));
         private readonly SGSFramework.Core.Abstractions.Governance.IWorkflowGovernanceSettings _workflowGovernance = workflowGovernanceSettings ?? throw new ArgumentNullException(nameof(workflowGovernanceSettings));
         private readonly TimeProvider _timeProvider = timeProvider ?? throw new ArgumentNullException(nameof(timeProvider));
@@ -75,6 +77,8 @@ namespace SGSFramework.Identity.Services
             var roleGovernanceDefaults = new RoleGovernanceSettingsDto();
             var workflow = new WorkflowGovernanceSettingsDto();
             var workflowDefaults = new WorkflowGovernanceSettingsDto();
+            var health = new HealthSettingsDto();
+            var healthDefaults = new HealthSettingsDto();
 
             if (Wants(SystemSettingCategories.Branding))
             {
@@ -128,8 +132,32 @@ namespace SGSFramework.Identity.Services
                 };
             }
 
+            if (Wants(SystemSettingCategories.Health))
+            {
+                var healthRow = await FindAsync(SystemSettingKeys.Health, tracking: false, cancellationToken);
+                health = _healthRuntime.Current;
+                health.UpdatedAt = healthRow?.UpdatedAt;
+                health.UpdatedBy = healthRow?.UpdatedByName;
+                healthDefaults = _healthRuntime.Defaults;
+            }
+
+            // 唯讀類別（appsettings Option）：回傳目前生效內容（敏感欄位已遮蔽）；由專屬服務提供者回傳 null
+            System.Text.Json.Nodes.JsonObject? effective = null;
+            if (normalized is not null)
+            {
+                var contributor = availableCategories
+                    .FirstOrDefault(a => string.Equals(a.Contributor?.Code, normalized, StringComparison.OrdinalIgnoreCase))?.Contributor;
+                if (contributor is { Editable: false })
+                {
+                    effective = await contributor.GetEffectiveAsync(cancellationToken);
+                }
+            }
+
             return new SystemSettingsDto
             {
+                Effective = effective,
+                Health = health,
+                HealthDefaults = healthDefaults,
                 Branding = branding,
                 IdentityPolicy = identityPolicy,
                 IdentityPolicyDefaults = identityDefaults,
@@ -370,6 +398,77 @@ namespace SGSFramework.Identity.Services
                 UpdatedBy = row?.UpdatedByName,
                 UnavailableFields = unavailable.ToList()
             };
+        }
+
+        public async Task<HealthSettingsDto> UpdateHealthAsync(HealthSettingsDto settings, string? clientIp, CancellationToken cancellationToken = default)
+        {
+            ArgumentNullException.ThrowIfNull(settings);
+
+            var error = HealthSettingsValidator.Validate(settings);
+            if (error is not null)
+            {
+                throw new ArgumentException(error);
+            }
+
+            var normalized = new HealthSettingsDto
+            {
+                ProbeTimeoutSeconds = settings.ProbeTimeoutSeconds,
+                CacheSeconds = settings.CacheSeconds,
+                RateLimitPerMinute = settings.RateLimitPerMinute,
+                DisabledProbes = [.. settings.DisabledProbes.Select(p => p.Trim()).Distinct(StringComparer.OrdinalIgnoreCase).Order(StringComparer.OrdinalIgnoreCase)]
+            };
+
+            var previous = _healthRuntime.Current;
+            var changes = new List<string>();
+
+            void Compare<T>(string label, T oldValue, T newValue)
+            {
+                if (!EqualityComparer<T>.Default.Equals(oldValue, newValue))
+                {
+                    changes.Add($"{label}：{Format(oldValue)} → {Format(newValue)}");
+                }
+            }
+
+            string Probes(IEnumerable<string> names) => string.Join('、', names.Order(StringComparer.OrdinalIgnoreCase)) is { Length: > 0 } s ? s : "（無）";
+
+            Compare("探針逾時(秒)", previous.ProbeTimeoutSeconds, normalized.ProbeTimeoutSeconds);
+            Compare("健康狀態快取(秒)", previous.CacheSeconds, normalized.CacheSeconds);
+            Compare("每來源 IP 每分鐘請求上限", previous.RateLimitPerMinute, normalized.RateLimitPerMinute);
+            Compare("停用探針", Probes(previous.DisabledProbes), Probes(normalized.DisabledProbes));
+
+            // 與 appsettings 預設相同時不保留自訂設定，讓 appsettings 持續作為預設來源
+            var defaults = _healthRuntime.Defaults;
+            var isDefault = defaults.ProbeTimeoutSeconds == normalized.ProbeTimeoutSeconds
+                && defaults.CacheSeconds == normalized.CacheSeconds
+                && defaults.RateLimitPerMinute == normalized.RateLimitPerMinute
+                && Probes(defaults.DisabledProbes) == Probes(normalized.DisabledProbes);
+            var hasRow = await FindAsync(SystemSettingKeys.Health, tracking: false, cancellationToken) is not null;
+
+            if (changes.Count == 0)
+            {
+                if (isDefault && hasRow)
+                {
+                    await SaveAsync<HealthSettingsDto>(SystemSettingKeys.Health, null, changes, clientIp, cancellationToken);
+                }
+            }
+            else
+            {
+                if (isDefault) changes.Add("已恢復為 appsettings 預設值");
+
+                await SaveAsync(SystemSettingKeys.Health, isDefault ? null : normalized, changes, clientIp, cancellationToken);
+
+                // 寫入成功後才套用，避免資料庫與執行期設定不一致
+                _healthRuntime.Apply(normalized);
+                _logger.LogInformation("健康檢查參數已更新並立即生效：{Changes}", string.Join("；", changes));
+
+                await BroadcastAsync(SystemSettingCategories.Health, cancellationToken);
+            }
+
+            var row = await FindAsync(SystemSettingKeys.Health, tracking: false, cancellationToken);
+            var current = _healthRuntime.Current;
+            current.UpdatedAt = row?.UpdatedAt;
+            current.UpdatedBy = row?.UpdatedByName;
+            return current;
         }
 
         public async Task<BrandingSettingsDto> GetBrandingAsync(CancellationToken cancellationToken = default)

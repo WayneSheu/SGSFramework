@@ -46,6 +46,8 @@ namespace SGSFramework.Identity.Services
                 "PersistentSettings:IdentitySettings", SystemSettingSource.AppSettingsAndDatabase),
             new SettingCategoryDeclaration(SystemSettingCategories.RoleGovernance, "角色權限審核", null,
                 "RoleGovernance", SystemSettingSource.AppSettingsAndDatabase),
+            new SettingCategoryDeclaration(SystemSettingCategories.Health, "健康檢查", null,
+                "Health", SystemSettingSource.AppSettingsAndDatabase),
             // 審批類別橫跨多個外掛模組：欄位各自宣告所屬模組，某模組不可用時只隱藏該模組的欄位
             new SettingCategoryDeclaration(SystemSettingCategories.WorkflowGovernance, "專案、合約與表單審批", null,
                 "PmsGovernance", SystemSettingSource.AppSettingsAndDatabase,

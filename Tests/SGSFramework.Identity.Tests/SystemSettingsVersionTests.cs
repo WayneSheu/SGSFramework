@@ -34,6 +34,8 @@ public sealed class SystemSettingsVersionTests
         .UseInMemoryDatabase(Guid.NewGuid().ToString())
         .Options);
 
+    private readonly SGSFramework.Core.Health.HealthOptions _healthOptions = new();
+    private readonly HealthSettingsRuntime _healthRuntime;
     private readonly IPermissionChangeNotifier _notifier = Substitute.For<IPermissionChangeNotifier>();
     private readonly IRoleGovernanceService _roleGovernance = Substitute.For<IRoleGovernanceService>();
     private readonly IModuleStatusReader _moduleStatus = Substitute.For<IModuleStatusReader>();
@@ -47,7 +49,11 @@ public sealed class SystemSettingsVersionTests
         _moduleStatus.GetActiveModuleNamesAsync(Arg.Any<CancellationToken>())
             .Returns(new HashSet<string>(modules, StringComparer.OrdinalIgnoreCase));
 
-    public SystemSettingsVersionTests() => SetActiveModules(AllModules);
+    public SystemSettingsVersionTests()
+    {
+        _healthRuntime = new HealthSettingsRuntime(Microsoft.Extensions.Options.Options.Create(_healthOptions));
+        SetActiveModules(AllModules);
+    }
 
     /// <summary>測試用的外掛 Option 類別（含敏感欄位與巢狀物件）</summary>
     public sealed class DemoOptions
@@ -93,6 +99,7 @@ public sealed class SystemSettingsVersionTests
             CreateCatalog(),
             new IdentityPolicyRuntime(Microsoft.Extensions.Options.Options.Create(new IdentityOptions())),
             _roleGovernance,
+            _healthRuntime,
             _workflow,
             TimeProvider.System,
             NullLogger<SystemSettingsService>.Instance);
@@ -384,5 +391,100 @@ public sealed class SystemSettingsVersionTests
 
         SetActiveModules();
         (await CreateSut().GetVersionsAsync()).Versions.Keys.Should().NotContain("demo");
+    }
+
+    [Fact]
+    public async Task UpdateHealth_AppliesToLiveOptions_WritesChangeLogAndRow()
+    {
+        var result = await CreateSut().UpdateHealthAsync(new HealthSettingsDto
+        {
+            ProbeTimeoutSeconds = 10,
+            CacheSeconds = 0,
+            RateLimitPerMinute = 600,
+            DisabledProbes = ["LogDb", "logdb", " DataProtectionKeys "]
+        }, "127.0.0.1");
+
+        _healthOptions.ProbeTimeoutSeconds.Should().Be(10);
+        _healthOptions.CacheSeconds.Should().Be(0);
+        _healthOptions.RateLimitPerMinute.Should().Be(600);
+        _healthOptions.DisabledProbes.Should().BeEquivalentTo(["DataProtectionKeys", "LogDb"]);
+        result.DisabledProbes.Should().HaveCount(2);
+        (await _db.Set<SystemSetting>().CountAsync(s => s.Key == SystemSettingKeys.Health)).Should().Be(1);
+        (await _db.Set<SystemSettingChangeLog>().CountAsync(l => l.SettingKey == "Health")).Should().Be(1);
+        await _notifier.Received(1).BroadcastAsync(SystemSettingKeys.ChangedReason, SystemSettingCategories.Health, Arg.Any<CancellationToken>());
+    }
+
+    [Fact]
+    public async Task UpdateHealth_BackToDefaults_RemovesCustomRow()
+    {
+        var sut = CreateSut();
+        await sut.UpdateHealthAsync(new HealthSettingsDto { ProbeTimeoutSeconds = 9, CacheSeconds = 5, RateLimitPerMinute = 120 }, null);
+        (await _db.Set<SystemSetting>().CountAsync(s => s.Key == SystemSettingKeys.Health)).Should().Be(1);
+
+        await sut.UpdateHealthAsync(_healthRuntime.Defaults, null);
+
+        (await _db.Set<SystemSetting>().CountAsync(s => s.Key == SystemSettingKeys.Health)).Should().Be(0);
+        _healthOptions.ProbeTimeoutSeconds.Should().Be(3);
+    }
+
+    [Theory]
+    [InlineData(0, 5, 120)]
+    [InlineData(61, 5, 120)]
+    [InlineData(3, -1, 120)]
+    [InlineData(3, 61, 120)]
+    [InlineData(3, 5, 9)]
+    [InlineData(3, 5, 6001)]
+    public async Task UpdateHealth_OutOfRange_ThrowsAndLeavesOptionsUnchanged(int timeout, int cache, int limit)
+    {
+        var act = () => CreateSut().UpdateHealthAsync(new HealthSettingsDto { ProbeTimeoutSeconds = timeout, CacheSeconds = cache, RateLimitPerMinute = limit }, null);
+
+        await act.Should().ThrowAsync<ArgumentException>();
+        _healthOptions.ProbeTimeoutSeconds.Should().Be(3);
+        (await _db.Set<SystemSetting>().CountAsync(s => s.Key == SystemSettingKeys.Health)).Should().Be(0);
+    }
+
+    [Fact]
+    public async Task UpdateHealth_BlankProbeName_Throws()
+    {
+        var act = () => CreateSut().UpdateHealthAsync(new HealthSettingsDto { DisabledProbes = ["  "] }, null);
+
+        await act.Should().ThrowAsync<ArgumentException>();
+    }
+
+    [Fact]
+    public async Task GetCategories_ContainsEditableHealthCategory()
+    {
+        var health = (await CreateSut().GetCategoriesAsync()).Categories.Single(c => c.Code == SystemSettingCategories.Health);
+
+        health.Editable.Should().BeTrue();
+        health.ConfigSection.Should().Be("Health");
+        health.Source.Should().Be("appsettings+database");
+    }
+
+    [Fact]
+    public async Task GetSettings_ReadOnlyCategory_ReturnsMaskedEffectiveValues()
+    {
+        SetActiveModules(DemoModule);
+
+        var result = await CreateSut().GetSettingsAsync("demo");
+
+        result.Effective.Should().NotBeNull();
+        result.Effective!["name"]!.GetValue<string>().Should().Be("demo");
+        result.Effective["apiKey"]!.GetValue<string>().Should().Be(OptionsSettingCategory<DemoOptions>.MaskedValue);
+    }
+
+    [Fact]
+    public async Task GetSettings_EditableCategory_HasNoEffectiveValues()
+    {
+        (await CreateSut().GetSettingsAsync(SystemSettingCategories.Health)).Effective.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task SeedAdminOptions_PasswordIsMasked()
+    {
+        var seed = new OptionsSettingCategory<SGSFramework.Identity.Options.SeedAdminOptions>(
+            new TestOptionsMonitor<SGSFramework.Identity.Options.SeedAdminOptions>(new() { Password = "p@ss-value" }), "seed-admin", "初始管理員", null, "SeedAdmin");
+
+        (await seed.GetEffectiveAsync())!["password"]!.GetValue<string>().Should().Be(OptionsSettingCategory<SGSFramework.Identity.Options.SeedAdminOptions>.MaskedValue);
     }
 }

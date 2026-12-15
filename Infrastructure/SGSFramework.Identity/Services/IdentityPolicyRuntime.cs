@@ -165,6 +165,7 @@ namespace SGSFramework.Identity.Services
     {
         public const string Branding = "Branding";
         public const string IdentityPolicy = "IdentityPolicy";
+        public const string Health = "Health";
         public const string RoleGovernance = SGSFramework.AuthTokenBucket.Services.RoleGovernanceSettingKeys.Key;
         public const string WorkflowGovernance = SGSFramework.Core.Abstractions.Governance.WorkflowGovernanceSettingKeys.Key;
 
