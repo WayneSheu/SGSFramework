@@ -143,6 +143,7 @@ namespace SGSFramework.Identity.Services
 
             // 唯讀類別（appsettings Option）：回傳目前生效內容（敏感欄位已遮蔽）；由專屬服務提供者回傳 null
             System.Text.Json.Nodes.JsonObject? effective = null;
+            IReadOnlyDictionary<string, string> fieldDescriptions = new Dictionary<string, string>();
             if (normalized is not null)
             {
                 var contributor = availableCategories
@@ -150,12 +151,17 @@ namespace SGSFramework.Identity.Services
                 if (contributor is { Editable: false })
                 {
                     effective = await contributor.GetEffectiveAsync(cancellationToken);
+                    fieldDescriptions = await _dbContext.Set<SystemSettingFieldDescription>()
+                        .AsNoTracking()
+                        .Where(d => d.CategoryCode == contributor.Code)
+                        .ToDictionaryAsync(d => d.FieldPath, d => d.Description, StringComparer.OrdinalIgnoreCase, cancellationToken);
                 }
             }
 
             return new SystemSettingsDto
             {
                 Effective = effective,
+                FieldDescriptions = fieldDescriptions,
                 Health = health,
                 HealthDefaults = healthDefaults,
                 Branding = branding,

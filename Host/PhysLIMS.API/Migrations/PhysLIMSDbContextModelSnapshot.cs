@@ -18,7 +18,7 @@ namespace PhysLIMS.API.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("core")
-                .HasAnnotation("ProductVersion", "10.0.12")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -2456,6 +2456,40 @@ namespace PhysLIMS.API.Migrations
                     b.ToTable("SystemSettingChangeLogs", "core", t =>
                         {
                             t.HasComment("系統配置異動歷程（稽核用，僅新增不修改）");
+                        });
+                });
+
+            modelBuilder.Entity("SGSFramework.Core.Abstractions.Entities.SystemSettings.SystemSettingFieldDescription", b =>
+                {
+                    b.Property<string>("CategoryCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasComment("類別代碼（例如 cors、database-settings）");
+
+                    b.Property<string>("FieldPath")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .HasComment("欄位路徑（camelCase，巢狀以 . 分隔；動態名稱以 * 表示，例如 strategies.*.keyAlias）");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasComment("欄位說明文字");
+
+                    b.Property<bool>("IsCustomized")
+                        .HasColumnType("bit")
+                        .HasComment("是否已被人工自訂；true 時啟動種子不覆蓋");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasComment("更新時間");
+
+                    b.HasKey("CategoryCode", "FieldPath");
+
+                    b.ToTable("SystemSettingFieldDescriptions", "core", t =>
+                        {
+                            t.HasComment("系統配置唯讀系統參數的欄位說明；由程式內建預設值於啟動時寫入，IsCustomized 為 true 的列不被覆蓋。");
                         });
                 });
 

@@ -170,7 +170,7 @@ public sealed class SystemSettingsController : ApiControllerBase
     /// 更新職責分離審批設定（跨模組）
     /// </summary>
     [HttpPut("workflow-governance")]
-    [Function("UpdateWorkflowGovernance", "職責分離審批設定（跨模組）", Icon = "fa-solid fa-file-signature", Order = 7, Description = "設定合約核決職責分離與 CR 變更單雙簽是否啟用")]
+    [Function("UpdateWorkflowGovernance", "職責分離審批設定（跨模組）", Icon = "fa-solid fa-file-signature", Order = 7, Description = "設定核決職責分離")]
     [RequiresPermission("SYSTEM.SYSTEMSETTINGS.UPDATE")]
     [EndpointSummary("職責分離審批設定（跨模組）")]
     [EndpointDescription("設定是否落實職責分離、變更後儲存後立即生效。")]

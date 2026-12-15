@@ -75,6 +75,11 @@ namespace SGSFramework.Identity.DTOs
         /// </summary>
         public System.Text.Json.Nodes.JsonObject? Effective { get; init; }
 
+        /// <summary>
+        /// 指定唯讀類別時，該類別各欄位的說明（鍵為欄位路徑，來自 core.SystemSettingFieldDescriptions；動態名稱以 * 表示）；其餘情況為空。
+        /// </summary>
+        public IReadOnlyDictionary<string, string> FieldDescriptions { get; init; } = new Dictionary<string, string>();
+
         /// <summary>目前生效的健康檢查參數</summary>
         public HealthSettingsDto Health { get; init; } = new();
 

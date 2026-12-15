@@ -2,6 +2,7 @@ using FluentAssertions;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using SGSFramework.AuthTokenBucket.Services;
@@ -26,6 +27,7 @@ public sealed class SystemSettingsVersionTests
         protected override void OnModelCreating(ModelBuilder modelBuilder)
         {
             modelBuilder.ApplyConfiguration(new SystemSettingChangeLogConfiguration());
+            modelBuilder.ApplyConfiguration(new SystemSettingFieldDescriptionConfiguration());
             modelBuilder.Entity<SystemSetting>().ToTable("SystemSettings").HasKey(x => x.Key);
         }
     }
@@ -345,6 +347,71 @@ public sealed class SystemSettingsVersionTests
         demo["apiKey"]!.GetValue<string>().Should().Be(OptionsSettingCategory<DemoOptions>.MaskedValue);
         demo["nested"]!["clientSecret"]!.GetValue<string>().Should().Be(OptionsSettingCategory<DemoOptions>.MaskedValue);
         demo["nested"]!["url"]!.GetValue<string>().Should().Be("https://example.test");
+    }
+
+    [Fact]
+    public async Task GetSettings_ReadOnlyCategory_ReturnsFieldDescriptionsFromDatabase()
+    {
+        _db.Set<SystemSettingFieldDescription>().AddRange(
+            new SystemSettingFieldDescription { CategoryCode = "demo", FieldPath = "limit", Description = "上限說明" },
+            new SystemSettingFieldDescription { CategoryCode = "other", FieldPath = "limit", Description = "其他類別" });
+        await _db.SaveChangesAsync();
+        SetActiveModules([.. AllModules, DemoModule]);
+
+        var result = await CreateSut().GetSettingsAsync("demo");
+
+        result.FieldDescriptions.Should().ContainSingle().Which.Should().Be(new KeyValuePair<string, string>("limit", "上限說明"));
+    }
+
+    [Fact]
+    public async Task GetSettings_EditableCategory_ReturnsNoFieldDescriptions()
+    {
+        _db.Set<SystemSettingFieldDescription>().Add(
+            new SystemSettingFieldDescription { CategoryCode = "branding", FieldPath = "x", Description = "不應回傳" });
+        await _db.SaveChangesAsync();
+
+        var result = await CreateSut().GetSettingsAsync("branding");
+
+        result.FieldDescriptions.Should().BeEmpty();
+    }
+
+    private SystemSettingFieldDescriptionSeeder CreateSeeder()
+    {
+        var services = new ServiceCollection();
+        services.AddSingleton<DbContext>(_db);
+        var scopeFactory = services.BuildServiceProvider().GetRequiredService<IServiceScopeFactory>();
+        return new SystemSettingFieldDescriptionSeeder(scopeFactory, TimeProvider.System, NullLogger<SystemSettingFieldDescriptionSeeder>.Instance);
+    }
+
+    [Fact]
+    public async Task DescriptionSeeder_EmptyTable_InsertsAllDefaults()
+    {
+        await CreateSeeder().StartAsync(CancellationToken.None);
+
+        var rows = await _db.Set<SystemSettingFieldDescription>().AsNoTracking().ToListAsync();
+        rows.Should().HaveCount(SystemSettingFieldDescriptionDefaults.All.Count);
+        rows.Should().Contain(r => r.CategoryCode == "cors" && r.FieldPath == "allowedOrigins" && r.Description.Contains("跨域"));
+        rows.Should().Contain(r => r.CategoryCode == "encryption" && r.FieldPath == "strategies.*.keyAlias");
+        rows.Should().OnlyContain(r => r.Description.Length <= SystemSettingFieldDescriptionConfiguration.MaxDescriptionLength);
+    }
+
+    [Fact]
+    public async Task DescriptionSeeder_CustomizedRowKept_StaleRowUpdated_AndRerunIsIdempotent()
+    {
+        _db.Set<SystemSettingFieldDescription>().AddRange(
+            new SystemSettingFieldDescription { CategoryCode = "cors", FieldPath = "allowedOrigins", Description = "人工自訂", IsCustomized = true },
+            new SystemSettingFieldDescription { CategoryCode = "hms", FieldPath = "baseUrl", Description = "舊文字", IsCustomized = false });
+        await _db.SaveChangesAsync();
+
+        var seeder = CreateSeeder();
+        await seeder.StartAsync(CancellationToken.None);
+        await seeder.StartAsync(CancellationToken.None);
+
+        var rows = await _db.Set<SystemSettingFieldDescription>().AsNoTracking().ToListAsync();
+        rows.Should().HaveCount(SystemSettingFieldDescriptionDefaults.All.Count);
+        rows.Single(r => r.CategoryCode == "cors" && r.FieldPath == "allowedOrigins").Description.Should().Be("人工自訂");
+        rows.Single(r => r.CategoryCode == "hms" && r.FieldPath == "baseUrl").Description
+            .Should().Be(SystemSettingFieldDescriptionDefaults.All["hms:baseUrl"]);
     }
 
     [Fact]

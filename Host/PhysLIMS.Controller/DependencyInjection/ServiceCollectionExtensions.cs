@@ -77,6 +77,8 @@ public static class ServiceCollectionExtensions
         // 健康檢查參數：可線上調整（runtime 直接更新 IOptions 單例，啟動時自資料庫載入）
         services.AddSingleton<SGSFramework.Identity.Services.HealthSettingsRuntime>();
         services.AddHostedService<SGSFramework.Identity.Services.HealthSettingsStartupLoader>();
+        // 唯讀系統參數的欄位說明：啟動時以內建預設值寫入 core.SystemSettingFieldDescriptions（不覆蓋已自訂列）
+        services.AddHostedService<SGSFramework.Identity.Services.SystemSettingFieldDescriptionSeeder>();
         services.AddScoped<SGSFramework.Identity.Abstractions.ISystemSettingCategoryCatalog, SGSFramework.Identity.Services.SystemSettingCategoryCatalog>();
         // 動態規則引擎（引擎本體由 Host 載入；規則來源由 RUL 外掛覆寫）
         services.AddDynamicRuleEngine();
