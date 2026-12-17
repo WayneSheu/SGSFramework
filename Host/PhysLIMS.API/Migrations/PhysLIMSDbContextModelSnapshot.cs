@@ -631,6 +631,11 @@ namespace PhysLIMS.API.Migrations
                         .HasColumnType("uniqueidentifier")
                         .HasComment("控制器識別鍵");
 
+                    b.Property<string>("CustomizedFields")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)")
+                        .HasComment("已手動自訂的欄位清單 (逗號分隔)");
+
                     b.Property<string>("DisplayName")
                         .IsRequired()
                         .HasMaxLength(100)
@@ -648,6 +653,12 @@ namespace PhysLIMS.API.Migrations
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit")
                         .HasComment("是否啟用");
+
+                    b.Property<bool>("IsCustomized")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false)
+                        .HasComment("是否手動自訂 (避免系統重啟同步時覆寫使用者調整)");
 
                     b.Property<bool>("IsVisible")
                         .HasColumnType("bit")

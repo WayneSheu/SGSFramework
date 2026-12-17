@@ -5,14 +5,28 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using System.Linq;
+using SGSFramework.Core.Abstractions.Menus;
 
 /// <summary>
-/// 動態選單實體 (Domain Entity)
-/// </summary>`
+/// 系統動態導覽選單節點實體，支援階層結構與使用者自訂欄位鎖定。
+/// </summary>
 [DisplayName("動態選單實體 (Domain Entity)")]
 [Comment("動態選單實體 (Domain Entity)")]
-public class MenuItem
+public class MenuItem : IMenuCustomizationPolicy
 {
+    private static readonly HashSet<string> CustomizableFields = new(StringComparer.OrdinalIgnoreCase)
+    {
+        nameof(ParentId),
+        nameof(DisplayName),
+        nameof(Icon),
+        nameof(Route),
+        nameof(Component),
+        nameof(DisplayOrder),
+        nameof(IsActive),
+        nameof(IsVisible)
+    };
+
     [DisplayName("識別主鍵")]
     [Comment("識別主鍵")]
     public Guid Id { get; set; }
@@ -102,9 +116,80 @@ public class MenuItem
     [Comment("是否在選單中顯示 (預留隱藏路由支援)")]
     public bool IsVisible { get; set; } = true;
 
+    /// <summary>
+    /// 是否曾由使用者手動自訂調整
+    /// </summary>
+    [DisplayName("是否手動自訂")]
+    [Comment("是否手動自訂 (避免系統重啟同步時覆寫使用者調整)")]
+    public bool IsCustomized { get; set; }
+
+    /// <summary>
+    /// 已手動自訂的欄位清單 (以逗號分隔，例如: "DisplayName,DisplayOrder,IsVisible")
+    /// </summary>
+    [DisplayName("已自訂欄位清單")]
+    [Comment("已手動自訂的欄位清單 (逗號分隔)")]
+    public string? CustomizedFields { get; set; }
+
     // 導覽屬性 (Navigation Property)
     public virtual MenuItem? Parent { get; set; }
     public virtual ICollection<MenuItem> Children { get; set; } = new List<MenuItem>();
+
+    /// <summary>
+    /// 判斷指定欄位是否已被使用者自訂鎖定。
+    /// </summary>
+    public bool IsFieldCustomized(string fieldName)
+    {
+        if (string.IsNullOrWhiteSpace(fieldName))
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(CustomizedFields))
+        {
+            return IsCustomized;
+        }
+
+        return CustomizedFields
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Contains(fieldName, StringComparer.OrdinalIgnoreCase);
+    }
+
+    /// <summary>
+    /// 標記一或多個欄位為使用者自訂，並啟用 <see cref="IsCustomized"/>。
+    /// </summary>
+    public void MarkFieldsAsCustomized(IEnumerable<string> fieldNames)
+    {
+        ArgumentNullException.ThrowIfNull(fieldNames);
+
+        var fields = string.IsNullOrWhiteSpace(CustomizedFields)
+            ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
+            : CustomizedFields
+                .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var name in fieldNames)
+        {
+            if (!string.IsNullOrWhiteSpace(name) && CustomizableFields.Contains(name))
+            {
+                fields.Add(name);
+            }
+        }
+
+        if (fields.Count > 0)
+        {
+            IsCustomized = true;
+            CustomizedFields = string.Join(",", fields.OrderBy(x => x, StringComparer.OrdinalIgnoreCase));
+        }
+    }
+
+    /// <summary>
+    /// 清除自訂鎖定標記。
+    /// </summary>
+    public void ClearCustomization()
+    {
+        IsCustomized = false;
+        CustomizedFields = null;
+    }
 }
 
 public class MenuItemConfiguration : IEntityTypeConfiguration<MenuItem>
@@ -140,6 +225,13 @@ public class MenuItemConfiguration : IEntityTypeConfiguration<MenuItem>
             .HasConversion<string>()
             .HasMaxLength(20)
             .IsRequired();
+
+        builder.Property(x => x.IsCustomized)
+            .IsRequired()
+            .HasDefaultValue(false);
+
+        builder.Property(x => x.CustomizedFields)
+            .HasMaxLength(300);
 
         // 樹狀結構 Self-referencing 關聯
         builder.HasOne(x => x.Parent)

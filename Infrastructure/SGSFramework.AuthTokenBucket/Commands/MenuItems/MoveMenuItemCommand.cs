@@ -8,7 +8,9 @@ using SGSFramework.Core.Errors;
 using SGSFramework.Core.Results;
 using System;
 using System.Collections.Generic;
-using System.Text;
+using System.Linq;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace SGSFramework.AuthTokenBucket.Commands.MenuItems
 {
@@ -25,7 +27,7 @@ namespace SGSFramework.AuthTokenBucket.Commands.MenuItems
     ) : IRequest<Result<bool>>;
 
     /// <summary>
-    /// 處理 MoveMenuItemCommand，負責驗證節點存在性、防止樹狀結構循環參照 (Cycle Detection) 並更新選單階層與排序
+    /// 處理 MoveMenuItemCommand，負責驗證節點存在性、防止樹狀結構循環參照 (Cycle Detection)、更新階層排序並標記自訂欄位
     /// </summary>
     public class MoveMenuItemCommandHandler : IRequestHandler<MoveMenuItemCommand, Result<bool>>
     {
@@ -54,7 +56,7 @@ namespace SGSFramework.AuthTokenBucket.Commands.MenuItems
                     .FirstOrDefaultAsync(m => m.Id == request.Id, cancellationToken)
                     .ConfigureAwait(false);
 
-                if (targetItem == null)
+                if (targetItem is null)
                 {
                     _logger.LogWarning("移動選單失敗，找不到識別碼為 {MenuItemId} 的選單項目。", request.Id);
                     return Result.Failure<bool>(
@@ -106,8 +108,10 @@ namespace SGSFramework.AuthTokenBucket.Commands.MenuItems
                     {
                         if (currentCheckId.Value == request.Id)
                         {
-                            _logger.LogWarning("移動選單失敗，檢測到循環參照：不可將選單 {MenuItemId} 移動至其子孫節點 {TargetParentId} 之下。",
-                                request.Id, request.TargetParentId.Value);
+                            _logger.LogWarning(
+                                "移動選單失敗，檢測到循環參照：不可將選單 {MenuItemId} 移動至其子孫節點 {TargetParentId} 之下。",
+                                request.Id,
+                                request.TargetParentId.Value);
 
                             return Result.Failure<bool>(
                                 Error.Validation("CIRCULAR_DEPENDENCY_DETECTED", "不可將選單項目移動至其子孫節點之下，此操作會導致樹狀結構無窮迴圈。"));
@@ -123,18 +127,38 @@ namespace SGSFramework.AuthTokenBucket.Commands.MenuItems
                     }
                 }
 
-                // 5. 更新選單階層與同層級排序
-                targetItem.ParentId = request.TargetParentId;
-                targetItem.DisplayOrder = request.NewOrder;
-                //targetItem.LastModifiedUtc = DateTime.UtcNow;
+                // 5. 更新選單階層與同層級排序，並標記實際變更的自訂欄位
+                var movedFields = new List<string>();
+
+                if (targetItem.ParentId != request.TargetParentId)
+                {
+                    targetItem.ParentId = request.TargetParentId;
+                    movedFields.Add(nameof(MenuItem.ParentId));
+                }
+
+                if (targetItem.DisplayOrder != request.NewOrder)
+                {
+                    targetItem.DisplayOrder = request.NewOrder;
+                    movedFields.Add(nameof(MenuItem.DisplayOrder));
+                }
+
+                if (movedFields.Count > 0)
+                {
+                    targetItem.MarkFieldsAsCustomized(movedFields);
+                }
 
                 // 6. 持久化異動至資料庫
                 await _dbContext.SaveChangesAsync(cancellationToken).ConfigureAwait(false);
-                // 權限樹的模組 / 功能排序與標題取自選單，選單異動後需重建
-                _cache.Remove(SGSFramework.Core.Abstractions.Entities.Controller.FunctionStatusRules.PermissionTreeCacheKey);
 
-                _logger.LogInformation("成功移動選單項目，Id: {MenuItemId}, 新 ParentId: {ParentId}, 新排序: {Order}",
-                    targetItem.Id, targetItem.ParentId, targetItem.DisplayOrder);
+                // 權限樹的模組 / 功能排序與標題取自選單，選單異動後需重建
+                _cache.Remove(FunctionStatusRules.PermissionTreeCacheKey);
+
+                _logger.LogInformation(
+                    "成功移動選單項目，Id: {MenuItemId}, 新 ParentId: {ParentId}, 新排序: {Order}, 自訂欄位: {MovedFields}",
+                    targetItem.Id,
+                    targetItem.ParentId,
+                    targetItem.DisplayOrder,
+                    string.Join(",", movedFields));
 
                 return Result.Success(true);
             }
