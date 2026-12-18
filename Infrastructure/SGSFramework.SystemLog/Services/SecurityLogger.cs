@@ -1,6 +1,5 @@
 ﻿#nullable enable
 using Serilog;
-using Serilog.Context;
 using SGSFramework.Core.Abstractions.Logings;
 using System;
 using System.Security.Cryptography;
@@ -21,7 +20,6 @@ namespace SGSFramework.SystemLog.Services
             // 確保 SourceContext 統一，方便在 ELK/Splunk 中篩選
             _securityLogger = Log.ForContext("SourceContext", "SecurityEventSource");
         }
-
 
         // 優化後的關鍵點：引入 eventCode 作為關鍵索引，統一格式
         public void LogSecurityWarning(string eventCode, string messageTemplate, params object?[] propertyValues)
@@ -53,15 +51,10 @@ namespace SGSFramework.SystemLog.Services
                 // 與系統日誌、資料日誌共用同一個追蹤碼（請求外的背景作業則產生新的）
                 string correlationId = SGSFramework.Core.Tracing.CorrelationContext.CurrentOrNew();
 
-                // 3. 預判日誌層級，若符合過濾規則 (Warning 以上) 則提前生成 AlertId 確保雙軌對齊
-                bool isAlertable = eventCode.StartsWith("SEC-911") ||// 明確加入高危事件碼
-                                   eventCode.Equals("SEC-MOD-001") || // 明確加入模組載入錯誤
-                                   eventCode.Contains("MALFORMED") ||// 明確加入惡意請求事件碼
-                                   eventCode.Contains("ATTACK") ||// 明確加入攻擊事件碼
-                                   eventCode.Contains("401") ||// 明確加入未授權事件碼
-                                   eventCode.Contains("403") ||// 明確加入禁止事件碼
-                                   eventCode.Contains("INVALID") ||// 明確加入無效事件碼
-                                   eventCode.Contains("REPLAY");// 明確加入重放攻擊事件碼
+                // 3. 統一事件嚴重性判斷，確保 AlertId 生成與輸出層級完全對齊
+                bool isFatal = IsFatalEvent(eventCode);
+                bool isWarning = IsWarningEvent(eventCode);
+                bool isAlertable = isFatal || isWarning;
 
                 string? alertId = isAlertable ? Guid.NewGuid().ToString("n") : null;
 
@@ -79,14 +72,12 @@ namespace SGSFramework.SystemLog.Services
                     .ForContext("Fingerprint", fingerprint);
 
                 // 6. 依據事件嚴重性分級輸出
-                if (eventCode.StartsWith("SEC-911") || eventCode.Contains("SEC-MOD-001")  || eventCode.Contains("MALFORMED") || eventCode.Contains("ATTACK"))
+                if (isFatal)
                 {
                     scopedLogger.Fatal(decoratedTemplate, propertyValues);
                 }
-                else if (eventCode.Contains("401") || eventCode.Contains("403") || eventCode.Contains("INVALID") || eventCode.Contains("REPLAY"))
+                else if (isWarning)
                 {
-                    // 臨時增加：觀察控制台是否有輸出，確認 Sink 沒漏掉
-                    Console.WriteLine($"[DEBUG] 嘗試寫入稽核事件: {decoratedTemplate}");
                     scopedLogger.Warning(decoratedTemplate, propertyValues);
                 }
                 else
@@ -99,6 +90,21 @@ namespace SGSFramework.SystemLog.Services
                 Serilog.Debugging.SelfLog.WriteLine($"[AuditLogger Critical Error] Failed to log security event: {ex.Message}");
             }
         }
+
+        private static bool IsFatalEvent(string eventCode) =>
+            eventCode.StartsWith("SEC-911", StringComparison.OrdinalIgnoreCase) ||
+            eventCode.Contains("SEC-MOD-001", StringComparison.OrdinalIgnoreCase) ||
+            eventCode.Contains("MALFORMED", StringComparison.OrdinalIgnoreCase) ||
+            eventCode.Contains("ATTACK", StringComparison.OrdinalIgnoreCase);
+
+        private static bool IsWarningEvent(string eventCode) =>
+            eventCode.Contains("401", StringComparison.OrdinalIgnoreCase) ||
+            eventCode.Contains("403", StringComparison.OrdinalIgnoreCase) ||
+            eventCode.Contains("423", StringComparison.OrdinalIgnoreCase) ||
+            eventCode.Contains("LOCKED", StringComparison.OrdinalIgnoreCase) ||
+            eventCode.Contains("LOCKOUT", StringComparison.OrdinalIgnoreCase) ||
+            eventCode.Contains("INVALID", StringComparison.OrdinalIgnoreCase) ||
+            eventCode.Contains("REPLAY", StringComparison.OrdinalIgnoreCase);
 
         /// <summary>
         /// 運用密碼學雜湊計算確定性(Deterministic)防禦特徵，提供資安表追蹤依據

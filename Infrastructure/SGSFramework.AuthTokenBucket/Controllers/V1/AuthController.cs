@@ -63,7 +63,8 @@ public sealed class AuthController(
     private readonly IUserRuntimeScopeService _runtimeScopeService = runtimeScopeService ?? throw new ArgumentNullException(nameof(runtimeScopeService));
     private readonly ISender _mediator = mediator ?? throw new ArgumentNullException(nameof(mediator));
 
-    /// <summary>   
+
+    /// <summary>
     /// 標準帳密登入
     /// </summary>
     // ==========================================
@@ -74,28 +75,28 @@ public sealed class AuthController(
     [Function("Login", "帳密登入", Icon = "fa-solid fa-right-to-bracket", Order = 1, Description = "使用系統標準帳密登入")]
     [EndpointSummary("帳密登入")]
     [EndpointDescription("""
-        以帳號 / Email / 員工編號加密碼登入，簽發工作階段憑證，並回傳登入後鎖定的實驗室及其選單。
+    以帳號 / Email / 員工編號加密碼登入，簽發工作階段憑證，並回傳登入後鎖定的實驗室及其選單。
 
-        **登入識別**
-        - `nameOrEmail`（帳號、Email 或員工編號）與 `employeeNo` 擇一必填；兩者都提供時以 `employeeNo` 為準。`password` 必填。
-        - 請求標頭 `X-Device-Id`：裝置識別碼，用於工作階段管理（未提供時視為 `UNKNOWN-DEVICE`）。
+    **登入識別**
+    - `nameOrEmail`（帳號、Email 或員工編號）與 `employeeNo` 擇一必填；兩者都提供時以 `employeeNo` 為準。`password` 必填。
+    - 請求標頭 `X-Device-Id`：裝置識別碼，用於工作階段管理（未提供時視為 `UNKNOWN-DEVICE`）。
 
-        **登入後鎖定的實驗室**
-        - 以 `requestedLabId`（亦可由 `X-Lab-Id` 標頭提供，body 優先）指定；可填實驗室 Id、`tenantLabId` 或實驗室代碼。
-        - 指定的實驗室不在可存取清單內、或未指定時，退回主要實驗室，再沒有則取清單第一間。
-        - 回應 `tenantLabId` 為最後鎖定的實驗室；`groupedLabs` 為依上層（實驗室別）分組的可存取清單；`menus` 為該實驗室下的選單。
+    **登入後鎖定的實驗室**
+    - 以 `requestedLabId`（亦可由 `X-Lab-Id` 標頭提供，body 優先）指定；可填實驗室 Id、`tenantLabId` 或實驗室代碼。
+    - 指定的實驗室不在可存取清單內、或未指定時，退回主要實驗室，再沒有則取清單第一間。
+    - 回應 `tenantLabId` 為最後鎖定的實驗室；`groupedLabs` 為依上層（實驗室別）分組的可存取清單；`menus` 為該實驗室下的選單。
 
-        **帳號狀態與安全**
-        - 帳號不存在與密碼錯誤皆回同一則 401 訊息（避免帳號列舉）；密碼錯誤會累計失敗次數。
-        - 密碼正確後才檢查帳號狀態：已刪除、已停用、待啟用、鎖定中的帳號回 401 並說明原因。登入成功會重置失敗次數。
+    **帳號狀態與安全**
+    - 帳號不存在與密碼錯誤皆回 401（避免帳號列舉）；密碼錯誤會依系統配置（`IdentitySettings:Lockout` / 資料庫覆寫）累計失敗次數並於達上限時鎖定。
+    - 密碼正確後才檢查帳號狀態：已刪除、已停用、待啟用、鎖定中的帳號回 401 並說明原因。登入成功會重置失敗次數。
 
-        **錯誤**
-        - 400：帳號 / 員工編號皆未提供，或未提供密碼。
-        - 401：帳號或密碼錯誤、帳號狀態不允許登入。
-        - 403：帳號沒有任何可存取的實驗室。
-        - 503：系統無法取得實驗室清單（資料庫 / 視圖查詢失敗，**不是權限問題**）。
-        - 500：其他未預期錯誤。
-        """)]
+    **錯誤**
+    - 400：帳號 / 員工編號皆未提供，或未提供密碼。
+    - 401：帳號或密碼錯誤、帳號已鎖定、帳號狀態不允許登入。
+    - 403：帳號沒有任何可存取的實驗室。
+    - 503：系統無法取得實驗室清單（資料庫 / 視圖查詢失敗，**不是權限問題**）。
+    - 500：其他未預期錯誤。
+    """)]
     [ProducesResponseType(typeof(LoginResponseDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
@@ -108,7 +109,8 @@ public sealed class AuthController(
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        if ((string.IsNullOrWhiteSpace(request.NameOrEmail) && string.IsNullOrWhiteSpace(request.EmployeeNo)) || string.IsNullOrWhiteSpace(request.Password))
+        if ((string.IsNullOrWhiteSpace(request.NameOrEmail) && string.IsNullOrWhiteSpace(request.EmployeeNo)) ||
+            string.IsNullOrWhiteSpace(request.Password))
         {
             return BadRequest(new ProblemDetails
             {
@@ -134,87 +136,192 @@ public sealed class AuthController(
             // 支援透過 EmployeeNo 或 NameOrEmail 進行身分尋找
             if (!string.IsNullOrWhiteSpace(request.EmployeeNo))
             {
+                var employeeNo = request.EmployeeNo.Trim();
                 user = await _userManager.Users
-                    .FirstOrDefaultAsync(u => u.EmployeeNo == request.EmployeeNo, cancellationToken)
+                    .FirstOrDefaultAsync(u => u.EmployeeNo == employeeNo, cancellationToken)
                     .ConfigureAwait(false);
             }
             else if (!string.IsNullOrWhiteSpace(request.NameOrEmail))
             {
-                user = await _userManager.FindByNameAsync(request.NameOrEmail)
-                       ?? await _userManager.FindByEmailAsync(request.NameOrEmail)
-                       ?? await _userManager.Users.FirstOrDefaultAsync(u => u.EmployeeNo == request.NameOrEmail, cancellationToken);
+                var identifier = request.NameOrEmail.Trim();
+                user = await _userManager.FindByNameAsync(identifier).ConfigureAwait(false)
+                       ?? await _userManager.FindByEmailAsync(identifier).ConfigureAwait(false)
+                       ?? await _userManager.Users
+                           .FirstOrDefaultAsync(u => u.EmployeeNo == identifier, cancellationToken)
+                           .ConfigureAwait(false);
             }
 
-            if (user is null || !await _userManager.CheckPasswordAsync(user, request.Password))
+            if (user is null || !await _userManager.CheckPasswordAsync(user, request.Password).ConfigureAwait(false))
             {
-                if (user is not null) await _userManager.AccessFailedAsync(user);
-
-
-                // 遮罩帳號輸入，避免記錄敏感資訊或完整列舉值，並保留原始查詢欄位供稽核追蹤
-                //var attemptedIdentifier = !string.IsNullOrWhiteSpace(request.EmployeeNo)
-                //    ? request.EmployeeNo.Trim()
-                //    : request.NameOrEmail?.Trim() ?? string.Empty;
-
                 var userExists = user is not null;
+                var failedCountBefore = 0;
+                var wasLockedOut = false;
+                var isLockedOut = false;
+                var newlyLocked = false;
+                var failedCount = 0;
+                DateTimeOffset? lockoutEnd = null;
+
+                if (user is not null)
+                {
+                    try
+                    {
+                        failedCountBefore = await _userManager.GetAccessFailedCountAsync(user).ConfigureAwait(false);
+                        wasLockedOut = await _userManager.IsLockedOutAsync(user).ConfigureAwait(false);
+
+                        // 依目前生效的 Identity Lockout 設定（appsettings + 系統配置動態覆寫）累加失敗次數與觸發鎖定
+                        var accessFailedResult = await _userManager.AccessFailedAsync(user).ConfigureAwait(false);
+                        if (!accessFailedResult.Succeeded)
+                        {
+                            _logger.LogWarning(
+                                "[Login-AccessFailed] 累加登入失敗次數失敗。UserId: {UserId}, Errors: {Errors}",
+                                user.Id,
+                                string.Join("; ", accessFailedResult.Errors.Select(e => e.Description)));
+                        }
+
+                        failedCount = await _userManager.GetAccessFailedCountAsync(user).ConfigureAwait(false);
+                        lockoutEnd = await _userManager.GetLockoutEndDateAsync(user).ConfigureAwait(false);
+                        var isIdentityLocked = await _userManager.IsLockedOutAsync(user).ConfigureAwait(false);
+                        var hasFutureLockoutEnd = lockoutEnd.HasValue && lockoutEnd.Value > DateTimeOffset.UtcNow;
+
+                        // 避免 AccessFailedAsync 寫入 LockoutEnd 後同請求內 IsLockedOutAsync 短暫不同步
+                        isLockedOut = isIdentityLocked || hasFutureLockoutEnd;
+                        newlyLocked = !wasLockedOut && isLockedOut;
+                    }
+                    catch (Exception ex)
+                    {
+                        _logger.LogError(ex, "[Login-LockoutError] 處理登入失敗次數與鎖定狀態時發生例外。UserId: {UserId}", user.Id);
+                    }
+                }
+
                 var accountDisplay = userExists
                     ? $"'{user!.UserName}'"
                     : string.IsNullOrWhiteSpace(request.NameOrEmail)
                         ? "帳號不存在"
                         : $"'{request.NameOrEmail.Trim()}', 帳號不存在";
 
-                _securityLogger.LogSecurity(
-                    eventCode: "SEC-401-LOGIN-FAILED",
-                    eventCategory: "Auth.Login",
-                    userId: user?.Id.ToString() ?? string.Empty,
-                    clientIp: clientIp,
-                    messageTemplate: "帳號或密碼驗證失敗。帳號: {AccountDisplay}。",
-                    accountDisplay
-                );
+                var eventCode = isLockedOut
+                    ? (newlyLocked ? "SEC-423-ACCOUNT-LOCKED" : "SEC-423-LOCKOUT-REJECTED")
+                    : "SEC-401-LOGIN-FAILED";
+                var userIdText = user?.Id.ToString() ?? string.Empty;
 
-                return BuildUnauthorizedResult("帳號或密碼錯誤。");
+                // 獨立例外保護，避免安全稽核日誌寫入異常阻斷帳密驗證回應
+                try
+                {
+                    _securityLogger.LogSecurity(
+                        eventCode: eventCode,
+                        eventCategory: "Auth.Login",
+                        userId: userIdText,
+                        clientIp: clientIp,
+                        messageTemplate: "帳號或密碼驗證失敗。EventCode: {EventCode}, Severity: Warning, 帳號: {AccountDisplay}, 鎖定前失敗次數: {FailedCountBefore}, 失敗次數: {FailedCount}, 原鎖定: {WasLockedOut}, 鎖定中: {IsLockedOut}, 剛鎖定: {NewlyLocked}, 鎖定至: {LockoutEnd}",
+                        eventCode,
+                        accountDisplay,
+                        failedCountBefore,
+                        failedCount,
+                        wasLockedOut,
+                        isLockedOut,
+                        newlyLocked,
+                        lockoutEnd?.ToString("O") ?? "N/A"
+                    );
+                }
+                catch (Exception logEx)
+                {
+                    _logger.LogError(
+                        logEx,
+                        "[Login-SecurityLogFailed] 寫入安全稽核日誌失敗。EventCode: {EventCode}, UserId: {UserId}, ClientIp: {ClientIp}",
+                        eventCode,
+                        userIdText,
+                        clientIp);
+                }
+
+                if (isLockedOut)
+                {
+                    _logger.LogWarning(
+                        "[Login-AccountLocked] 帳號鎖定事件。EventCode: {EventCode}, UserId: {UserId}, UserName: {UserName}, FailedCountBefore: {FailedCountBefore}, FailedCount: {FailedCount}, NewlyLocked: {NewlyLocked}, LockoutEnd: {LockoutEnd}, ClientIp: {ClientIp}",
+                        eventCode,
+                        userIdText,
+                        user?.UserName ?? string.Empty,
+                        failedCountBefore,
+                        failedCount,
+                        newlyLocked,
+                        lockoutEnd,
+                        clientIp);
+                }
+
+                return BuildUnauthorizedResult(
+                    isLockedOut
+                        ? "帳號或密碼錯誤次數已達上限，帳號已鎖定，請稍後再試或聯絡系統管理員。"
+                        : "帳號或密碼錯誤。");
             }
 
-
-            // 密碼正確後才檢查帳號狀態（避免帳號列舉）：停用 / 待啟用 / 鎖定中的帳號不得登入
-            if (await GetLoginBlockReasonAsync(user) is { } blockReason)
+            // 密碼正確後才檢查帳號狀態（避免帳號列舉）：已刪除 / 停用 / 待啟用 / 鎖定中的帳號不得登入
+            if (await GetLoginBlockReasonAsync(user).ConfigureAwait(false) is { } blockReason)
             {
-                _securityLogger.LogSecurity(
-                    eventCode: "SEC-403-LOGIN-BLOCKED",
-                    eventCategory: "Auth.Login",
-                    userId: user.Id.ToString(),
-                    clientIp: clientIp,
-                    messageTemplate: "帳號狀態不允許登入。帳號: {UserName}, 員工編號: {EmployeeNo}, 原因: {Reason}",
-                    user.UserName ?? string.Empty,
-                    user.EmployeeNo ?? string.Empty,
-                    blockReason
-                );
+                var blockUserId = user.Id.ToString();
+                try
+                {
+                    _securityLogger.LogSecurity(
+                        eventCode: "SEC-403-LOGIN-BLOCKED",
+                        eventCategory: "Auth.Login",
+                        userId: blockUserId,
+                        clientIp: clientIp,
+                        messageTemplate: "帳號狀態不允許登入。帳號: {UserName}, 員工編號: {EmployeeNo}, 原因: {Reason}",
+                        user.UserName ?? string.Empty,
+                        user.EmployeeNo ?? string.Empty,
+                        blockReason
+                    );
+                }
+                catch (Exception logEx)
+                {
+                    _logger.LogError(
+                        logEx,
+                        "[Login-SecurityLogFailed] 寫入阻斷稽核日誌失敗。UserId: {UserId}, ClientIp: {ClientIp}",
+                        blockUserId,
+                        clientIp);
+                }
+
                 return BuildUnauthorizedResult(blockReason);
             }
 
-            await _userManager.ResetAccessFailedCountAsync(user);
+            await _userManager.ResetAccessFailedCountAsync(user).ConfigureAwait(false);
 
             // 初始化使用者的實驗室上下文與動態選單
             var runtimeProfile = await _runtimeScopeService.InitializeUserScopeAsync(
                 user.Id.ToString(),
                 targetRequestedLabId,
-                cancellationToken);
+                cancellationToken).ConfigureAwait(false);
 
-            var accessibleLabsResult = await _mediator.Send(new GetAccessibleLaboratoriesQuery(user.Id.ToString()), cancellationToken);
+            var accessibleLabsResult = await _mediator
+                .Send(new GetAccessibleLaboratoriesQuery(user.Id.ToString()), cancellationToken)
+                .ConfigureAwait(false);
             var flatLabs = accessibleLabsResult.IsSuccess ? accessibleLabsResult.Value : [];
             var groupedLabs = AccessibleLabGroupDto.CreateGroupedList(flatLabs);
 
-            var tokenResult = await _tokenEngine.IssueInitialSessionAsync(user, deviceId, deviceName, clientIp);
+            var tokenResult = await _tokenEngine
+                .IssueInitialSessionAsync(user, deviceId, deviceName, clientIp)
+                .ConfigureAwait(false);
 
-            _securityLogger.LogSecurity(
-                eventCode: "SEC-200-LOGIN-SUCCESS",
-                eventCategory: "Auth.Login",
-                userId: user.Id.ToString(),
-                clientIp: clientIp,
-                messageTemplate: "使用者登入成功。帳號: {Email}, 員工編號: {EmployeeNo}, 鎖定實驗室: {LabId}",
-                user.Email ?? string.Empty,
-                user.EmployeeNo ?? string.Empty,
-                runtimeProfile.TenantLabId
-            );
+            var successUserId = user.Id.ToString();
+            try
+            {
+                _securityLogger.LogSecurity(
+                    eventCode: "SEC-200-LOGIN-SUCCESS",
+                    eventCategory: "Auth.Login",
+                    userId: successUserId,
+                    clientIp: clientIp,
+                    messageTemplate: "使用者登入成功。帳號: {user.UserName}, 員工編號: {EmployeeNo}, 實驗室: {LabId}",
+                    user.UserName ?? string.Empty,
+                    user.EmployeeNo ?? string.Empty,
+                    runtimeProfile.TenantLabId
+                );
+            }
+            catch (Exception logEx)
+            {
+                _logger.LogError(
+                    logEx,
+                    "[Login-SecurityLogFailed] 寫入登入成功稽核日誌失敗。UserId: {UserId}, ClientIp: {ClientIp}",
+                    successUserId,
+                    clientIp);
+            }
 
             return Ok(new LoginResponseDto
             {
@@ -262,10 +369,41 @@ public sealed class AuthController(
     }
 
 
-    /// <summary>
-    /// 驗證雙因子登入 (2FA)
-    /// </summary>
-    [AllowAnonymous]
+/// <summary>
+/// 安全稽核日誌層級映射輔助，確保 SEC-423 鎖定事件以 Warning 寫入
+/// </summary>
+public static class SecurityLogLevelResolver
+{
+    public static LogLevel Resolve(string? eventCode)
+    {
+        if (string.IsNullOrWhiteSpace(eventCode))
+        {
+            return LogLevel.Information;
+        }
+
+        if (eventCode.StartsWith("SEC-5", StringComparison.OrdinalIgnoreCase) ||
+            eventCode.Contains("REPLAY", StringComparison.OrdinalIgnoreCase))
+        {
+            return LogLevel.Error;
+        }
+
+        if (eventCode.StartsWith("SEC-423", StringComparison.OrdinalIgnoreCase) ||
+            eventCode.StartsWith("SEC-401", StringComparison.OrdinalIgnoreCase) ||
+            eventCode.StartsWith("SEC-403", StringComparison.OrdinalIgnoreCase))
+        {
+            return LogLevel.Warning;
+        }
+
+        return LogLevel.Information;
+    }
+}
+
+
+
+/// <summary>
+/// 驗證雙因子登入 (2FA)
+/// </summary>
+[AllowAnonymous]
     [HttpPost("verify-2fa")]
     [Function("VerifyTwoFactor", "雙因子驗證登入", Icon = "fa-solid fa-key", Order = 4, Description = "驗證使用者雙因子驗證碼 (2FA) 並簽發正式工作階段憑證")]
     [EndpointSummary("驗證雙因子登入 (2FA)")]
