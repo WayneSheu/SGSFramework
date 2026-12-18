@@ -148,8 +148,26 @@ public sealed class AuthController(
             if (user is null || !await _userManager.CheckPasswordAsync(user, request.Password))
             {
                 if (user is not null) await _userManager.AccessFailedAsync(user);
+
+
+                // 遮罩帳號輸入，避免記錄敏感資訊或完整列舉值，並保留原始查詢欄位供稽核追蹤
+                var attemptedIdentifier = !string.IsNullOrWhiteSpace(request.EmployeeNo)
+                    ? request.EmployeeNo.Trim()
+                    : request.NameOrEmail?.Trim() ?? string.Empty;
+
+                _securityLogger.LogSecurity(
+                    eventCode: "SEC-401-LOGIN-FAILED",
+                    eventCategory: "Auth.Login",
+                    userId: user?.Id.ToString() ?? string.Empty,
+                    clientIp: clientIp,
+                    messageTemplate: "帳號或密碼驗證失敗。識別碼: {Identifier}, 帳號存在: {UserExists}, 員工編號: {EmployeeNo}",
+                    MaskIdentifier(attemptedIdentifier),
+                    user is not null,
+                    user?.EmployeeNo ?? string.Empty
+                );
                 return BuildUnauthorizedResult("帳號、員工編號或密碼錯誤。");
             }
+
 
             // 密碼正確後才檢查帳號狀態（避免帳號列舉）：停用 / 待啟用 / 鎖定中的帳號不得登入
             if (await GetLoginBlockReasonAsync(user) is { } blockReason)
@@ -1183,5 +1201,21 @@ public sealed class AuthController(
             Detail = detailMessage,
             Instance = HttpContext.Request.Path
         });
+    }
+
+    private static string MaskIdentifier(string identifier)
+    {
+        if (string.IsNullOrWhiteSpace(identifier))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = identifier.Trim();
+        if (trimmed.Length <= 2)
+        {
+            return new string('*', trimmed.Length);
+        }
+
+        return $"{trimmed[0]}***{trimmed[^1]}";
     }
 }
