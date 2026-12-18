@@ -151,21 +151,27 @@ public sealed class AuthController(
 
 
                 // 遮罩帳號輸入，避免記錄敏感資訊或完整列舉值，並保留原始查詢欄位供稽核追蹤
-                var attemptedIdentifier = !string.IsNullOrWhiteSpace(request.EmployeeNo)
-                    ? request.EmployeeNo.Trim()
-                    : request.NameOrEmail?.Trim() ?? string.Empty;
+                //var attemptedIdentifier = !string.IsNullOrWhiteSpace(request.EmployeeNo)
+                //    ? request.EmployeeNo.Trim()
+                //    : request.NameOrEmail?.Trim() ?? string.Empty;
+
+                var userExists = user is not null;
+                var accountDisplay = userExists
+                    ? $"'{user!.UserName}'"
+                    : string.IsNullOrWhiteSpace(request.NameOrEmail)
+                        ? "帳號不存在"
+                        : $"'{request.NameOrEmail.Trim()}', 帳號不存在";
 
                 _securityLogger.LogSecurity(
                     eventCode: "SEC-401-LOGIN-FAILED",
                     eventCategory: "Auth.Login",
                     userId: user?.Id.ToString() ?? string.Empty,
                     clientIp: clientIp,
-                    messageTemplate: "帳號或密碼驗證失敗。識別碼: {Identifier}, 帳號存在: {UserExists}, 員工編號: {EmployeeNo}",
-                    MaskIdentifier(attemptedIdentifier),
-                    user is not null,
-                    user?.EmployeeNo ?? string.Empty
+                    messageTemplate: "帳號或密碼驗證失敗。帳號: {AccountDisplay}。",
+                    accountDisplay
                 );
-                return BuildUnauthorizedResult("帳號、員工編號或密碼錯誤。");
+
+                return BuildUnauthorizedResult("帳號或密碼錯誤。");
             }
 
 

@@ -228,7 +228,7 @@ namespace SGSFramework.AuthTokenBucket.Services
                             eventCategory: "ValidateAndRotateToken",
                             userId: userId,
                             clientIp: currentClientIp,
-                            messageTemplate: "權杖煥發成功。用戶: {UserId}, 來源IP: {ClientIp}, 舊權杖Id: {oldJwtId}, 新權杖ID: {newJwtId}",
+                            messageTemplate: "權杖換發成功。用戶: {UserId}, 來源IP: {ClientIp}, 舊權杖Id: {oldJwtId}, 新權杖ID: {newJwtId}",
                             userId, currentClientIp, oldJwtId, newJwtId
                         );
 
