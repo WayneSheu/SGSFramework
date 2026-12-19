@@ -1,4 +1,4 @@
-﻿<Project Sdk="Microsoft.NET.Sdk">
+<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
@@ -15,8 +15,9 @@
 		<Description>組織管理套件</Description>
 		<PublishRepositoryUrl>true</PublishRepositoryUrl>
 		<EmbedUntrackedSources>true</EmbedUntrackedSources>
-		<SignAssembly>True</SignAssembly>
-		<AssemblyOriginatorKeyFile>$(MSBuildThisFileDirectory)..\..\..\MyModuleKey.snk</AssemblyOriginatorKeyFile>
+		<SignAssembly Condition="Exists('$(MSBuildThisFileDirectory)..\..\..\SGSFramework.snk')">True</SignAssembly>
+    <SignAssembly Condition="!Exists('$(MSBuildThisFileDirectory)..\..\..\SGSFramework.snk')">False</SignAssembly>
+		<AssemblyOriginatorKeyFile Condition="Exists('$(MSBuildThisFileDirectory)..\..\..\SGSFramework.snk')">$(MSBuildThisFileDirectory)..\..\..\SGSFramework.snk</AssemblyOriginatorKeyFile>
 
 	</PropertyGroup>
 	<Target Name="PushToBaGet" AfterTargets="Pack" Condition="'$(Configuration)' == 'Release' And '$(LocalNuGetApiKey)' != ''">

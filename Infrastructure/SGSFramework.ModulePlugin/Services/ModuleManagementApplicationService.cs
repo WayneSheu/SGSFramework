@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
@@ -18,6 +19,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SGSFramework.AuthTokenBucket.Services;
 using SGSFramework.Core.Abstractions.Entities.Controller;
+using SGSFramework.Core.Security.Services;
 using SGSFramework.ModulePlugin.Configurations;
 using SGSFramework.ModulePlugin.Abstractions;
 using SGSFramework.ModulePlugin.DTOs;
@@ -79,6 +81,18 @@ public class ModuleManagementApplicationService : IModuleManagementApplicationSe
             .ToList();
     }
 
+    private const int MaxUploadFileCount = 20;
+    private const long MaxSingleUploadBytes = 50L * 1024 * 1024;
+    private const long MaxTotalUploadBytes = 100L * 1024 * 1024;
+    private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".dll",
+        ".pdb",
+        ".json",
+        ".xml"
+    };
+    private static readonly Regex SafeModuleNamePattern = new("^[A-Za-z0-9._-]{1,128}$", RegexOptions.Compiled);
+
     public async Task<ModuleUploadResponseDto> UploadModuleAsync(List<IFormFile> files, CancellationToken cancellationToken = default)
     {
         if (files == null || files.Count == 0)
@@ -86,64 +100,108 @@ public class ModuleManagementApplicationService : IModuleManagementApplicationSe
             throw new ArgumentException("上傳的檔案不可為空。", nameof(files));
         }
 
-        var pluginsDirectory = Path.Combine(AppContext.BaseDirectory, "plugins");
+        if (files.Count > MaxUploadFileCount)
+        {
+            throw new ArgumentException($"單次上傳檔案數量不可超過 {MaxUploadFileCount} 個。", nameof(files));
+        }
+
+        var pluginsDirectory = Path.TrimEndingDirectorySeparator(
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "plugins"))) + Path.DirectorySeparatorChar;
         if (!Directory.Exists(pluginsDirectory))
         {
             Directory.CreateDirectory(pluginsDirectory);
         }
 
+        // 先寫入獨立隔離暫存目錄完成驗證（副檔名白名單、大小、組件簽章與路徑邊界），通過後才搬移至 plugins/
+        var stagingDirectory = Path.Combine(Path.GetTempPath(), "sgs-plugin-upload-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(stagingDirectory);
+
         var uploadedFilesResult = new List<UploadedFileInfoResponseDto>();
-        string? mainDllTempPath = null;
+        var stagedFiles = new List<(string SafeFileName, string StagedPath, long Size)>();
         string? detectedModuleName = null;
         string? detectedVersion = "1.0.0.0";
+        long totalBytes = 0;
 
         try
         {
+            var verifier = _serviceProvider.GetService<AssemblySecurityVerifier>();
+
             foreach (var file in files)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (file.Length == 0) continue;
 
-                var safeFileName = Path.GetFileName(file.FileName);
-                var filePath = Path.Combine(pluginsDirectory, safeFileName);
-
-                if (safeFileName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) &&
-                    !safeFileName.Contains(".Application.dll", StringComparison.OrdinalIgnoreCase) &&
-                    !safeFileName.Contains(".Infrastructure.dll", StringComparison.OrdinalIgnoreCase))
+                if (file.Length > MaxSingleUploadBytes)
                 {
-                    mainDllTempPath = Path.GetTempFileName();
-                    await using (var tempStream = new FileStream(mainDllTempPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                    throw new ArgumentException($"單一檔案大小不可超過 {MaxSingleUploadBytes / (1024 * 1024)} MB。");
+                }
+
+                totalBytes += file.Length;
+                if (totalBytes > MaxTotalUploadBytes)
+                {
+                    throw new ArgumentException($"總上傳大小不可超過 {MaxTotalUploadBytes / (1024 * 1024)} MB。");
+                }
+
+                var safeFileName = Path.GetFileName(file.FileName);
+                if (string.IsNullOrWhiteSpace(safeFileName) ||
+                    safeFileName.Contains("..", StringComparison.Ordinal) ||
+                    safeFileName.Contains(':', StringComparison.Ordinal))
+                {
+                    throw new ArgumentException("上傳檔案名稱不合法。");
+                }
+
+                var ext = Path.GetExtension(safeFileName);
+                if (!AllowedExtensions.Contains(ext))
+                {
+                    throw new ArgumentException($"不允許上傳的檔案副檔名：{ext}");
+                }
+
+                var stagedPath = EnsurePathUnderRoot(stagingDirectory, safeFileName);
+                await using (var stagedStream = new FileStream(stagedPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+                {
+                    await file.CopyToAsync(stagedStream, cancellationToken).ConfigureAwait(false);
+                }
+
+                // 若為 DLL 組件，於寫入 plugins/ 前必須通過數位簽章驗證（由 DI 註冊的 AssemblySecurityVerifier 驗證受信任憑證指紋）
+                if (ext.Equals(".dll", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (verifier is not null && !verifier.VerifyAssembly(stagedPath))
                     {
-                        await file.CopyToAsync(tempStream, cancellationToken).ConfigureAwait(false);
+                        throw new UnauthorizedAccessException($"組件 [{safeFileName}] 未通過數位簽章驗證，已拒絕部署。");
                     }
 
-                    try
+                    if (!safeFileName.Contains(".Application.dll", StringComparison.OrdinalIgnoreCase) &&
+                        !safeFileName.Contains(".Infrastructure.dll", StringComparison.OrdinalIgnoreCase))
                     {
-                        var assemblyName = AssemblyName.GetAssemblyName(mainDllTempPath);
+                        var assemblyName = AssemblyName.GetAssemblyName(stagedPath);
                         detectedModuleName = assemblyName.Name ?? Path.GetFileNameWithoutExtension(safeFileName);
                         detectedVersion = assemblyName.Version?.ToString() ?? "1.0.0.0";
                     }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning(ex, "無法從暫存 Assembly [{TempPath}] 讀取 AssemblyName，將改用檔案名稱作爲模組名稱。", mainDllTempPath);
-                        detectedModuleName = Path.GetFileNameWithoutExtension(safeFileName);
-                    }
                 }
 
-                await using (var fileStream = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None))
-                {
-                    await file.CopyToAsync(fileStream, cancellationToken).ConfigureAwait(false);
-                }
-
-                uploadedFilesResult.Add(new UploadedFileInfoResponseDto
-                {
-                    FileName = safeFileName,
-                    Size = file.Length
-                });
+                stagedFiles.Add((safeFileName, stagedPath, file.Length));
             }
 
             if (string.IsNullOrEmpty(detectedModuleName))
             {
                 throw new InvalidOperationException("無法識別上傳的主模組 DLL 檔案名稱。");
+            }
+
+            if (!SafeModuleNamePattern.IsMatch(detectedModuleName) || detectedModuleName.Contains("..", StringComparison.Ordinal))
+            {
+                throw new ArgumentException("偵測到的模組名稱包含不合法字元。");
+            }
+
+            // 全部驗證通過後，才將檔案搬移至 plugins/ 並確保未跳出根目錄
+            foreach (var (safeFileName, stagedPath, size) in stagedFiles)
+            {
+                var targetPath = EnsurePathUnderRoot(pluginsDirectory, safeFileName);
+                File.Move(stagedPath, targetPath, overwrite: true);
+                uploadedFilesResult.Add(new UploadedFileInfoResponseDto
+                {
+                    FileName = safeFileName,
+                    Size = size
+                });
             }
 
             try
@@ -155,8 +213,8 @@ public class ModuleManagementApplicationService : IModuleManagementApplicationSe
                 _logger.LogWarning(ex, "嘗試卸載既有模組 [{ModuleName}] 時發生非關鍵例外，系統將繼續執行覆蓋作業。", detectedModuleName);
             }
 
-            var mainDllFileName = $"{detectedModuleName}.dll";
-            var mainDllFullPath = Path.Combine(pluginsDirectory, mainDllFileName);
+            var mainDllFileName = Path.GetFileName($"{detectedModuleName}.dll");
+            var mainDllFullPath = EnsurePathUnderRoot(pluginsDirectory, mainDllFileName);
 
             if (File.Exists(mainDllFullPath))
             {
@@ -191,18 +249,31 @@ public class ModuleManagementApplicationService : IModuleManagementApplicationSe
         }
         finally
         {
-            if (!string.IsNullOrEmpty(mainDllTempPath) && File.Exists(mainDllTempPath))
+            if (Directory.Exists(stagingDirectory))
             {
                 try
                 {
-                    File.Delete(mainDllTempPath);
+                    Directory.Delete(stagingDirectory, recursive: true);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "清理上傳暫存檔 [{TempPath}] 失敗。", mainDllTempPath);
+                    _logger.LogWarning(ex, "清理上傳暫存目錄 [{StagingDir}] 失敗。", stagingDirectory);
                 }
             }
         }
+    }
+
+    private static string EnsurePathUnderRoot(string rootDirectory, string fileName)
+    {
+        var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootDirectory)) + Path.DirectorySeparatorChar;
+        var fullPath = Path.GetFullPath(Path.Combine(normalizedRoot, fileName));
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!fullPath.StartsWith(normalizedRoot, comparison))
+        {
+            throw new UnauthorizedAccessException("檔案路徑超出允許的目錄範圍。");
+        }
+
+        return fullPath;
     }
 
     /// <summary>

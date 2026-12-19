@@ -4,6 +4,7 @@ using System.Security.Cryptography;
 using System.Text;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Http.Features;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Logging;
@@ -103,6 +104,13 @@ public sealed partial class FilesController(
 
         var boundary = HeaderUtilities.RemoveQuotes(mediaType.Boundary).Value;
         if (string.IsNullOrWhiteSpace(boundary)) return Rejected(new FileRejectedException("multipart 邊界 (boundary) 不正確。"));
+
+        // 因應全域 Kestrel 請求體上限收緊至 10MB，串流上傳端點依 FMS 設定動態放寬上限（含 1MB multipart 開銷緩衝）
+        if (HttpContext.Features.Get<IHttpMaxRequestBodySizeFeature>() is { IsReadOnly: false } bodySizeFeature &&
+            HttpContext.RequestServices.GetService(typeof(IOptions<FileManagementOptions>)) is IOptions<FileManagementOptions> fmsOptions)
+        {
+            bodySizeFeature.MaxRequestBodySize = Math.Max(10L * 1024 * 1024, fmsOptions.Value.MaxFileSizeBytes + 1_048_576L);
+        }
 
         try
         {

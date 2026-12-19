@@ -2,53 +2,104 @@
 using System;
 using System.Collections.Generic;
 using System.Diagnostics;
-using System.Text;
+using System.IO;
+using System.Threading;
+using System.Threading.Tasks;
 
 namespace SGSFramework.CodeSecurity.Services.Signings
 {
     public class AzureKeyVaultSigner : ISigningService
     {
+        private const string DefaultTimestampUrl = "https://timestamp.digicert.com";
+        private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
+        {
+            ".dll",
+            ".exe"
+        };
+
         private readonly string _signtoolPath = @"C:\Program Files (x86)\Windows Kits\10\bin\x64\signtool.exe";
 
-        public async Task<SigningResult> SignArtifactAsync(string artifactPath, string? timestampUrl = "http://timestamp.digicert.com", CancellationToken ct = default)
+        public async Task<SigningResult> SignArtifactAsync(string artifactPath, string? timestampUrl = DefaultTimestampUrl, CancellationToken ct = default)
         {
+            if (string.IsNullOrWhiteSpace(artifactPath))
+            {
+                return SigningResult.CreateFailure(string.Empty, "Artifact path is required.");
+            }
+
+            string fullArtifactPath;
             try
             {
-                if (string.IsNullOrWhiteSpace(artifactPath) || !File.Exists(artifactPath))
-                {
-                    return SigningResult.CreateFailure(artifactPath, "Artifact file not found.");
-                }
+                fullArtifactPath = Path.GetFullPath(artifactPath);
+            }
+            catch (Exception)
+            {
+                return SigningResult.CreateFailure(artifactPath, "Invalid artifact path.");
+            }
 
+            if (!File.Exists(fullArtifactPath))
+            {
+                return SigningResult.CreateFailure(artifactPath, "Artifact file not found.");
+            }
+
+            var extension = Path.GetExtension(fullArtifactPath);
+            if (!AllowedExtensions.Contains(extension))
+            {
+                return SigningResult.CreateFailure(artifactPath, "Unsupported artifact file extension.");
+            }
+
+            var effectiveTimestampUrl = string.IsNullOrWhiteSpace(timestampUrl) ? DefaultTimestampUrl : timestampUrl.Trim();
+            if (!Uri.TryCreate(effectiveTimestampUrl, UriKind.Absolute, out var timestampUri) ||
+                !string.Equals(timestampUri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+            {
+                return SigningResult.CreateFailure(artifactPath, "Timestamp URL must be a valid HTTPS URL.");
+            }
+
+            try
+            {
                 var startInfo = new ProcessStartInfo
                 {
                     FileName = _signtoolPath,
-                    // 加入 /v (Verbose) 參數，方便日後若需解析簽署詳細資訊
-                    Arguments = $"sign /tr {timestampUrl} /td sha256 /fd sha256 /a \"{artifactPath}\"",
                     RedirectStandardOutput = true,
-                    RedirectStandardError = true, // 捕捉錯誤輸出
+                    RedirectStandardError = true,
                     UseShellExecute = false,
                     CreateNoWindow = true
                 };
 
+                // 使用 ArgumentList 逐項傳參，避免命令列引號逃逸與參數注入
+                startInfo.ArgumentList.Add("sign");
+                startInfo.ArgumentList.Add("/tr");
+                startInfo.ArgumentList.Add(timestampUri.AbsoluteUri);
+                startInfo.ArgumentList.Add("/td");
+                startInfo.ArgumentList.Add("sha256");
+                startInfo.ArgumentList.Add("/fd");
+                startInfo.ArgumentList.Add("sha256");
+                startInfo.ArgumentList.Add("/a");
+                startInfo.ArgumentList.Add(fullArtifactPath);
+
                 using var process = Process.Start(startInfo);
-                await process!.WaitForExitAsync(ct);
+                if (process is null)
+                {
+                    return SigningResult.CreateFailure(artifactPath, "Failed to start signing tool process.");
+                }
+
+                await process.WaitForExitAsync(ct).ConfigureAwait(false);
 
                 if (process.ExitCode == 0)
                 {
-                    // 簽署成功，回傳包含狀態與預留的指紋欄位
                     return SigningResult.CreateSuccess(artifactPath, "SIGNED_BY_AKV");
                 }
-                else
-                {
-                    // 捕捉 SignTool 的標準錯誤輸出
-                    string error = await process.StandardError.ReadToEndAsync(ct);
-                    return SigningResult.CreateFailure(artifactPath, $"SignTool exit code {process.ExitCode}: {error}");
-                }
+
+                // 不直接將 stderr 原始內容對外暴露，僅回傳 exit code 供追蹤
+                return SigningResult.CreateFailure(artifactPath, $"SignTool failed with exit code {process.ExitCode}.");
             }
-            catch (Exception ex)
+            catch (OperationCanceledException)
             {
-                // 將系統級異常轉譯為安全且結構化的結果
-                return SigningResult.CreateFailure(artifactPath, $"Execution error: {ex.Message}");
+                throw;
+            }
+            catch (Exception)
+            {
+                // 去敏：不對外揭露內部系統例外訊息與本機路徑細節
+                return SigningResult.CreateFailure(artifactPath, "Artifact signing execution failed.");
             }
         }
     }

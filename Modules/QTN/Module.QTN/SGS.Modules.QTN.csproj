@@ -13,8 +13,9 @@
     <Version>1.0.0</Version>
     <Company>SES</Company>
     <Description>報價管理外掛模組（SOP-PMO-2026-001）：商機立案、WBS 三點估時、費率快照、毛利紅綠燈多層級審批、欄位級成本保密、四種計價範本 PDF、CR 變更評估、核准後建立 PMS 合約、結案工時偏差復盤</Description>
-    <SignAssembly>True</SignAssembly>
-    <AssemblyOriginatorKeyFile>$(MSBuildThisFileDirectory)..\..\..\MyModuleKey.snk</AssemblyOriginatorKeyFile>
+    <SignAssembly Condition="Exists('$(MSBuildThisFileDirectory)..\..\..\SGSFramework.snk')">True</SignAssembly>
+    <SignAssembly Condition="!Exists('$(MSBuildThisFileDirectory)..\..\..\SGSFramework.snk')">False</SignAssembly>
+    <AssemblyOriginatorKeyFile Condition="Exists('$(MSBuildThisFileDirectory)..\..\..\SGSFramework.snk')">$(MSBuildThisFileDirectory)..\..\..\SGSFramework.snk</AssemblyOriginatorKeyFile>
     <!-- 外掛部署目錄：不依賴 $(SolutionDir)，單獨建置專案亦可正確複製 -->
     <HostPluginDir>$(MSBuildThisFileDirectory)..\..\..\Host\PhysLIMS.API\bin\$(Configuration)\net10.0\plugins\</HostPluginDir>
   </PropertyGroup>

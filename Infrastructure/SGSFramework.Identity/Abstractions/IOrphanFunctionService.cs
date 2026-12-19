@@ -18,6 +18,7 @@ namespace SGSFramework.Identity.Abstractions
         /// </summary>
         /// <param name="ids">要清除的功能識別碼 (上限 <see cref="MaxPurgeBatchSize"/>)</param>
         /// <param name="clientIp">操作來源 IP</param>
+        /// <param name="cancellationToken">取消權杖</param>
         Task<OrphanPurgeResultDto> PurgeAsync(IReadOnlyCollection<Guid> ids, string? clientIp, CancellationToken cancellationToken = default);
 
         /// <summary>單次清除上限</summary>

@@ -153,6 +153,8 @@ public class ModuleManagementController(
     /// <returns>模組上傳結果資訊</returns>
     [HttpPost]
     [Consumes("multipart/form-data")]
+    [RequestSizeLimit(100 * 1024 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = 100 * 1024 * 1024)]
     [Function("UploadModule", "上傳模組", Icon = "fa-solid fa-cloud-arrow-up", Order = 3, Description = "上傳並儲存新的模組 DLL 檔案並動態掛載")]
     [RequiresPermission("SYSTEM.MODULEMANAGEMENT.UPLOADMODULE", "上傳模組")]
     [ProducesResponseType(typeof(ModuleUploadResponseDto), StatusCodes.Status201Created)]

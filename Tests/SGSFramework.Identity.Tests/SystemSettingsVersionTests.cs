@@ -305,7 +305,7 @@ public sealed class SystemSettingsVersionTests
         var act = () => CreateSut().UpdateWorkflowGovernanceAsync(new WorkflowGovernanceSettingsDto(), "127.0.0.1");
 
         await act.Should().ThrowAsync<ArgumentException>();
-        _notifier.DidNotReceiveWithAnyArgs().BroadcastAsync(default!, default(string), default);
+        await _notifier.DidNotReceiveWithAnyArgs().BroadcastAsync(default!, default(string), default);
     }
 
     [Fact]

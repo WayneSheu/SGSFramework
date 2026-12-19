@@ -13,8 +13,9 @@
     <Version>1.0.0</Version>
     <Company>SES</Company>
     <Description>日誌管理外掛模組：系統日誌 / 資安日誌 / 資料日誌，使用獨立資料庫 (schema log)</Description>
-    <SignAssembly>True</SignAssembly>
-    <AssemblyOriginatorKeyFile>$(MSBuildThisFileDirectory)..\..\..\MyModuleKey.snk</AssemblyOriginatorKeyFile>
+    <SignAssembly Condition="Exists('$(MSBuildThisFileDirectory)..\..\..\SGSFramework.snk')">True</SignAssembly>
+    <SignAssembly Condition="!Exists('$(MSBuildThisFileDirectory)..\..\..\SGSFramework.snk')">False</SignAssembly>
+    <AssemblyOriginatorKeyFile Condition="Exists('$(MSBuildThisFileDirectory)..\..\..\SGSFramework.snk')">$(MSBuildThisFileDirectory)..\..\..\SGSFramework.snk</AssemblyOriginatorKeyFile>
     <!-- 外掛部署目錄：不依賴 $(SolutionDir)，單獨建置專案亦可正確複製 -->
     <HostPluginDir>$(MSBuildThisFileDirectory)..\..\..\Host\PhysLIMS.API\bin\$(Configuration)\net10.0\plugins\</HostPluginDir>
   </PropertyGroup>

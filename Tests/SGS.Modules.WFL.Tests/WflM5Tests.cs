@@ -342,7 +342,7 @@ public sealed class WflM5AdminTests : IAsyncLifetime
         var r = await Sp.GetRequiredService<IWorkflowLauncher>().StartAsync(new WorkflowStartRequest
         {
             DefinitionKey = key, BusinessModule = "TST", BusinessKey = Guid.NewGuid().ToString("N"), Title = "M5", InitiatorUserId = "applicant",
-            Variables = vars is null ? null : new Dictionary<string, object?>(vars)
+            Variables = vars is null ? [] : new Dictionary<string, object?>(vars)
         });
         r.Started.Should().BeTrue(r.Error);
         return r.ProcessId!.Value;

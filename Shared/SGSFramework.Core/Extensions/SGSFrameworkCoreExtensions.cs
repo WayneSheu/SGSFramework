@@ -46,21 +46,20 @@ namespace SGSFramework.Core.Extensions
             builder.Services.AddScoped<ITenantService, NullTenantService>();
 
             #region IO
-            // 設定 Kestrel 伺服器限制 (針對檔案大小)
+            // 設定 Kestrel 伺服器預設請求上限（安全基線 10MB；合法大檔端點須各自以 [RequestSizeLimit] 或 IHttpMaxRequestBodySizeFeature 明確放寬）
             builder.Services.Configure<KestrelServerOptions>(options =>
             {
-                options.Limits.MaxRequestBodySize = 2147483648; // 2GB
+                options.Limits.MaxRequestBodySize = 10 * 1024 * 1024;
             });
 
-            // 2. 設定 Form 傳輸限制 (如果你是用 Form 上傳)
-            //解除 HTTP Form / Multipart 檔案上傳限制 (處理大檔案匯入)
+            // 設定 HTTP Form / Multipart 預設傳輸限制（防範 CWE-400 記憶體與執行緒耗盡）
             builder.Services.Configure<FormOptions>(x =>
             {
-                x.ValueLengthLimit = int.MaxValue;
-                x.MultipartBodyLengthLimit = int.MaxValue; // 支援大檔案上傳
-                x.MultipartBoundaryLengthLimit = int.MaxValue;
-                x.MultipartHeadersCountLimit = int.MaxValue;
-                x.MultipartHeadersLengthLimit = int.MaxValue;
+                x.ValueLengthLimit = 4 * 1024 * 1024;
+                x.MultipartBodyLengthLimit = 10 * 1024 * 1024;
+                x.MultipartBoundaryLengthLimit = 128;
+                x.MultipartHeadersCountLimit = 16;
+                x.MultipartHeadersLengthLimit = 16 * 1024;
             });
             // 註冊檔案儲存服務 (LocalFileStorageHelper)
             builder.Services.AddScoped(typeof(IFileStorageHelper<>), typeof(LocalFileStorageHelper<>));

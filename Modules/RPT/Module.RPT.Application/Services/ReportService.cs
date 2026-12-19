@@ -827,7 +827,12 @@ public sealed class ReportService(
             return buffer;
         }
 
-        var path = legacyFileStorage.GetPhysicalPath(report.PdfFileLink!);
+        if (string.IsNullOrWhiteSpace(report.PdfFileLink))
+        {
+            return null;
+        }
+
+        var path = legacyFileStorage.GetPhysicalPath(report.PdfFileLink);
         return File.Exists(path)
             ? new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read, 64 * 1024, useAsync: true)
             : null;

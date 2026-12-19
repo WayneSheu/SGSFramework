@@ -82,9 +82,11 @@ public class MELaboratoryReportController : ReportDownloadControllerBase<Laborat
     {
         ArgumentNullException.ThrowIfNull(request);
 
+        // 僅採信 DynamicRuleAuthorizationFilter 驗證後寫入的實驗室上下文，或已簽署 JWT Claims，嚴禁信任用戶端 Header
         string targetLabId = HttpContext.Items["TenantLabId"]?.ToString()
-                          ?? Request.Headers["X-Lab-Id"].FirstOrDefault()
-                          ?? Request.Headers["TargetLabId"].FirstOrDefault()
+                          ?? (User.Identity?.IsAuthenticated == true
+                              ? User.FindFirst("TenantLabId")?.Value ?? User.FindFirst("tenant_id")?.Value
+                              : null)
                           ?? string.Empty;
 
         if (string.IsNullOrWhiteSpace(targetLabId))

@@ -4,8 +4,9 @@
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
-    <SignAssembly>True</SignAssembly>
-    <AssemblyOriginatorKeyFile>$(MSBuildThisFileDirectory)..\..\..\MyModuleKey.snk</AssemblyOriginatorKeyFile>
+    <SignAssembly Condition="Exists('$(MSBuildThisFileDirectory)..\..\..\SGSFramework.snk')">True</SignAssembly>
+    <SignAssembly Condition="!Exists('$(MSBuildThisFileDirectory)..\..\..\SGSFramework.snk')">False</SignAssembly>
+    <AssemblyOriginatorKeyFile Condition="Exists('$(MSBuildThisFileDirectory)..\..\..\SGSFramework.snk')">$(MSBuildThisFileDirectory)..\..\..\SGSFramework.snk</AssemblyOriginatorKeyFile>
   </PropertyGroup>
 
   <Target Name="PostBuild" AfterTargets="PostBuildEvent">
