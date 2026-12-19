@@ -62,9 +62,19 @@ public sealed partial class FilesController(
 
     private const int MaxFormFieldLength = 1024;
 
+    /// <summary>單次上傳的 multipart section 總數上限（防範大量極小 section 的碎片 DoS）</summary>
+    private const int MaxMultipartSections = 32;
+
+    /// <summary>單次上傳可接受的表單欄位數量上限</summary>
+    private const int MaxFormFields = 8;
+
+    /// <summary>原始檔名長度上限（與服務層 MaxOriginalFileNameLength 一致）</summary>
+    private const int MaxUploadFileNameLength = 255;
+
     /// <summary>
-    /// 上傳檔案（multipart/form-data，串流處理不落地）。分類與關聯可由查詢字串或「位於檔案之前」的表單欄位
-    /// （category / referenceType / referenceId）提供；可附 X-Content-SHA256 標頭驗證傳輸完整性。
+    /// 上傳檔案（multipart/form-data，串流處理不落地）。分類與關聯可由查詢字串或表單欄位
+    /// （category / referenceType / referenceId）提供；表單欄位必須位於檔案 section 之前（順序契約明確強制，
+    /// 檔案之後出現表單欄位即拒絕）；可附 X-Content-SHA256 標頭驗證傳輸完整性。
     /// </summary>
     [HttpPost]
     [DisableFormValueModelBinding]
@@ -97,38 +107,67 @@ public sealed partial class FilesController(
         try
         {
             var reader = new MultipartReader(boundary, Request.Body);
+            var formFields = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+            MultipartSection? fileSection = null;
+            string? uploadFileName = null;
+            var sectionCount = 0;
             MultipartSection? section;
+
             while ((section = await reader.ReadNextSectionAsync(cancellationToken).ConfigureAwait(false)) is not null)
             {
+                // Section 總數上限：防範攻擊者以大量極小 section 進行碎片 DoS
+                if (++sectionCount > MaxMultipartSections)
+                {
+                    throw new FileRejectedException($"multipart 區段數量超過上限（{MaxMultipartSections}）。", 413);
+                }
+
                 if (!ContentDispositionHeaderValue.TryParse(section.ContentDisposition, out var disposition)) continue;
 
                 if (disposition.IsFileDisposition())
                 {
-                    // 檔案內容直接以請求串流交給服務：邊收邊驗證、雜湊、加密並寫入儲存體
-                    var fileName = disposition.FileNameStar.HasValue ? disposition.FileNameStar.Value : disposition.FileName.Value;
-                    var result = await fileService.UploadAsync(
-                        new FileUploadRequest(section.Body, fileName ?? string.Empty, category, referenceType, referenceId, contentSha256) { FolderId = folderId, Classification = classification, Description = description },
-                        FileAccessScope.GenericApi, cancellationToken).ConfigureAwait(false);
-
-                    return CreatedAtAction(nameof(Get), new { id = result.Id, version = "1" }, result);
+                    if (fileSection is not null) throw new FileRejectedException("每次僅可上傳一個檔案。");
+                    fileSection = section;
+                    uploadFileName = SanitizeUploadFileName(disposition);
+                    continue; // 不立即回傳：續讀後續 section，明確驗證「表單欄位須位於檔案之前」的順序契約
                 }
 
                 if (disposition.IsFormDisposition())
                 {
-                    var value = await ReadFormFieldAsync(section, cancellationToken).ConfigureAwait(false);
-                    switch (disposition.Name.Value?.ToLowerInvariant())
+                    if (fileSection is not null)
                     {
-                        case "category": category ??= value; break;
-                        case "referencetype": referenceType ??= value; break;
-                        case "referenceid": referenceId ??= value; break;
-                        case "classification": classification ??= Enum.TryParse<FileClassification>(value, ignoreCase: true, out var parsedLevel) && Enum.IsDefined(parsedLevel) ? parsedLevel : null; break;
-                        case "description": description ??= value; break;
-                        case "folderid": folderId ??= Guid.TryParse(value, out var parsedFolder) ? parsedFolder : null; break;
+                        throw new FileRejectedException("表單欄位必須位於檔案欄位之前，請調整 multipart 區段順序後重試。");
+                    }
+
+                    if (formFields.Count >= MaxFormFields) throw new FileRejectedException($"表單欄位數量超過上限（{MaxFormFields}）。", 413);
+
+                    var name = disposition.Name.Value;
+                    if (!string.IsNullOrEmpty(name) && !formFields.ContainsKey(name))
+                    {
+                        formFields[name] = await ReadFormFieldAsync(section, cancellationToken).ConfigureAwait(false);
                     }
                 }
             }
 
-            return Rejected(new FileRejectedException("請選擇要上傳的檔案。"));
+            if (fileSection is null) return Rejected(new FileRejectedException("請選擇要上傳的檔案。"));
+
+            // 表單欄位僅在查詢字串未提供時作為備援（查詢字串優先）
+            if (formFields.TryGetValue("category", out var categoryValue)) category ??= categoryValue;
+            if (formFields.TryGetValue("referencetype", out var referenceTypeValue)) referenceType ??= referenceTypeValue;
+            if (formFields.TryGetValue("referenceid", out var referenceIdValue)) referenceId ??= referenceIdValue;
+            if (classification is null && formFields.TryGetValue("classification", out var classificationValue)
+                && Enum.TryParse<FileClassification>(classificationValue, ignoreCase: true, out var parsedLevel) && Enum.IsDefined(parsedLevel))
+            {
+                classification = parsedLevel;
+            }
+            if (description is null && formFields.TryGetValue("description", out var descriptionValue)) description = descriptionValue;
+            if (folderId is null && formFields.TryGetValue("folderid", out var folderIdValue) && Guid.TryParse(folderIdValue, out var parsedFolder)) folderId = parsedFolder;
+
+            // 檔案內容直接以請求串流交給服務：邊收邊驗證、雜湊、加密並寫入儲存體
+            var result = await fileService.UploadAsync(
+                new FileUploadRequest(fileSection.Body, uploadFileName!, category, referenceType, referenceId, contentSha256) { FolderId = folderId, Classification = classification, Description = description },
+                FileAccessScope.GenericApi, cancellationToken).ConfigureAwait(false);
+
+            return CreatedAtAction(nameof(Get), new { id = result.Id, version = "1" }, result);
         }
         catch (FileRejectedException ex)
         {
@@ -136,7 +175,9 @@ public sealed partial class FilesController(
         }
         catch (InvalidDataException ex)
         {
-            return Rejected(new FileRejectedException($"multipart 內容格式不正確：{ex.Message}"));
+            // 內部解析細節不回傳用戶端，完整例外僅記錄於伺服器日誌供追查
+            logger.LogWarning(ex, "[FilesController] multipart 內容格式不正確（TraceId: {TraceId}）。", HttpContext.TraceIdentifier);
+            return Rejected(new FileRejectedException("multipart 內容格式不正確。"));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -230,7 +271,9 @@ public sealed partial class FilesController(
         }
         catch (ArgumentException ex)
         {
-            return Rejected(new FileRejectedException(ex.Message));
+            // 參數錯誤訊息可能含內部型別 / 屬性名稱，僅記錄日誌，不回傳細節
+            logger.LogWarning(ex, "[FilesController] 查詢參數不合法（TraceId: {TraceId}）。", HttpContext.TraceIdentifier);
+            return Rejected(new FileRejectedException("查詢參數不合法，請檢查請求內容。"));
         }
     }
 
@@ -369,7 +412,9 @@ public sealed partial class FilesController(
         }
         catch (ArgumentException ex)
         {
-            return Rejected(new FileRejectedException(ex.Message));
+            // 參數錯誤訊息可能含內部型別 / 屬性名稱，僅記錄日誌，不回傳細節
+            logger.LogWarning(ex, "[FilesController] 稽核查詢參數不合法（TraceId: {TraceId}）。", HttpContext.TraceIdentifier);
+            return Rejected(new FileRejectedException("查詢參數不合法，請檢查請求內容。"));
         }
     }
 
@@ -404,6 +449,7 @@ public sealed partial class FilesController(
     {
         try
         {
+            maxFiles = Math.Clamp(maxFiles, 1, 1000); // 限制單次處理量，防範過大參數造成長時間運算
             return Ok(await maintenanceService.EncryptLegacyAsync(maxFiles, cancellationToken).ConfigureAwait(false));
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
@@ -435,26 +481,55 @@ public sealed partial class FilesController(
         Response.Headers.ContentSecurityPolicy = "default-src 'none'; img-src 'self' data:; style-src 'unsafe-inline'; sandbox";
     }
 
+    /// <summary>
+    /// 清洗用戶端檔名（控制器層深度防御）：filename* 依 RFC 5987 解碼後，僅保留檔名部分（Path.GetFileName
+    /// 去除路徑遍歷），移除控制字元並拒絕非法檔名字元；長度與保留名稱（. / ..）不符時拒絕。
+    /// </summary>
+    private static string SanitizeUploadFileName(ContentDispositionHeaderValue disposition)
+    {
+        var raw = disposition.FileNameStar.HasValue
+            ? Uri.UnescapeDataString(disposition.FileNameStar.Value) // filename* 為 RFC 5987 percent-encoded，需先解碼
+            : disposition.FileName.Value;
+
+        if (string.IsNullOrWhiteSpace(raw)) throw new FileRejectedException("檔名不可為空。");
+        if (raw.Length > MaxUploadFileNameLength * 2) throw new FileRejectedException("檔名過長。");
+
+        var name = Path.GetFileName(raw.Replace('\\', '/'));
+        name = new string(name.Where(c => !char.IsControl(c)).ToArray()).Trim();
+        if (name.Length == 0 || name is "." or "..") throw new FileRejectedException("檔名不可為空或僅為路徑符號。");
+        if (name.Any(c => Path.GetInvalidFileNameChars().Contains(c))) throw new FileRejectedException("檔名包含非法字元，請修正後重試。");
+        if (name.Length > MaxUploadFileNameLength) throw new FileRejectedException($"檔名長度不可超過 {MaxUploadFileNameLength} 字元。");
+
+        return name;
+    }
+
     private static async Task<string?> ReadFormFieldAsync(MultipartSection section, CancellationToken cancellationToken)
     {
+        // ReadBlockAsync 不保證讀滿緩衝區，須迴圈讀取至緩衝區滿或 EOF，確保超長欄位必被偵測
         var buffer = new char[MaxFormFieldLength + 1];
         using var reader = new StreamReader(section.Body, Encoding.UTF8, detectEncodingFromByteOrderMarks: false, bufferSize: 1024, leaveOpen: true);
-        var read = await reader.ReadBlockAsync(buffer.AsMemory(), cancellationToken).ConfigureAwait(false);
-        if (read > MaxFormFieldLength) throw new FileRejectedException("表單欄位內容過長。");
+        var total = 0;
+        int read;
+        while (total < buffer.Length && (read = await reader.ReadBlockAsync(buffer.AsMemory(total), cancellationToken).ConfigureAwait(false)) > 0)
+        {
+            total += read;
+        }
+        if (total > MaxFormFieldLength) throw new FileRejectedException("表單欄位內容過長。");
 
-        var value = new string(buffer, 0, read).Trim();
+        var value = new string(buffer, 0, total).Trim();
         return value.Length == 0 ? null : value;
     }
 
     private ObjectResult Rejected(FileRejectedException ex)
     {
-        logger.LogInformation("[FilesController] 請求被拒絕（{Status}）：{Reason}", ex.StatusCode, ex.Message);
+        logger.LogInformation("[FilesController] 請求被拒絕（{Status}）：{Reason}（TraceId: {TraceId}）", ex.StatusCode, ex.Message, HttpContext.TraceIdentifier);
         return StatusCode(ex.StatusCode, new ProblemDetails
         {
             Status = ex.StatusCode,
             Title = "檔案請求被拒絕",
             Detail = ex.Message,
-            Instance = HttpContext.Request.Path
+            Instance = HttpContext.Request.Path,
+            Extensions = { ["traceId"] = HttpContext.TraceIdentifier }
         });
     }
 }
