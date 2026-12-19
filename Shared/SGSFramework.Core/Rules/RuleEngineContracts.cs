@@ -189,6 +189,17 @@ public interface IRuleTargetCatalog
     Type? Resolve(string name);
 }
 
+/// <summary>
+/// 規則目標實體登錄（白名單）：模組透過 DI 註冊可被規則引用的實體型別。
+/// 定義於 Core 讓外掛模組（於獨立 AssemblyLoadContext 載入、不依賴引擎組件）也能貢獻目標實體；
+/// 引擎的 RuleTargetCatalog 於組裝時解析所有已註冊的 IRuleTargetRegistration。
+/// </summary>
+public interface IRuleTargetRegistration
+{
+    Type Type { get; }
+    string? Description { get; }
+}
+
 /// <summary>規則試跑結果。</summary>
 public sealed record RuleTestOutcome(bool Success, bool Matched, string? Detail, string? Error);
 

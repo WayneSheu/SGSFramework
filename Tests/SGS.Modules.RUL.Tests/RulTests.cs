@@ -77,10 +77,17 @@ public class RuleSeederTests
         await RuleSeeder.SeedAsync(db, TimeProvider.System);
         await RuleSeeder.SeedAsync(db, TimeProvider.System);
 
-        (await db.Rules.CountAsync()).Should().Be(7);
-        (await db.Versions.CountAsync()).Should().Be(7);
+        (await db.Rules.CountAsync()).Should().Be(8);
+        (await db.Versions.CountAsync()).Should().Be(8);
         var rule = await db.Rules.SingleAsync(r => r.Name == RuleSeeder.MoMembersOnlyName);
         rule.RoleName.Should().Be("全區實驗室管理員");
+
+        // PMS 風險列級規則：目標實體與角色正確（運算式白名單驗證見 PMS 測試，RiskItem 型別位於 PMS.Infrastructure）
+        var riskRule = await db.Rules.SingleAsync(r => r.Name == RuleSeeder.RiskOwnerOnlyName);
+        riskRule.Kind.Should().Be(SGSFramework.Core.Rules.RuleKind.Row);
+        riskRule.TargetEntity.Should().Be("RiskItem");
+        riskRule.RoleName.Should().Be("風險檢視者");
+        riskRule.ReadAccess.Should().Be(FieldAccessLevel.Allow);
 
         // 端點存取規則：條件須通過白名單（目標實體為 LaboratoryContext）
         var me = await db.Rules.SingleAsync(r => r.Name == RuleSeeder.MeLabReportAccessName);

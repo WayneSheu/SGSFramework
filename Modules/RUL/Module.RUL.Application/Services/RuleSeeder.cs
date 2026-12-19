@@ -21,6 +21,8 @@ public static class RuleSeeder
     public const string MeLabReportAccessName = "ME實驗室報表僅限ME類別實驗室";
     public const string MeReportCategoryAccessName = "ME實驗室報表類別授權（ENV／ISO14064／CARBON）";
 
+    public const string RiskOwnerOnlyName = "風險檢視者僅能查看自己負責的風險";
+
     public const string NoSelfRolesName = "不得指派自己的角色";
     public const string NoSelfPermissionsName = "不得指派自己的直接權限";
     public const string GrantCeilingName = "不得授與超過自己的權限";
@@ -89,6 +91,22 @@ public static class RuleSeeder
             OutputPayload = "{\"errorMessage\":\"不具此報告類別於目前實驗室之授權，或該實驗室未承作此類別。\"}",
             ReadAccess = FieldAccessLevel.Allow,
             WriteAccess = FieldAccessLevel.Deny,
+            Priority = 100
+        }, ct).ConfigureAwait(false);
+
+        // PMS 專案風險（列級過濾）：「風險檢視者」角色只能查看自己負責的風險（RiskService 經 IRuleEngine.ApplyRowSecurity 套用）。
+        // 此角色非系統預設角色，由管理者建立並指派給使用者後規則才生效；系統管理員不受限。
+        await EnsureAsync(db, clock, new RuleDefinition
+        {
+            Name = RiskOwnerOnlyName,
+            Description = "專案風險管理：具「風險檢視者」角色者僅能查看自己負責的風險（列級過濾）；系統管理員不受限。此角色需由管理者建立並指派後生效。",
+            Domain = RuleDomain.Permission,
+            Kind = RuleKind.Row,
+            TargetEntity = "RiskItem",
+            RoleName = "風險檢視者",
+            ConditionExpr = "row.OwnerUserId == user.UserGuid || user.IsAdmin",
+            ReadAccess = FieldAccessLevel.Allow,
+            WriteAccess = FieldAccessLevel.Allow,
             Priority = 100
         }, ct).ConfigureAwait(false);
 

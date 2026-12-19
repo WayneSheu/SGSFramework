@@ -19,6 +19,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\Modules\PMS\Module.PMS.Application\SGS.Modules.PMS.Application.csproj" />
+    <ProjectReference Include="..\..\Infrastructure\SGSFramework.RuleEngine\SGSFramework.RuleEngine.csproj" />
   </ItemGroup>
 
 </Project>

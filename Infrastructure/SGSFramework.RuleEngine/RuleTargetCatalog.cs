@@ -89,5 +89,5 @@ public static class RuleTargetServiceExtensions
     }
 }
 
-public interface IRuleTargetRegistration { Type Type { get; } string? Description { get; } }
+// IRuleTargetRegistration 定義於 Core（SGSFramework.Core.Rules），讓外掛模組無需依賴本組件即可註冊目標實體。
 internal sealed record RuleTargetRegistration(Type Type, string? Description) : IRuleTargetRegistration;
