@@ -119,6 +119,7 @@ namespace SGSFramework.Identity.Services
                     PmsContractUseWorkflow = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.PmsContract, cancellationToken),
                     PmsCrUseWorkflow = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.PmsCr, cancellationToken),
                     QtnUseWorkflow = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.Qtn, cancellationToken),
+                    ReqUseWorkflow = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.Req, cancellationToken),
                     UpdatedAt = workflowRow?.UpdatedAt,
                     UpdatedBy = workflowRow?.UpdatedByName,
                     // 類別整體不可用（所有擁有模組皆未啟用）時 availableCategories 不含它，
@@ -292,7 +293,8 @@ namespace SGSFramework.Identity.Services
                 [WorkflowModuleKeys.Rul] = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.Rul, cancellationToken),
                 [WorkflowModuleKeys.PmsContract] = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.PmsContract, cancellationToken),
                 [WorkflowModuleKeys.PmsCr] = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.PmsCr, cancellationToken),
-                [WorkflowModuleKeys.Qtn] = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.Qtn, cancellationToken)
+                [WorkflowModuleKeys.Qtn] = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.Qtn, cancellationToken),
+                [WorkflowModuleKeys.Req] = await _workflowGovernance.IsWorkflowEnabledAsync(WorkflowModuleKeys.Req, cancellationToken)
             };
             // 以既有值取代不可用欄位的傳入值：不影響 changes、isDefault 判斷與儲存內容
             bool Keep(string property, bool incoming, bool previous) =>
@@ -307,7 +309,8 @@ namespace SGSFramework.Identity.Services
                 RulUseWorkflow = Keep(nameof(settings.RulUseWorkflow), settings.RulUseWorkflow, previousModules[WorkflowModuleKeys.Rul]),
                 PmsContractUseWorkflow = Keep(nameof(settings.PmsContractUseWorkflow), settings.PmsContractUseWorkflow, previousModules[WorkflowModuleKeys.PmsContract]),
                 PmsCrUseWorkflow = Keep(nameof(settings.PmsCrUseWorkflow), settings.PmsCrUseWorkflow, previousModules[WorkflowModuleKeys.PmsCr]),
-                QtnUseWorkflow = Keep(nameof(settings.QtnUseWorkflow), settings.QtnUseWorkflow, previousModules[WorkflowModuleKeys.Qtn])
+                QtnUseWorkflow = Keep(nameof(settings.QtnUseWorkflow), settings.QtnUseWorkflow, previousModules[WorkflowModuleKeys.Qtn]),
+                ReqUseWorkflow = Keep(nameof(settings.ReqUseWorkflow), settings.ReqUseWorkflow, previousModules[WorkflowModuleKeys.Req])
             };
 
             var nextModules = new Dictionary<string, bool>
@@ -315,12 +318,14 @@ namespace SGSFramework.Identity.Services
                 [WorkflowModuleKeys.Rul] = settings.RulUseWorkflow,
                 [WorkflowModuleKeys.PmsContract] = settings.PmsContractUseWorkflow,
                 [WorkflowModuleKeys.PmsCr] = settings.PmsCrUseWorkflow,
-                [WorkflowModuleKeys.Qtn] = settings.QtnUseWorkflow
+                [WorkflowModuleKeys.Qtn] = settings.QtnUseWorkflow,
+                [WorkflowModuleKeys.Req] = settings.ReqUseWorkflow
             };
             var moduleLabels = new Dictionary<string, string>
             {
                 [WorkflowModuleKeys.Rul] = "規則變更核准", [WorkflowModuleKeys.PmsContract] = "PMS 合約核決",
-                [WorkflowModuleKeys.PmsCr] = "PMS 變更單內部簽核", [WorkflowModuleKeys.Qtn] = "QTN 報價審批"
+                [WorkflowModuleKeys.PmsCr] = "PMS 變更單內部簽核", [WorkflowModuleKeys.Qtn] = "QTN 報價審批",
+                [WorkflowModuleKeys.Req] = "REQ 需求基準會簽"
             };
             var changes = new List<string>();
 
@@ -402,6 +407,7 @@ namespace SGSFramework.Identity.Services
                 PmsContractUseWorkflow = settings.PmsContractUseWorkflow,
                 PmsCrUseWorkflow = settings.PmsCrUseWorkflow,
                 QtnUseWorkflow = settings.QtnUseWorkflow,
+                ReqUseWorkflow = settings.ReqUseWorkflow,
                 UpdatedAt = row?.UpdatedAt,
                 UpdatedBy = row?.UpdatedByName,
                 UnavailableFields = unavailable.ToList()

@@ -60,6 +60,9 @@ public static class ServiceCollectionExtensions
         // 會議助理（MTG）只依賴 Core 的 IMeetingProjectLookup；PMS 載入時覆蓋 Core 預設的 Null（沒有可關聯的專案）
         services.AddScoped<SGSFramework.Core.ProjectContracts.IMeetingProjectLookup, MeetingProjectLookup>();
         services.AddScoped<SGSFramework.Core.ProjectContracts.IMeetingTaskWriteback, MeetingTaskWriteback>();
+        // AI 需求分析（REQ）只依賴 Core 的 IRequirementTaskWriteback／IChangeRequestIntake；PMS 載入時覆蓋 Core 預設的 Null（503）
+        services.AddScoped<SGSFramework.Core.ProjectContracts.IRequirementTaskWriteback, RequirementTaskWriteback>();
+        services.AddScoped<SGSFramework.Core.ProjectContracts.IChangeRequestIntake, ChangeRequestIntake>();
         return services;
     }
 

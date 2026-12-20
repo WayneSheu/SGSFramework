@@ -79,3 +79,23 @@ public class WorkflowAiReviewerTests
         g.LastPrompt.Should().Contain("出差申請").And.Contain("amount").And.Contain("檢查金額");
     }
 }
+
+public class AiComputeGateSharedSchedulerTests
+{
+    [Fact]
+    public async Task Gate_Shares_Core_Scheduler_With_Other_Modules()
+    {
+        var scheduler = new SGSFramework.Core.Ai.AiTaskScheduler();
+        var gate = new SGS.Modules.MTG.Application.Services.AiComputeGate(scheduler);
+
+        // 其他模組（例如 REQ）佔用唯一的 GPU 槽：MTG 的初審必須降級
+        await using (await scheduler.AcquireAsync(SGSFramework.Core.Ai.AiTaskPriority.Low))
+        {
+            (await gate.TryEnterAsync(TimeSpan.Zero, default)).Should().BeFalse();
+        }
+
+        (await gate.TryEnterAsync(TimeSpan.Zero, default)).Should().BeTrue();
+        gate.Exit();
+        (await scheduler.TryAcquireAsync(TimeSpan.Zero)).Should().NotBeNull("Exit 後槽位須歸還");
+    }
+}

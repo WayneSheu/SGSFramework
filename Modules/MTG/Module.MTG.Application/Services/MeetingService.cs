@@ -19,9 +19,13 @@ public sealed class MeetingService(
     MinutesQueue queue,
     IFileManagementService files,
     IMeetingProjectLookup projects,
-    ILogger<MeetingService> logger)
+    ILogger<MeetingService> logger,
+    SGSFramework.Core.Ai.IAiTaskScheduler? aiScheduler = null)
 {
     public const int MaxTitleLength = 200;
+
+    /// <summary>Core 算力排程的會議互斥鍵。</summary>
+    public static string MeetingMutexKey(Guid meetingId) => $"mtg:{meetingId:N}";
 
     /// <summary>會議正在被背景工作者處理（轉錄或產生紀要）：此時不可修改、刪除或寫入逐字稿，避免與工作者互相覆蓋。</summary>
     public static bool IsBusy(MeetingStatus status) => status is MeetingStatus.Summarizing or MeetingStatus.Transcribing;
@@ -220,6 +224,9 @@ public sealed class MeetingService(
         if (meeting is null) return MtgResult<UploadSegmentsResult>.Fail(MtgErrors.NotFound("會議"));
         if (IsBusy(meeting.Status)) return MtgResult<UploadSegmentsResult>.Fail(MtgErrors.Conflict(BusyMessage(meeting.Status)));
 
+        // 桌面端收音中：標記會議互斥（延長 TTL），暫停背景 AI 解析讓出 GPU；結束會議或 TTL（4 小時）到期時解除
+        aiScheduler?.MarkMeetingActive(MeetingMutexKey(id));
+
         var max = options.CurrentValue.MaxTranscriptChars;
         var existingChars = await db.TranscriptSegments.Where(s => s.MeetingId == id).SumAsync(s => (long?)s.Text.Length, ct).ConfigureAwait(false) ?? 0;
         if (existingChars + items.Sum(i => (long)i.Text.Length) > max)
@@ -264,6 +271,9 @@ public sealed class MeetingService(
         if (meeting is null) return MtgResult<MeetingDto>.Fail(MtgErrors.NotFound("會議"));
         if (!await db.TranscriptSegments.AnyAsync(s => s.MeetingId == id, ct).ConfigureAwait(false))
             return MtgResult<MeetingDto>.Fail(MtgErrors.Validation("尚無逐字稿，無法結束會議。"));
+
+        // 收音結束：解除會議互斥，讓等待中的背景 AI 解析（含本會議紀要）繼續
+        aiScheduler?.ClearMeetingActive(MeetingMutexKey(id));
 
         if (request?.GenerateMinutes == false) return await GetAsync(id, ct).ConfigureAwait(false);
         return await RequestMinutesAsync(actor, id, new GenerateMinutesRequest(request?.ScenarioCode), ct).ConfigureAwait(false);

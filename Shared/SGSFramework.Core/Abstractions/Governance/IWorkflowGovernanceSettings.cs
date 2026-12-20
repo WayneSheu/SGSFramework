@@ -66,6 +66,7 @@ namespace SGSFramework.Core.Abstractions.Governance
         public const string PmsContract = "PMS_CONTRACT";
         public const string PmsCr = "PMS_CR";
         public const string Qtn = "QTN";
+        public const string Req = "REQ";
     }
 
     /// <summary>core.SystemSettings 中 PmsGovernance 設定的 JSON 內容（WorkflowModules：模組代碼 → 是否走工作流程，缺漏視為 false）</summary>

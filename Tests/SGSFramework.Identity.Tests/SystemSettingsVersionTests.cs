@@ -45,7 +45,7 @@ public sealed class SystemSettingsVersionTests
 
     /// <summary>預設所有外掛模組皆可用（個別測試再縮減）</summary>
     private static readonly string[] AllModules =
-        [BuiltInSettingCategories.PmsModule, BuiltInSettingCategories.DfmModule, BuiltInSettingCategories.RulModule, BuiltInSettingCategories.QtnModule];
+        [BuiltInSettingCategories.PmsModule, BuiltInSettingCategories.DfmModule, BuiltInSettingCategories.RulModule, BuiltInSettingCategories.QtnModule, BuiltInSettingCategories.ReqModule];
 
     private void SetActiveModules(params string[] modules) =>
         _moduleStatus.GetActiveModuleNamesAsync(Arg.Any<CancellationToken>())
@@ -192,7 +192,7 @@ public sealed class SystemSettingsVersionTests
     private static readonly string[] AllWorkflowFields =
     [
         "contractSeparationRequired", "crDualSignoffRequired", "pmsContractUseWorkflow", "pmsCrUseWorkflow",
-        "dfmApprovalRequired", "dfmUseWorkflow", "rulUseWorkflow", "qtnUseWorkflow"
+        "dfmApprovalRequired", "dfmUseWorkflow", "rulUseWorkflow", "qtnUseWorkflow", "reqUseWorkflow"
     ];
 
     /// <summary>預設值：核心設定皆為「啟用審批」，RUL 已走工作流程（用來驗證不可用欄位的既有值被保留）</summary>
@@ -225,7 +225,7 @@ public sealed class SystemSettingsVersionTests
     [Fact]
     public async Task GetVersions_OneModuleUnavailable_ListsOnlyItsFields()
     {
-        SetActiveModules(BuiltInSettingCategories.PmsModule, BuiltInSettingCategories.DfmModule, BuiltInSettingCategories.QtnModule); // RUL 卸載
+        SetActiveModules(BuiltInSettingCategories.PmsModule, BuiltInSettingCategories.DfmModule, BuiltInSettingCategories.QtnModule, BuiltInSettingCategories.ReqModule); // RUL 卸載
 
         var result = await CreateSut().GetVersionsAsync();
 
@@ -247,7 +247,7 @@ public sealed class SystemSettingsVersionTests
     public async Task GetSettings_OneModuleUnavailable_ReportsUnavailableFields()
     {
         SetupWorkflowGovernanceDefaults(rulUseWorkflow: true);
-        SetActiveModules(BuiltInSettingCategories.PmsModule, BuiltInSettingCategories.DfmModule, BuiltInSettingCategories.QtnModule);
+        SetActiveModules(BuiltInSettingCategories.PmsModule, BuiltInSettingCategories.DfmModule, BuiltInSettingCategories.QtnModule, BuiltInSettingCategories.ReqModule);
 
         var result = await CreateSut().GetSettingsAsync(SystemSettingCategories.WorkflowGovernance);
 
@@ -279,7 +279,7 @@ public sealed class SystemSettingsVersionTests
     public async Task UpdateWorkflowGovernance_UnavailableFieldIsIgnoredAndStoredValueKept()
     {
         SetupWorkflowGovernanceDefaults(rulUseWorkflow: true);
-        SetActiveModules(BuiltInSettingCategories.PmsModule, BuiltInSettingCategories.DfmModule, BuiltInSettingCategories.QtnModule); // RUL 卸載
+        SetActiveModules(BuiltInSettingCategories.PmsModule, BuiltInSettingCategories.DfmModule, BuiltInSettingCategories.QtnModule, BuiltInSettingCategories.ReqModule); // RUL 卸載
 
         // 傳入把 RUL 改為 false（應被忽略）並同時停用 CR 雙簽（應生效）
         var result = await CreateSut().UpdateWorkflowGovernanceAsync(
@@ -454,7 +454,7 @@ public sealed class SystemSettingsVersionTests
 
         var workflow = result.Categories.Single(c => c.Code == SystemSettingCategories.WorkflowGovernance);
         workflow.ConfigSection.Should().Be("PmsGovernance");
-        workflow.UnavailableFields.Should().BeEquivalentTo(["dfmApprovalRequired", "dfmUseWorkflow", "rulUseWorkflow", "qtnUseWorkflow"]);
+        workflow.UnavailableFields.Should().BeEquivalentTo(["dfmApprovalRequired", "dfmUseWorkflow", "rulUseWorkflow", "qtnUseWorkflow", "reqUseWorkflow"]);
 
         SetActiveModules(); // DEMO 與外掛審批模組全部卸載
         var after = await CreateSut().GetCategoriesAsync();

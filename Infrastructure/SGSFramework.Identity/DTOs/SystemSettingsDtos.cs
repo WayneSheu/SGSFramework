@@ -117,6 +117,9 @@ namespace SGSFramework.Identity.DTOs
         /// <summary>QTN 報價審批改走工作流程引擎</summary>
         public bool QtnUseWorkflow { get; set; }
 
+        /// <summary>REQ 需求基準三方會簽改走工作流程引擎（流程鍵 req.baseline.approval）</summary>
+        public bool ReqUseWorkflow { get; set; }
+
         public DateTimeOffset? UpdatedAt { get; set; }
 
         public string? UpdatedBy { get; set; }

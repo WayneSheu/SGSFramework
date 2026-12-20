@@ -67,6 +67,7 @@ public sealed class WflSeeder(WorkflowDefinitionService definitions)
     public const string PmsCrApprovalKey = "pms.cr.approval";
     public const string QtnQuoteApprovalKey = "qtn.quote.approval";
     public const string PmsCoopEscalationKey = "pms.coop.escalation";
+    public const string ReqBaselineApprovalKey = "req.baseline.approval";
 
     public async Task SeedAsync(CancellationToken ct = default)
     {
@@ -121,7 +122,30 @@ public sealed class WflSeeder(WorkflowDefinitionService definitions)
             + "ManualReview 直接交 PM 確認。申請人為合約 PM，PM 可自行確認。節點代碼（rule / risk / pm）請勿更動。",
             PmsCoopEscalation(),
             ct).ConfigureAwait(false);
+
+        await definitions.SeedPublishedAsync(
+            ReqBaselineApprovalKey,
+            "需求基準三方會簽",
+            "REQ",
+            "需求文件送審後依序由 PM、架構師、研發代表會簽，三關皆核准即以 SHA-256 凍結為不可變基準；任一關駁回＝退回草稿修改後重新送審。"
+            + "簽核人由送審人指定並以流程變數帶入，送審人不得簽核，同一人不得兼簽兩關。節點代碼（pm / arch / eng）請勿更動。",
+            ReqBaselineApproval(),
+            ct).ConfigureAwait(false);
     }
+
+    /// <summary>需求基準會簽：PM → 架構師 → 研發代表（ExcludePriorApprovers 確保同一人不兼簽）</summary>
+    public static WorkflowModel ReqBaselineApproval() => new()
+    {
+        Nodes =
+        [
+            new WorkflowNode { Id = "start", Type = NodeType.Start, Name = "送審", Next = "pm" },
+            QtnStep("pm", "PM 會簽", "pmApprovers", "arch"),
+            QtnStep("arch", "架構師會簽", "architectApprovers", "eng"),
+            QtnStep("eng", "研發代表會簽", "engineeringApprovers", "approved"),
+            new WorkflowNode { Id = "approved", Type = NodeType.End, Name = "基準凍結", Outcome = ProcessStatus.Approved },
+            new WorkflowNode { Id = "rejected", Type = NodeType.End, Name = "駁回（退回草稿）", Outcome = ProcessStatus.Rejected }
+        ]
+    };
 
     /// <summary>協力逾期升級：規則判定 → Block 先登錄風險 → PM 確認；Pass 直接結案</summary>
     public static WorkflowModel PmsCoopEscalation() => new()

@@ -90,6 +90,15 @@ namespace SGSFramework.Core.Extensions
             // 工作流程起單：SGS.Modules.WFL 外掛載入時以 AddScoped 覆蓋；未安裝時 IsAvailable=false，業務模組維持原本審批
             builder.Services.TryAddScoped<SGSFramework.Core.Workflows.IWorkflowLauncher, SGSFramework.Core.Workflows.NullWorkflowLauncher>();
 
+            // 共用 AI 管線（AiGateway 組態，預設關閉）、GPU 算力排程（跨外掛共用單一槽）與需求文件文字萃取
+            SGSFramework.Core.Ai.AiServiceCollectionExtensions.AddSGSFrameworkAi(builder.Services);
+
+            // AI 需求分析（SGS.Modules.REQ）跨模組契約：各自由 MTG／PMS／QTN 外掛以 AddScoped 覆蓋；未安裝時回報 503
+            builder.Services.TryAddScoped<SGSFramework.Core.ProjectContracts.IMeetingTranscriptSource, SGSFramework.Core.ProjectContracts.NullMeetingTranscriptSource>();
+            builder.Services.TryAddScoped<SGSFramework.Core.ProjectContracts.IRequirementTaskWriteback, SGSFramework.Core.ProjectContracts.NullRequirementTaskWriteback>();
+            builder.Services.TryAddScoped<SGSFramework.Core.ProjectContracts.IRequirementQuoteDraft, SGSFramework.Core.ProjectContracts.NullRequirementQuoteDraft>();
+            builder.Services.TryAddScoped<SGSFramework.Core.ProjectContracts.IChangeRequestIntake, SGSFramework.Core.ProjectContracts.NullChangeRequestIntake>();
+
 
         }
     }

@@ -36,6 +36,7 @@ namespace SGSFramework.Identity.Services
         public const string DfmModule = "SGS.Modules.DFM";
         public const string RulModule = "SGS.Modules.RUL";
         public const string QtnModule = "SGS.Modules.QTN";
+        public const string ReqModule = "SGS.Modules.REQ";
 
         private static string Camel(string propertyName) => JsonNamingPolicy.CamelCase.ConvertName(propertyName);
 
@@ -59,7 +60,8 @@ namespace SGSFramework.Identity.Services
                 new(Camel(nameof(WorkflowGovernanceSettingsDto.DfmApprovalRequired)), DfmModule),
                 new(Camel(nameof(WorkflowGovernanceSettingsDto.DfmUseWorkflow)), DfmModule),
                 new(Camel(nameof(WorkflowGovernanceSettingsDto.RulUseWorkflow)), RulModule),
-                new(Camel(nameof(WorkflowGovernanceSettingsDto.QtnUseWorkflow)), QtnModule)
+                new(Camel(nameof(WorkflowGovernanceSettingsDto.QtnUseWorkflow)), QtnModule),
+                new(Camel(nameof(WorkflowGovernanceSettingsDto.ReqUseWorkflow)), ReqModule)
             ])
         ];
     }

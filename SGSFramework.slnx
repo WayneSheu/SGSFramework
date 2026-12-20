@@ -96,6 +96,11 @@
     <Project Path="Modules/RUL/Module.RUL.Infrastructure/SGS.Modules.RUL.Infrastructure.csproj" />
     <Project Path="Modules/RUL/Module.RUL/SGS.Modules.RUL.csproj" />
   </Folder>
+  <Folder Name="/Modules/REQ/">
+    <Project Path="Modules/REQ/Module.REQ.Application/SGS.Modules.REQ.Application.csproj" />
+    <Project Path="Modules/REQ/Module.REQ.Infrastructure/SGS.Modules.REQ.Infrastructure.csproj" />
+    <Project Path="Modules/REQ/Module.REQ/SGS.Modules.REQ.csproj" />
+  </Folder>
   <Folder Name="/Modules/MTG/">
     <Project Path="Modules/MTG/Module.MTG.Application/SGS.Modules.MTG.Application.csproj" />
     <Project Path="Modules/MTG/Module.MTG.Infrastructure/SGS.Modules.MTG.Infrastructure.csproj" />
@@ -200,6 +205,7 @@
     <Project Path="Tests/SGS.Modules.RPT.Tests/SGS.Modules.RPT.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.DFM.Tests/SGS.Modules.DFM.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.RUL.Tests/SGS.Modules.RUL.Tests.csproj" />
+    <Project Path="Tests/SGS.Modules.REQ.Tests/SGS.Modules.REQ.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.WFL.Tests/SGS.Modules.WFL.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.SCH.Tests/SGS.Modules.SCH.Tests.csproj" />
     <Project Path="Tests/SGSFramework.Core.Tests/SGSFramework.Core.Tests.csproj" />

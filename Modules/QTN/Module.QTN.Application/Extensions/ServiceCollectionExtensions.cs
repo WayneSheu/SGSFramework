@@ -24,6 +24,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<QuoteService>();
         services.AddScoped<SGSFramework.Core.Workflows.IWorkflowCompletionHandler, QuoteWorkflowCompletionHandler>();
         services.AddScoped<SGSFramework.Core.Workflows.IWorkflowRuleEvaluator, QuoteMarginRuleEvaluator>();
+        // Core 契約：REQ 凍結基準 → 報價草稿（覆寫 Core 以 TryAddScoped 註冊的 NullRequirementQuoteDraft）
+        services.AddScoped<SGSFramework.Core.ProjectContracts.IRequirementQuoteDraft, RequirementQuoteDraftService>();
         services.AddScoped<QuoteAttachmentService>();
         services.AddScoped<QuoteExportService>();
         services.AddScoped<ChangeAssessmentService>();

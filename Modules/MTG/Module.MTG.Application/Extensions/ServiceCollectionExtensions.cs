@@ -52,7 +52,8 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ITextGenerator>(sp => sp.GetRequiredService<IOptionsMonitor<MtgOptions>>().CurrentValue.UsesOpenAi
             ? ActivatorUtilities.CreateInstance<OpenAiCompatibleClient>(sp)
             : ActivatorUtilities.CreateInstance<OllamaClient>(sp));
-        services.AddSingleton<AiComputeGate>();
+        services.AddSingleton(sp => new AiComputeGate(sp.GetRequiredService<SGSFramework.Core.Ai.IAiTaskScheduler>()));
+        services.AddScoped<SGSFramework.Core.ProjectContracts.IMeetingTranscriptSource, MeetingTranscriptSource>();
         services.AddScoped<SGSFramework.Core.Workflows.IWorkflowAiReviewer, WorkflowAiReviewer>();
         services.AddScoped<MapReduceSummarizer>();
         services.AddScoped<MeetingService>();

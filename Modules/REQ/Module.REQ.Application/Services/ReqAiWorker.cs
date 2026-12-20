@@ -1,0 +1,103 @@
+using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Hosting;
+using Microsoft.Extensions.Logging;
+using SGS.Modules.REQ.Infrastructure.Dbcontexts;
+using SGS.Modules.REQ.Infrastructure.Entities;
+
+namespace SGS.Modules.REQ.Application.Services;
+
+/// <summary>
+/// REQ AI 背景執行者：單一讀者依序處理佇列（GPU 只有一個槽，平行無益）。
+/// 啟動時復原：上次中斷的 Running 作業轉 Fallback；Queued 的會議／檔案作業重新排入，貼上文字作業因原文不落地而標失敗；
+/// 卡在 AiDrafting 且已無進行中作業的文件還原為 Draft。
+/// </summary>
+public sealed class ReqAiWorker(IServiceScopeFactory scopes, ReqAiQueue queue, TimeProvider clock, ILogger<ReqAiWorker> logger) : BackgroundService
+{
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        try
+        {
+            await RecoverAsync(stoppingToken).ConfigureAwait(false);
+        }
+        catch (DbUpdateException ex)
+        {
+            logger.LogError(ex, "REQ AI worker recovery failed");
+        }
+        catch (InvalidOperationException ex)
+        {
+            // 資料庫尚未遷移等情況：不阻擋 Host 啟動
+            logger.LogError(ex, "REQ AI worker recovery skipped");
+        }
+        catch (Microsoft.Data.SqlClient.SqlException ex)
+        {
+            logger.LogError(ex, "REQ AI worker recovery skipped (database unavailable)");
+        }
+
+        await foreach (var jobId in queue.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
+        {
+            try
+            {
+                await using var scope = scopes.CreateAsyncScope();
+                var runner = scope.ServiceProvider.GetRequiredService<RequirementExtractionService>();
+                await runner.RunAsync(jobId, stoppingToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (DbUpdateException ex)
+            {
+                logger.LogError(ex, "REQ AI job {JobId} failed to persist", jobId);
+            }
+            catch (InvalidOperationException ex)
+            {
+                logger.LogError(ex, "REQ AI job {JobId} failed", jobId);
+            }
+            catch (Microsoft.Data.SqlClient.SqlException ex)
+            {
+                logger.LogError(ex, "REQ AI job {JobId} failed (database)", jobId);
+            }
+        }
+    }
+
+    private async Task RecoverAsync(CancellationToken ct)
+    {
+        await using var scope = scopes.CreateAsyncScope();
+        var db = scope.ServiceProvider.GetRequiredService<REQDbContext>();
+        var audit = scope.ServiceProvider.GetRequiredService<ReqAuditWriter>();
+        var now = clock.GetUtcNow();
+
+        var open = await db.AiJobs.Where(j => j.Status == AiJobStatus.Queued || j.Status == AiJobStatus.Running)
+            .OrderBy(j => j.RequestedAtUtc).ToListAsync(ct).ConfigureAwait(false);
+        var requeue = new List<Guid>();
+        foreach (var job in open)
+        {
+            var pasted = job.ParametersJson.Contains("\"pasted_text\":true", StringComparison.Ordinal);
+            if (job.Status == AiJobStatus.Queued && !pasted)
+            {
+                requeue.Add(job.Id);
+                continue;
+            }
+            job.Status = job.Status == AiJobStatus.Running ? AiJobStatus.Fallback : AiJobStatus.Failed;
+            job.Error = job.Status == AiJobStatus.Fallback ? "服務重新啟動，作業中斷；請重新執行或人工填寫。" : "服務重新啟動，貼上的原文未保留，請重新送出。";
+            job.CompletedAtUtc = now;
+        }
+
+        var activeDocIds = requeue.Count == 0 ? [] : open.Where(j => requeue.Contains(j.Id) && j.RequirementDocId is not null)
+            .Select(j => j.RequirementDocId.GetValueOrDefault()).ToHashSet();
+        var stuck = await db.Documents.Where(d => d.Status == RequirementDocumentStatus.AiDrafting).ToListAsync(ct).ConfigureAwait(false);
+        foreach (var doc in stuck.Where(d => !activeDocIds.Contains(d.Id)))
+        {
+            doc.Status = RequirementDocumentStatus.Draft;
+            doc.UpdatedAtUtc = now;
+            audit.Add(doc.Id, RequirementAuditAction.AiDraft, "system", null, detail: new { op = "recovered" });
+        }
+        await db.SaveChangesAsync(ct).ConfigureAwait(false);
+
+        foreach (var id in requeue)
+            if (!queue.TryEnqueue(id)) logger.LogWarning("REQ AI queue full during recovery; job {JobId} stays queued", id);
+        if (open.Count > 0 || stuck.Count > 0)
+            logger.LogInformation("REQ AI worker recovered: Requeued={Requeued} Closed={Closed} DocsReset={Docs}", requeue.Count, open.Count - requeue.Count, stuck.Count);
+    }
+}
