@@ -299,10 +299,60 @@ public static class ServiceCollectionExtensions
             connection.Open();
             SqlServerObjectsInstaller.Install(connection, schemaName, enableHeavyMigrations: false);
             logger.LogInformation("[Scheduler] Hangfire 資料表結構已就緒（Schema：{Schema}）。", schemaName);
+            GrantRuntimeAccess(connection, connections, schemaName, logger);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "[Scheduler] 建立 Hangfire 資料表失敗（Schema：{Schema}），請確認部署帳號具 db_ddladmin 或由 DBA 執行 Scheduler 授權腳本。", schemaName);
+        }
+    }
+
+    /// <summary>
+    /// 以部署帳號（Hangfire Schema 擁有者）授予執行期帳號該 Schema 的 DML。
+    /// Schema 層級授權會隨 Schema 刪除而消失：資料庫重建後若只靠人工腳本，執行期帳號會缺 SELECT/INSERT/UPDATE 而讓 Hangfire 持續失敗。
+    /// 與 SchMigrationService 對 [sch] 的作法一致；冪等，重複 GRANT 無副作用。
+    /// </summary>
+    private static void GrantRuntimeAccess(SqlConnection connection, PersistentConnectionOptions connections, string schemaName, ILogger logger)
+    {
+        if (RuntimeGrantee(connections) is not { } runtimeUser) return;
+        try
+        {
+            using var command = connection.CreateCommand();
+            // Schema 與帳號名稱皆以參數傳入，於 T-SQL 內以 QUOTENAME 組合，避免注入
+            command.CommandText = """
+                IF SCHEMA_ID(@schema) IS NOT NULL AND DATABASE_PRINCIPAL_ID(@user) IS NOT NULL
+                BEGIN
+                    DECLARE @sql nvarchar(600) = N'GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::' + QUOTENAME(@schema) + N' TO ' + QUOTENAME(@user) + N';';
+                    EXEC (@sql);
+                END
+                """;
+            command.Parameters.Add(new SqlParameter("@schema", System.Data.SqlDbType.NVarChar, 128) { Value = schemaName });
+            command.Parameters.Add(new SqlParameter("@user", System.Data.SqlDbType.NVarChar, 128) { Value = runtimeUser });
+            command.ExecuteNonQuery();
+            logger.LogInformation("[Scheduler] 已確認執行期帳號具 Hangfire Schema 的 DML 權限（Schema：{Schema}）。", schemaName);
+        }
+        catch (SqlException ex)
+        {
+            logger.LogWarning(ex, "[Scheduler] 無法授予執行期帳號 Hangfire Schema 權限（Schema：{Schema}），請由 DBA 執行 docs/sql/20261028_grant_scheduler_hangfire_backup.sql。", schemaName);
+        }
+    }
+
+    /// <summary>
+    /// 需要授權的執行期帳號：DefaultConnection 的 SQL 登入名稱，且與部署帳號不同時才需授權
+    /// （未設定 MigrationConnection 時以 DefaultConnection 建表，已是擁有者；Windows 整合驗證無 UserID 時略過）。純函式，公開供單元測試（組件為強式名稱，無法用 InternalsVisibleTo）。
+    /// </summary>
+    public static string? RuntimeGrantee(PersistentConnectionOptions connections)
+    {
+        if (string.IsNullOrWhiteSpace(connections.MigrationConnection) || string.IsNullOrWhiteSpace(connections.DefaultConnection)) return null;
+        try
+        {
+            var runtime = new SqlConnectionStringBuilder(connections.DefaultConnection).UserID;
+            var deploy = new SqlConnectionStringBuilder(connections.MigrationConnection).UserID;
+            return string.IsNullOrWhiteSpace(runtime) || string.Equals(runtime, deploy, StringComparison.OrdinalIgnoreCase) ? null : runtime;
+        }
+        catch (ArgumentException)
+        {
+            return null;
         }
     }
 }
