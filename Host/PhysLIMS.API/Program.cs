@@ -207,6 +207,14 @@ try
     app.UseCors(CorsSettingsOptions.PolicyName);
     app.UseMiddleware<CorsLoggingMiddleware>();
 
+    // RFC 9457：認證挑戰 (401)、授權拒絕 (403)、限流 (429)、找不到路由 (404) 等由中介軟體直接設定狀態碼、
+    // 沒有回應內容的情況，統一補上 application/problem+json（含 traceId，見 AddProblemDetails 的 CustomizeProblemDetails）。
+    // 僅作用於 API 與健康檢查路徑，且只在回應尚無內容時補寫，不會變動 WWW-Authenticate 等既有標頭（前端依賴 invalid_token 判斷）。
+    app.UseWhen(
+        context => context.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase) ||
+                   context.Request.Path.StartsWithSegments("/health", StringComparison.OrdinalIgnoreCase),
+        branch => branch.UseStatusCodePages());
+
     // ====================================================
     // 【企業級架構分流】依據 EnableSpaHosting 決定執行模式
     // ====================================================

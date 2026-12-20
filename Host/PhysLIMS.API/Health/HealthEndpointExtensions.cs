@@ -42,6 +42,16 @@ public static class HealthEndpointExtensions
         services.AddRateLimiter(o =>
         {
             o.RejectionStatusCode = StatusCodes.Status429TooManyRequests;
+            // 回應內容 (RFC 9457 ProblemDetails) 由 UseStatusCodePages 補寫；此處僅附帶 Retry-After 讓呼叫端知道多久後重試
+            o.OnRejected = (context, _) =>
+            {
+                if (context.Lease.TryGetMetadata(MetadataName.RetryAfter, out var retryAfter))
+                {
+                    context.HttpContext.Response.Headers.RetryAfter =
+                        ((int)Math.Ceiling(retryAfter.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture);
+                }
+                return ValueTask.CompletedTask;
+            };
             o.AddPolicy(RateLimitPolicy, ctx =>
             {
                 var limit = ctx.RequestServices.GetRequiredService<IOptions<HealthOptions>>().Value.RateLimitPerMinute;
