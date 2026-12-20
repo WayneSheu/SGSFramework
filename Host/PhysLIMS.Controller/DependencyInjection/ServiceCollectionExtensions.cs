@@ -39,6 +39,8 @@ public static class ServiceCollectionExtensions
             // 先擋下已手動停用的功能，再進行權限比對
             options.Filters.Add<FunctionStatusAuthorizationFilter>();
             options.Filters.Add<PermissionAuthorizationFilter>();
+            // RFC 9457：所有 ProblemDetails 回應統一附帶 traceId（含授權篩選器短路的 403）
+            options.Filters.Add<SGSFramework.Core.Controllers.Filters.ProblemDetailsTraceIdFilter>();
         })
         .ConfigureApplicationPartManager(manager =>
         {

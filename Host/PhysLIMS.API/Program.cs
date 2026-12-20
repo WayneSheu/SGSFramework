@@ -87,7 +87,12 @@ try
 
     // 5. 跨域政策、例外處理與 Token Bucket 身分驗證
     builder.Services.AddEnterpriseCorsPolicy(config);
-    builder.Services.AddProblemDetails();
+    builder.Services.AddProblemDetails(options =>
+    {
+        // 非 MVC 路徑（例外處理器、狀態碼頁面）同樣附帶 traceId，與 MVC 全域篩選器輸出一致
+        options.CustomizeProblemDetails = context =>
+            SGSFramework.Core.Controllers.Filters.ProblemDetailsTraceIdFilter.ApplyTraceId(context.ProblemDetails, context.HttpContext);
+    });
     builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
     // 排程管理 (Hangfire) 已改為外掛模組 SGS.Modules.SCH，由 AddModulePlugin 載入（早於 AddTokenBucketSecurity，權限掃描可見其控制器）
