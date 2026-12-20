@@ -32,8 +32,8 @@ GRANT VIEW DEFINITION ON SCHEMA::[core] TO [app_sgs_user];
 GRANT VIEW DEFINITION ON SCHEMA::[org]  TO [app_sgs_user];
 
 -- 1.3 Ledger 完整性驗證
-GRANT GENERATE LEDGER DIGEST TO [app_sgs_user];
-GRANT VIEW LEDGER CONTENT    TO [app_sgs_user];
+-- SQL Server 2025 不存在 GENERATE LEDGER DIGEST 權限；產生摘要與驗證僅需 VIEW LEDGER CONTENT
+GRANT VIEW LEDGER CONTENT TO [app_sgs_user];
 
 -- 1.4 明確不授予：CREATE TABLE / ALTER / CONTROL / db_ddladmin / db_owner
 --     (執行期若出現權限錯誤，表示有程式在執行期做 DDL，應修正程式而非放寬權限)

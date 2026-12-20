@@ -22,6 +22,7 @@ using SGSFramework.AuthTokenBucket.RuleEngine.Rules.Laboratory;
 using SGSFramework.AuthTokenBucket.Services;
 using SGSFramework.AuthTokenBucket.Services.Factories;
 using SGSFramework.AuthTokenBucket.Services.Strategies;
+using SGSFramework.Core.Abstractions.Adapters;
 using SGSFramework.Core.Abstractions.DbContexts;
 using SGSFramework.Core.Abstractions.Entities.Identities;
 using SGSFramework.Core.Abstractions.Identities;
@@ -226,6 +227,11 @@ public static class AuthTokenBucketServiceCollectionExtensions
         // 6. 動態權限掃描與註冊
         // 註冊實驗室存取與權限驗證服務 
         services.AddScoped<ILaboratoryAccessService, LaboratoryAccessService>();
+
+        // 實驗室元數據提供者後援註冊：正式實作由 ORG 外掛模組於 AddModulePlugin 階段先行註冊（TryAdd 不覆蓋）；
+        // 當 plugins 目錄缺少 ORG 模組時，改以 fail-closed 後援實作滿足 DI 容器驗證，避免啟動時拋出
+        // Unable to resolve service for type 'ILaboratoryMetadataProvider' 而無法激活 LaboratoryAccessService。
+        services.TryAddScoped<ILaboratoryMetadataProvider, UnconfiguredLaboratoryMetadataProvider>();
         var entryAssembly = Assembly.GetEntryAssembly();
         var fullAssembliesToScan = AppDomain.CurrentDomain.GetAssemblies()
             .Where(a => a.FullName != null &&
