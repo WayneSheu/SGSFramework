@@ -22,6 +22,9 @@ namespace SGSFramework.ApiInfrastructure.Controllers.V1;
 [Produces(MediaTypeNames.Application.Json)]
 public sealed class DatabaseSchemaController : ApiControllerBase
 {
+    /// <summary>篩選條件 Request Body 上限：足以容納數千張資料表名稱</summary>
+    private const int FilterBodyLimit = 256 * 1024;
+
     private const string ExcelContentType = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 
     private readonly IDatabaseSchemaService _schemaService;
@@ -59,13 +62,17 @@ public sealed class DatabaseSchemaController : ApiControllerBase
     /// <summary>
     /// 取得 ERD 圖面 (已完成版面配置)
     /// </summary>
-    [HttpGet("erd")]
+    /// <remarks>
+    /// 勾選的資料表可達數百張，篩選條件須走 Request Body：放在 Query String 會超過 IIS maxQueryString (預設 2048) 而遭 404.15 攔截。
+    /// </remarks>
+    [HttpPost("erd")]
+    [RequestSizeLimit(FilterBodyLimit)]
     [Function("GetErdDiagram", "ERD 實體關聯圖", Icon = "fa-solid fa-diagram-project", Order = 2, Description = "依篩選條件產生 ERD 圖面座標")]
     [RequiresPermission("SYSTEM.DATABASESCHEMA.READ")]
     [EndpointSummary("ERD 實體關聯圖")]
     [ProducesResponseType(typeof(ErdDiagramDto), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
-    public Task<IActionResult> GetErd([FromQuery] SchemaFilterRequest filter, CancellationToken cancellationToken = default) =>
+    public Task<IActionResult> GetErd([FromBody] SchemaFilterRequest filter, CancellationToken cancellationToken = default) =>
         ExecuteAsync("產生 ERD", async () =>
         {
             var schema = await _schemaService.GetSchemaAsync(filter, cancellationToken);
@@ -75,14 +82,15 @@ public sealed class DatabaseSchemaController : ApiControllerBase
     /// <summary>
     /// 匯出 SSD Table Schema Excel
     /// </summary>
-    [HttpGet("export/excel")]
+    [HttpPost("export/excel")]
+    [RequestSizeLimit(FilterBodyLimit)]
     [Function("ExportSchemaExcel", "匯出結構 Excel", Icon = "fa-solid fa-file-excel", Order = 3, Description = "匯出資料表清單、欄位明細、索引與外鍵為 Excel")]
     [RequiresPermission("SYSTEM.DATABASESCHEMA.EXPORT", "匯出資料庫結構")]
     [EndpointSummary("匯出結構 Excel")]
     [Produces(ExcelContentType)]
     [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
-    public Task<IActionResult> ExportExcel([FromQuery] SchemaFilterRequest filter, CancellationToken cancellationToken = default) =>
+    public Task<IActionResult> ExportExcel([FromBody] SchemaFilterRequest filter, CancellationToken cancellationToken = default) =>
         ExecuteAsync("匯出結構 Excel", async () =>
         {
             var schema = await _schemaService.GetSchemaAsync(filter, cancellationToken);
@@ -93,14 +101,15 @@ public sealed class DatabaseSchemaController : ApiControllerBase
     /// <summary>
     /// 匯出 SSD Table Schema PDF (含 ERD)
     /// </summary>
-    [HttpGet("export/pdf")]
+    [HttpPost("export/pdf")]
+    [RequestSizeLimit(FilterBodyLimit)]
     [Function("ExportSchemaPdf", "匯出結構 PDF", Icon = "fa-solid fa-file-pdf", Order = 4, Description = "匯出資料表結構明細與 ERD 為 PDF")]
     [RequiresPermission("SYSTEM.DATABASESCHEMA.EXPORT", "匯出資料庫結構")]
     [EndpointSummary("匯出結構 PDF")]
     [Produces(MediaTypeNames.Application.Pdf)]
     [ProducesResponseType(typeof(FileContentResult), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
-    public Task<IActionResult> ExportPdf([FromQuery] SchemaFilterRequest filter, CancellationToken cancellationToken = default) =>
+    public Task<IActionResult> ExportPdf([FromBody] SchemaFilterRequest filter, CancellationToken cancellationToken = default) =>
         ExecuteAsync("匯出結構 PDF", async () =>
         {
             var schema = await _schemaService.GetSchemaAsync(filter, cancellationToken);

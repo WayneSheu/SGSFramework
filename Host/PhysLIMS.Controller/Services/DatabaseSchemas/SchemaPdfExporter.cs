@@ -30,12 +30,16 @@ public static class SchemaPdfExporter
     // 低於此縮放比例 (欄位字級約 6pt) 即分頁
     private const double ErdMinReadableScale = 0.6;
 
+    // QuestPDF 預設超過 250 頁即視為無限版面而拋例外；全庫結構 (200+ 張資料表) 會超過，提高上限但保留失控保護
+    private const int MaxDocumentPages = 5000;
+
     private static readonly string HeaderBlue = Colors.Blue.Darken3;
     private static readonly string GridGrey = Colors.Grey.Lighten2;
 
     static SchemaPdfExporter()
     {
         Settings.CheckIfAllTextGlyphsAreAvailable = false;
+        Settings.DocumentLayoutExceptionThreshold = Math.Max(Settings.DocumentLayoutExceptionThreshold, MaxDocumentPages);
     }
 
     public static byte[] Export(
