@@ -16,25 +16,22 @@ namespace SGS.Modules.REQ.Controllers.V1;
 [Route("api/v{version:apiVersion}/req")]
 [ControllerTitle("需求下游整合", Icon = "fa-solid fa-share-nodes", Order = 5, Description = "工單拆解、PMS 工單推送、QTN 報價草稿")]
 [Produces(MediaTypeNames.Application.Json)]
-public sealed class DownstreamController(ReqDownstreamService downstream) : ReqControllerBase
+public sealed class DownstreamController(ReqDownstreamService downstream, ReqInteractiveJobService jobs) : ReqControllerBase
 {
     private const string Read = "REQ.DOC.READ";
     private const string AiRun = "REQ.AI.RUN";
     private const string Push = "REQ.PUSH.MANAGE";
 
-    /// <summary>以 AI 依凍結基準拆解 INVEST 工單計畫（同步，最長 5 分鐘）</summary>
+    /// <summary>以 AI 依凍結基準拆解 INVEST 工單計畫（非同步，回 202；計畫 Id 以 ai-jobs/{id} 的 resultId 取得）</summary>
     [HttpPost("documents/{id:guid}/ticket-plans")]
     [RequestSizeLimit(4 * 1024)]
     [RequiresPermission(AiRun, "執行 AI 需求萃取", ActionCategory.Operational)]
-    [ProducesResponseType(typeof(TicketPlanDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(AiJobDto), StatusCodes.Status202Accepted)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
-    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status503ServiceUnavailable)]
-    public async Task<ActionResult<TicketPlanDto>> GeneratePlan(Guid id, CancellationToken ct = default)
-    {
-        var result = await downstream.GenerateTicketPlanAsync(await CallerAsync(ct).ConfigureAwait(false), id, ct).ConfigureAwait(false);
-        return result.Value is { } p ? CreatedAtAction(nameof(GetPlan), new { artifactId = p.ArtifactId, version = "1" }, p) : ProblemFrom(result.Error ?? ReqError.NotFound());
-    }
+    public async Task<ActionResult<AiJobDto>> GeneratePlan(Guid id, [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey, CancellationToken ct = default) =>
+        AcceptedJob(await jobs.SubmitTicketPlanAsync(await CallerAsync(ct).ConfigureAwait(false), id, idempotencyKey, ct).ConfigureAwait(false));
 
     /// <summary>工單計畫內容與驗證結果</summary>
     [HttpGet("ticket-plans/{artifactId:guid}")]
@@ -94,21 +91,23 @@ public sealed class DownstreamController(ReqDownstreamService downstream) : ReqC
 [Route("api/v{version:apiVersion}/req")]
 [ControllerTitle("範疇蔓延偵測", Icon = "fa-solid fa-magnifying-glass-chart", Order = 6, Description = "比對凍結基準，偵測範圍外與新需求，開立變更需求")]
 [Produces(MediaTypeNames.Application.Json)]
-public sealed class ScopeChecksController(ReqScopeService scope) : ReqControllerBase
+public sealed class ScopeChecksController(ReqScopeService scope, ReqInteractiveJobService jobs) : ReqControllerBase
 {
     private const string Read = "REQ.DOC.READ";
     private const string Manage = "REQ.SCOPE.MANAGE";
 
-    /// <summary>以貼上文字或 MTG 會議比對凍結基準（同步，最長 8 分鐘）</summary>
+    /// <summary>以貼上文字或 MTG 會議比對凍結基準（非同步，回 202；完成後以 scope-findings 讀取結果）</summary>
     [HttpPost("documents/{id:guid}/scope-checks")]
     [RequestSizeLimit(1024 * 1024)]
     [RequiresPermission(Manage, "範疇蔓延偵測與處置", ActionCategory.Operational)]
-    [ProducesResponseType(typeof(ScopeCheckResultDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(AiJobDto), StatusCodes.Status202Accepted)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status503ServiceUnavailable)]
-    public async Task<ActionResult<ScopeCheckResultDto>> Check(Guid id, [FromBody] ScopeCheckRequest request, CancellationToken ct = default) =>
-        FromResult(await scope.CheckAsync(await CallerAsync(ct).ConfigureAwait(false), id, request, ct).ConfigureAwait(false));
+    public async Task<ActionResult<AiJobDto>> Check(Guid id, [FromBody] ScopeCheckRequest request,
+        [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey, CancellationToken ct = default) =>
+        AcceptedJob(await jobs.SubmitScopeCheckAsync(await CallerAsync(ct).ConfigureAwait(false), id, request, idempotencyKey, ct).ConfigureAwait(false));
 
     /// <summary>偵測結果清單</summary>
     [HttpGet("documents/{id:guid}/scope-findings")]

@@ -34,30 +34,46 @@ public sealed class ReqAiWorker(IServiceScopeFactory scopes, ReqAiQueue queue, T
             logger.LogError(ex, "REQ AI worker recovery skipped (database unavailable)");
         }
 
-        await foreach (var jobId in queue.Reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
+        // 萃取（可能長達數十分鐘）與互動式作業各自一條通道，互動式作業不必排在萃取之後；
+        // GPU 槽的優先序仍由 IAiTaskScheduler 統一仲裁。
+        await Task.WhenAll(
+            ProcessAsync(queue.Reader, static (sp, id, ct) => sp.GetRequiredService<RequirementExtractionService>().RunAsync(id, ct), stoppingToken),
+            ProcessAsync(queue.InteractiveReader, static (sp, id, ct) => sp.GetRequiredService<ReqInteractiveJobService>().RunAsync(id, ct), stoppingToken))
+            .ConfigureAwait(false);
+    }
+
+    private async Task ProcessAsync(System.Threading.Channels.ChannelReader<Guid> reader, Func<IServiceProvider, Guid, CancellationToken, Task> run, CancellationToken stoppingToken)
+    {
+        try
         {
-            try
+            await foreach (var jobId in reader.ReadAllAsync(stoppingToken).ConfigureAwait(false))
             {
-                await using var scope = scopes.CreateAsyncScope();
-                var runner = scope.ServiceProvider.GetRequiredService<RequirementExtractionService>();
-                await runner.RunAsync(jobId, stoppingToken).ConfigureAwait(false);
+                try
+                {
+                    await using var scope = scopes.CreateAsyncScope();
+                    await run(scope.ServiceProvider, jobId, stoppingToken).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (DbUpdateException ex)
+                {
+                    logger.LogError(ex, "REQ AI job {JobId} failed to persist", jobId);
+                }
+                catch (InvalidOperationException ex)
+                {
+                    logger.LogError(ex, "REQ AI job {JobId} failed", jobId);
+                }
+                catch (Microsoft.Data.SqlClient.SqlException ex)
+                {
+                    logger.LogError(ex, "REQ AI job {JobId} failed (database)", jobId);
+                }
             }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (DbUpdateException ex)
-            {
-                logger.LogError(ex, "REQ AI job {JobId} failed to persist", jobId);
-            }
-            catch (InvalidOperationException ex)
-            {
-                logger.LogError(ex, "REQ AI job {JobId} failed", jobId);
-            }
-            catch (Microsoft.Data.SqlClient.SqlException ex)
-            {
-                logger.LogError(ex, "REQ AI job {JobId} failed (database)", jobId);
-            }
+        }
+        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+        {
+            // 服務關閉
         }
     }
 
@@ -71,12 +87,13 @@ public sealed class ReqAiWorker(IServiceScopeFactory scopes, ReqAiQueue queue, T
         var open = await db.AiJobs.Where(j => j.Status == AiJobStatus.Queued || j.Status == AiJobStatus.Running)
             .OrderBy(j => j.RequestedAtUtc).ToListAsync(ct).ConfigureAwait(false);
         var requeue = new List<Guid>();
+        var requeueInteractive = new List<Guid>();
         foreach (var job in open)
         {
             var pasted = job.ParametersJson.Contains("\"pasted_text\":true", StringComparison.Ordinal);
             if (job.Status == AiJobStatus.Queued && !pasted)
             {
-                requeue.Add(job.Id);
+                (job.Kind == AiJobKind.Extraction ? requeue : requeueInteractive).Add(job.Id);
                 continue;
             }
             job.Status = job.Status == AiJobStatus.Running ? AiJobStatus.Fallback : AiJobStatus.Failed;
@@ -84,7 +101,7 @@ public sealed class ReqAiWorker(IServiceScopeFactory scopes, ReqAiQueue queue, T
             job.CompletedAtUtc = now;
         }
 
-        var activeDocIds = requeue.Count == 0 ? [] : open.Where(j => requeue.Contains(j.Id) && j.RequirementDocId is not null)
+        var activeDocIds = requeue.Count == 0 ? [] : open.Where(j => j.Kind == AiJobKind.Extraction && requeue.Contains(j.Id) && j.RequirementDocId is not null)
             .Select(j => j.RequirementDocId.GetValueOrDefault()).ToHashSet();
         var stuck = await db.Documents.Where(d => d.Status == RequirementDocumentStatus.AiDrafting).ToListAsync(ct).ConfigureAwait(false);
         foreach (var doc in stuck.Where(d => !activeDocIds.Contains(d.Id)))
@@ -97,7 +114,10 @@ public sealed class ReqAiWorker(IServiceScopeFactory scopes, ReqAiQueue queue, T
 
         foreach (var id in requeue)
             if (!queue.TryEnqueue(id)) logger.LogWarning("REQ AI queue full during recovery; job {JobId} stays queued", id);
+        foreach (var id in requeueInteractive)
+            if (!queue.TryEnqueueInteractive(id)) logger.LogWarning("REQ AI interactive queue full during recovery; job {JobId} stays queued", id);
+        var requeued = requeue.Count + requeueInteractive.Count;
         if (open.Count > 0 || stuck.Count > 0)
-            logger.LogInformation("REQ AI worker recovered: Requeued={Requeued} Closed={Closed} DocsReset={Docs}", requeue.Count, open.Count - requeue.Count, stuck.Count);
+            logger.LogInformation("REQ AI worker recovered: Requeued={Requeued} Closed={Closed} DocsReset={Docs}", requeued, open.Count - requeued, stuck.Count);
     }
 }

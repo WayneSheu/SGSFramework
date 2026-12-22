@@ -27,6 +27,14 @@ public abstract class ReqControllerBase : ControllerBase
         return new ReqCaller(CurrentUserId, Actor, viewAll, TraceId);
     }
 
+    /// <summary>非同步作業送出結果：成功回 202 + 作業內容（前端以 ai-jobs/{id} 輪詢），失敗回 ProblemDetails。</summary>
+    protected ActionResult<AiJobDto> AcceptedJob(ReqResult<AiJobDto> result)
+    {
+        if (result is not { IsSuccess: true, Value: { } job }) return ProblemFrom(result.Error ?? ReqError.NotFound());
+        Response.Headers.RetryAfter = "3";
+        return AcceptedAtAction("GetJob", "AiExtractions", new { jobId = job.Id, version = "1" }, job);
+    }
+
     protected ActionResult<T> FromResult<T>(ReqResult<T> result) =>
         result is { IsSuccess: true, Value: { } value } ? Ok(value) : ProblemFrom(result.Error ?? ReqError.NotFound());
 

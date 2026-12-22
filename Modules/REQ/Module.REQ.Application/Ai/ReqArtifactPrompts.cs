@@ -15,7 +15,16 @@ public static class ReqArtifactPrompts
         2. 節點 Id 只用英數字與底線。
         3. 不可使用 click、href、%%{init} 指令或 HTML 標籤。
         4. 只畫需求文件中有的功能與流程，不可自行增加。
+        5. 節點文字內不可出現括號與引號字元 ()（）[]【】{}"，需要補充說明時改用中文頓號或直接省略；每個節點與連線各自獨立一行。
         """;
+
+    /// <summary>Mermaid 沒有原生 Use Case 圖，以 flowchart LR 的慣用畫法呈現（參與者＝圓角框、用例＝橢圓、系統邊界＝subgraph）。</summary>
+    private const string UseCaseInstruction =
+        "Use Case 圖，必須用 flowchart LR 畫：1) 參與者（人員角色或外部系統）用圓角節點，例如 U1(\"品管人員\")；"
+        + "2) 用例用橢圓節點，例如 UC1([\"建立檢驗報告\"])，名稱用「動詞＋名詞」；"
+        + "3) 所有用例放在一個 subgraph SYS[\"系統名稱\"] 內表示系統邊界，參與者放在邊界外；"
+        + "4) 參與者連到用例用實線 U1 --- UC1；include 關係用 UC1 -.->|include| UC2，extend 用 UC3 -.->|extend| UC1；"
+        + "5) 參與者與用例必須來自需求文件，不可自行增加；6) 用例名稱不可含括號或引號，每個節點與連線各佔一行。";
 
     public static string DiagramUser(DocumentDto doc, string diagramType)
     {
@@ -24,6 +33,7 @@ public static class ReqArtifactPrompts
         {
             "sequenceDiagram" => "sequenceDiagram（主要使用情境的系統互動）",
             "erDiagram" => "erDiagram（核心資料實體與關聯）",
+            "useCaseDiagram" => UseCaseInstruction,
             _ => "flowchart TD（主要業務流程，含判斷與例外分支）"
         });
         AppendDocument(sb, doc);
@@ -38,6 +48,7 @@ public static class ReqArtifactPrompts
         2. 不可使用 fetch、XMLHttpRequest、WebSocket、localStorage、cookie、表單送出（action）。
         3. 介面文字使用台灣繁體中文；以假資料呈現清單、表單與主要操作流程，切換畫面用 JavaScript 顯示／隱藏區塊。
         4. 只呈現需求文件中的功能（Must／Should 優先），不可自行增加功能。
+        5. 選單與按鈕一律用 <button type="button">；不可用連結換頁，也不可用 location 或 window.open 切換畫面。
         """;
 
     public static string PrototypeUser(DocumentDto doc)

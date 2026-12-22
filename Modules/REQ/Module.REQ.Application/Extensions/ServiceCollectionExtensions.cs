@@ -32,6 +32,7 @@ public static class ServiceCollectionExtensions
         services.AddScoped<ReqArtifactService>();
         services.AddScoped<ReqDownstreamService>();
         services.AddScoped<ReqScopeService>();
+        services.AddScoped<ReqInteractiveJobService>();
         services.AddScoped<ReqOutboxDispatcher>();
         services.AddValidatedOptions<AnythingLlmOptions>(AnythingLlmOptions.SectionName);
         services.AddHttpClient(AnythingLlmClient.HttpClientName, c => c.Timeout = Timeout.InfiniteTimeSpan); // 逾時由每次呼叫控制

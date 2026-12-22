@@ -36,7 +36,8 @@ public sealed class ReqScopeService(
     public const int MaxChunks = 8;
     private static readonly TimeSpan CheckTimeout = TimeSpan.FromMinutes(8);
 
-    public async Task<ReqResult<ScopeCheckResultDto>> CheckAsync(ReqCaller caller, Guid documentId, ScopeCheckRequest request, CancellationToken ct = default)
+    /// <param name="jobId">背景執行時由排程作業服務預先建立的作業 Id；省略則自建作業（同步呼叫與測試用）。</param>
+    public async Task<ReqResult<ScopeCheckResultDto>> CheckAsync(ReqCaller caller, Guid documentId, ScopeCheckRequest request, CancellationToken ct = default, Guid? jobId = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         var hasText = !string.IsNullOrWhiteSpace(request.Text);
@@ -74,13 +75,22 @@ public sealed class ReqScopeService(
         var used = chunks.Take(MaxChunks).ToList();
 
         var now = clock.GetUtcNow();
-        var job = new RequirementAiJob
+        var inputHash = CanonicalJson.Sha256(string.Join('\n', shortRefs.Select(b => b.Text)));
+        RequirementAiJob job;
+        if (jobId is { } existing)
         {
-            Id = Guid.NewGuid(), RequirementDocId = documentId, Kind = AiJobKind.ScopeCheck, Status = AiJobStatus.Running,
-            InputHash = CanonicalJson.Sha256(string.Join('\n', shortRefs.Select(b => b.Text))),
-            RequestedByUserId = caller.UserId, RequestedBy = caller.Name, RequestedAtUtc = now, StartedAtUtc = now
-        };
-        db.AiJobs.Add(job);
+            job = await db.AiJobs.FirstAsync(j => j.Id == existing, ct).ConfigureAwait(false);
+            job.InputHash = inputHash;
+        }
+        else
+        {
+            job = new RequirementAiJob
+            {
+                Id = Guid.NewGuid(), RequirementDocId = documentId, Kind = AiJobKind.ScopeCheck, Status = AiJobStatus.Running,
+                InputHash = inputHash, RequestedByUserId = caller.UserId, RequestedBy = caller.Name, RequestedAtUtc = now, StartedAtUtc = now
+            };
+            db.AiJobs.Add(job);
+        }
 
         var raw = new List<ScopeFindingDraft>();
         string? model = null;

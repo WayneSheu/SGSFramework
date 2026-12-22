@@ -35,7 +35,8 @@ public sealed class ReqDownstreamService(
 
     // ---------------------------------- 工單計畫 ----------------------------------
 
-    public async Task<ReqResult<TicketPlanDto>> GenerateTicketPlanAsync(ReqCaller caller, Guid documentId, CancellationToken ct = default)
+    /// <param name="jobId">背景執行時由排程作業服務預先建立的作業 Id；省略則自建作業（同步呼叫與測試用）。</param>
+    public async Task<ReqResult<TicketPlanDto>> GenerateTicketPlanAsync(ReqCaller caller, Guid documentId, CancellationToken ct = default, Guid? jobId = null)
     {
         if (!ai.IsEnabled) return ReqError.Unavailable("AI 服務未啟用。", "REQ.AI_DISABLED");
         var (doc, baseline, error) = await LoadFrozenAsync(caller, documentId, edit: true, ct).ConfigureAwait(false);
@@ -44,12 +45,21 @@ public sealed class ReqDownstreamService(
         if (!snapshot.Items.Any(i => i.InScope)) return ReqError.Unprocessable("REQ.NO_ITEMS", "基準沒有範圍內的需求條目。");
 
         var now = clock.GetUtcNow();
-        var job = new RequirementAiJob
+        RequirementAiJob job;
+        if (jobId is { } existing)
         {
-            Id = Guid.NewGuid(), RequirementDocId = documentId, Kind = AiJobKind.TicketBreakdown, Status = AiJobStatus.Running,
-            InputHash = baseline.Sha256Hash, RequestedByUserId = caller.UserId, RequestedBy = caller.Name, RequestedAtUtc = now, StartedAtUtc = now
-        };
-        db.AiJobs.Add(job);
+            job = await db.AiJobs.FirstAsync(j => j.Id == existing, ct).ConfigureAwait(false);
+            job.InputHash = baseline.Sha256Hash;
+        }
+        else
+        {
+            job = new RequirementAiJob
+            {
+                Id = Guid.NewGuid(), RequirementDocId = documentId, Kind = AiJobKind.TicketBreakdown, Status = AiJobStatus.Running,
+                InputHash = baseline.Sha256Hash, RequestedByUserId = caller.UserId, RequestedBy = caller.Name, RequestedAtUtc = now, StartedAtUtc = now
+            };
+            db.AiJobs.Add(job);
+        }
 
         AiStructuredResult<AiTicketPlanOutput> result;
         using (var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct))
@@ -90,6 +100,7 @@ public sealed class ReqDownstreamService(
         job.CompletedAtUtc = now;
         job.Model = result.ModelId ?? ai.ModelName;
         job.ResultSummary = $"{plan.Epics.Count} 個 Epic、{plan.Epics.Sum(e => e.Tickets.Count)} 張工單，{issues.Count(i => i.Severity == "error")} 個錯誤";
+        ReqAiJobService.SetResultId(job, artifact.Id);
         audit.Add(documentId, RequirementAuditAction.Artifact, caller.Name, caller.TraceId,
             detail: new { op = "ticket_plan", artifact_id = artifact.Id, baseline_id = baseline.Id, epics = plan.Epics.Count });
         await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);

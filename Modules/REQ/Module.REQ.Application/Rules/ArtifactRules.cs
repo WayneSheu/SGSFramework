@@ -50,6 +50,81 @@ public static partial class ArtifactRules
         return Truncate(s.Trim(), MaxMermaidChars);
     }
 
+    /// <summary>
+    /// 自動修補地端 LLM 常見的 flowchart／graph 語法錯誤（純函式、保守修補，其他圖表型別原樣回傳）：
+    /// 1) 同一行黏在一起的多個節點定義拆成多行；2) 未加引號且含括號的節點文字補上雙引號；3) 全形箭頭（－－＞、＝＝＞）轉半形。
+    /// 修補後仍由前端 mermaid.parse 做最終判斷，失敗再交由 LLM 自我修正。
+    /// </summary>
+    public static string RepairMermaid(string source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var lines = source.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var first = lines.Select(l => l.Trim()).FirstOrDefault(l => l.Length > 0 && !l.StartsWith("%%", StringComparison.Ordinal));
+        if (first is null || !(first.StartsWith("flowchart", StringComparison.Ordinal) || first.StartsWith("graph", StringComparison.Ordinal)))
+            return source;
+
+        var output = new List<string>(lines.Length + 8);
+        foreach (var line in lines)
+        {
+            if (line.TrimStart().StartsWith("%%", StringComparison.Ordinal) || line.TrimStart().StartsWith("subgraph", StringComparison.OrdinalIgnoreCase)
+                || line.Trim().Length == 0)
+            {
+                output.Add(line);
+                continue;
+            }
+
+            var indent = line[..(line.Length - line.TrimStart().Length)];
+            var fixedLine = FullWidthArrow().Replace(line, m => m.Value.Contains('＝', StringComparison.Ordinal) ? "==>" : "-->");
+            fixedLine = QuoteLabelsWithBrackets(fixedLine);
+            foreach (var part in SplitGluedNodes(fixedLine))
+                output.Add(indent + part);
+        }
+        return string.Join('\n', output);
+    }
+
+    /// <summary>引號內的內容先以占位符遮蔽；括號深度回到 0 後緊接「ID＋形狀開頭」即視為下一個黏住的節點。</summary>
+    private static List<string> SplitGluedNodes(string line)
+    {
+        var quoted = new List<string>();
+        var masked = QuotedText().Replace(line, m => { quoted.Add(m.Value); return $"\u0001{quoted.Count - 1}\u0001"; });
+        var parts = new List<string>();
+        var depth = 0;
+        var start = 0;
+        for (var i = 0; i < masked.Length; i++)
+        {
+            var c = masked[i];
+            if (c is '[' or '(' or '{') depth++;
+            else if (c is ']' or ')' or '}')
+            {
+                depth = Math.Max(0, depth - 1);
+                if (depth == 0 && NextNode().IsMatch(masked.AsSpan(i + 1)))
+                {
+                    parts.Add(masked[start..(i + 1)]);
+                    start = i + 1;
+                }
+            }
+        }
+        parts.Add(masked[start..]);
+        return parts
+            .Select(p => RestoreQuoted().Replace(p, m => quoted[int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)]).Trim())
+            .Where(p => p.Length > 0)
+            .ToList();
+    }
+
+    private static string QuoteLabelsWithBrackets(string line)
+    {
+        var quoted = new List<string>();
+        var masked = QuotedText().Replace(line, m => { quoted.Add(m.Value); return $"\u0001{quoted.Count - 1}\u0001"; });
+        // ID[文字(含括號)]、ID([文字(含括號)]) → 補雙引號
+        masked = UnquotedRect().Replace(masked, m => NeedsQuote(m.Groups["t"].Value) ? $"{m.Groups["id"].Value}[\"{Clean(m.Groups["t"].Value)}\"]" : m.Value);
+        masked = UnquotedStadium().Replace(masked, m => NeedsQuote(m.Groups["t"].Value) ? $"{m.Groups["id"].Value}([\"{Clean(m.Groups["t"].Value)}\"])" : m.Value);
+        return RestoreQuoted().Replace(masked, m => quoted[int.Parse(m.Groups[1].Value, System.Globalization.CultureInfo.InvariantCulture)]);
+    }
+
+    private static bool NeedsQuote(string text) => text.IndexOfAny(['(', ')', '（', '）', '{', '}']) >= 0;
+
+    private static string Clean(string text) => text.Replace("\"", "'", StringComparison.Ordinal).Trim();
+
     /// <summary>首行是否為已知圖表型別（前端 mermaid.parse 才是最終判斷；此處僅擋明顯不是圖的輸出）。</summary>
     public static bool LooksLikeMermaid(string source)
     {
@@ -107,6 +182,25 @@ public static partial class ArtifactRules
         SGSFramework.Core.Ai.ReasoningRules.StripReasoning(text);
 
     private static string Truncate(string s, int max) => s.Length <= max ? s : s[..max];
+
+    [GeneratedRegex("\"[^\"\n]*\"")]
+    private static partial Regex QuotedText();
+
+    [GeneratedRegex("\u0001(\\d+)\u0001")]
+    private static partial Regex RestoreQuoted();
+
+    // 緊接在節點定義之後、前面沒有連線符號的「ID＋形狀開頭」
+    [GeneratedRegex(@"^[ \t]+[A-Za-z_][A-Za-z0-9_]*(?:\(\[|\[\[|\(\(|\[|\(|\{)")]
+    private static partial Regex NextNode();
+
+    [GeneratedRegex(@"[－—-]{2,}＞|＝{2,}＞")]
+    private static partial Regex FullWidthArrow();
+
+    [GeneratedRegex(@"(?<id>\b[A-Za-z_][A-Za-z0-9_]*)\[(?![""\[(\u0001])(?<t>[^\]\n]*?)\](?=\s|$|-|=|\.|~)")]
+    private static partial Regex UnquotedRect();
+
+    [GeneratedRegex(@"(?<id>\b[A-Za-z_][A-Za-z0-9_]*)\(\[(?!\u0001)(?<t>[^\n]*?)\]\)")]
+    private static partial Regex UnquotedStadium();
 
     [GeneratedRegex(@"```(?:mermaid)?\s*\n(?<body>[\s\S]*?)```", RegexOptions.IgnoreCase)]
     private static partial Regex MermaidFence();

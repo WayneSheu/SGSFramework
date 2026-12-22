@@ -24,6 +24,7 @@ namespace SGS.Modules.REQ.Application.Services;
 public sealed class ReqAiQueue
 {
     private readonly Channel<Guid> _channel;
+    private readonly Channel<Guid> _interactive;
     private readonly ConcurrentDictionary<Guid, string> _pastedText = new();
 
     public ReqAiQueue(IOptions<ReqOptions> options)
@@ -34,14 +35,26 @@ public sealed class ReqAiQueue
             FullMode = BoundedChannelFullMode.Wait,
             SingleReader = true
         });
+        // 互動式作業（圖表／原型／工單計畫／範疇偵測）獨立通道：不必排在長時間的萃取之後
+        _interactive = Channel.CreateBounded<Guid>(new BoundedChannelOptions(options.Value.QueueCapacity)
+        {
+            FullMode = BoundedChannelFullMode.Wait,
+            SingleReader = true
+        });
     }
 
     public ChannelReader<Guid> Reader => _channel.Reader;
 
-    public bool TryEnqueue(Guid jobId, string? pastedText = null)
+    public ChannelReader<Guid> InteractiveReader => _interactive.Reader;
+
+    public bool TryEnqueue(Guid jobId, string? pastedText = null) => TryWrite(_channel.Writer, jobId, pastedText);
+
+    public bool TryEnqueueInteractive(Guid jobId, string? pastedText = null) => TryWrite(_interactive.Writer, jobId, pastedText);
+
+    private bool TryWrite(ChannelWriter<Guid> writer, Guid jobId, string? pastedText)
     {
         if (pastedText is not null) _pastedText[jobId] = pastedText;
-        if (_channel.Writer.TryWrite(jobId)) return true;
+        if (writer.TryWrite(jobId)) return true;
         _pastedText.TryRemove(jobId, out _);
         return false;
     }
@@ -245,7 +258,27 @@ public sealed class ReqAiJobService(
     }
 
     internal static AiJobDto ToDto(RequirementAiJob j) => new(
-        j.Id, j.RequirementDocId, j.Kind, j.Status, j.RequestedBy, j.RequestedAtUtc, j.StartedAtUtc, j.CompletedAtUtc, j.Model, j.Error, j.ResultSummary);
+        j.Id, j.RequirementDocId, j.Kind, j.Status, j.RequestedBy, j.RequestedAtUtc, j.StartedAtUtc, j.CompletedAtUtc, j.Model, j.Error, j.ResultSummary,
+        ReadResultId(j.ResultJson));
+
+    private sealed record JobResultRef(Guid? ResultId);
+
+    /// <summary>作業產出的主要物件 Id（圖表／原型／工單計畫的 Artifact Id）；存於既有的 ResultJson，免新增欄位。</summary>
+    internal static void SetResultId(RequirementAiJob job, Guid resultId) =>
+        job.ResultJson = JsonSerializer.Serialize(new JobResultRef(resultId), ReqJson.Options);
+
+    internal static Guid? ReadResultId(string? resultJson)
+    {
+        if (string.IsNullOrWhiteSpace(resultJson)) return null;
+        try
+        {
+            return JsonSerializer.Deserialize<JobResultRef>(resultJson, ReqJson.Options)?.ResultId;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
+    }
 
     internal static string Sha256(string s) => Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(s)));
 }

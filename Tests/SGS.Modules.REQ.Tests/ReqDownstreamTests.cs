@@ -94,7 +94,9 @@ public sealed class ReqDownstreamTests
     {
         var system = messages.First().Text;
         return system.Contains("敏捷", StringComparison.Ordinal) ? PlanJson
-            : system.Contains("範疇", StringComparison.Ordinal) ? ScopeJson : "{}";
+            : system.Contains("範疇", StringComparison.Ordinal) ? ScopeJson
+            : system.Contains("Mermaid", StringComparison.Ordinal) ? "```mermaid\nflowchart TD\n  A[\"申請\"] --> B[\"審核\"]\n```"
+            : "{}";
     }
 
     private sealed class Harness : IAsyncDisposable
@@ -106,6 +108,8 @@ public sealed class ReqDownstreamTests
             Vector = vector ?? new FakeVectorStore(enabled: false);
             Downstream = new ReqDownstreamService(F.Db, F.Ai, F.Scheduler, Writeback, Quote, F.Audit, F.Clock, NullLogger<ReqDownstreamService>.Instance);
             Scope = new ReqScopeService(F.Db, Downstream, F.Ai, F.Scheduler, new NullMeetingTranscriptSource(), Cr, F.Audit, F.Options, F.Clock, NullLogger<ReqScopeService>.Instance);
+            Artifacts = new ReqArtifactService(F.Db, F.Documents, F.Ai, F.Scheduler, F.Audit, F.Clock, NullLogger<ReqArtifactService>.Instance);
+            Interactive = new ReqInteractiveJobService(F.Db, Artifacts, Downstream, Scope, F.Queue, F.Ai, F.Options, F.Clock, NullLogger<ReqInteractiveJobService>.Instance);
             Dispatcher = new ReqOutboxDispatcher(F.Db, Writeback, Quote, Vector,
                 new StaticOptionsMonitor<AnythingLlmOptions>(new AnythingLlmOptions { MaxRetries = 2 }), F.Clock, NullLogger<ReqOutboxDispatcher>.Instance);
         }
@@ -117,6 +121,8 @@ public sealed class ReqDownstreamTests
         public FakeVectorStore Vector { get; }
         public ReqDownstreamService Downstream { get; }
         public ReqScopeService Scope { get; }
+        public ReqArtifactService Artifacts { get; }
+        public ReqInteractiveJobService Interactive { get; }
         public ReqOutboxDispatcher Dispatcher { get; }
 
         public ValueTask DisposeAsync() => F.DisposeAsync();
@@ -355,6 +361,154 @@ public sealed class ReqDownstreamTests
             [new BaselineItem("FR-001", "FR", "Must", "a", "a", 1, 2, 3), new BaselineItem("NFR-001", "NFR", "Should", "b", "b", null, null, null)], []);
         var (_, _, _, errors) = QuoteDraftRules.Build(baseline);
         errors.Should().ContainSingle().Which.Should().Contain("NFR-001");
+    }
+
+    // ---------------------------------- 長時間 AI 操作：202 + 背景作業 ----------------------------------
+
+    [Fact]
+    public async Task Ticket_Plan_Submit_Returns_Queued_Job_Without_Calling_Ai_Then_Run_Succeeds_With_Result_Id()
+    {
+        await using var h = new Harness();
+        var id = await FrozenDocumentAsync(h);
+
+        var submitted = (await h.Interactive.SubmitTicketPlanAsync(Owner, id, null)).Value ?? throw new InvalidOperationException();
+        submitted.Status.Should().Be(AiJobStatus.Queued);
+        submitted.Kind.Should().Be(AiJobKind.TicketBreakdown);
+        (await h.F.Db.Artifacts.CountAsync(a => a.Kind == ArtifactKind.TicketPlan)).Should().Be(0, "送出時不得同步呼叫 AI");
+        h.F.Queue.InteractiveReader.TryRead(out var queued).Should().BeTrue();
+        queued.Should().Be(submitted.Id);
+
+        await h.Interactive.RunAsync(submitted.Id, default);
+        var job = (await h.F.Jobs.GetJobAsync(Owner, submitted.Id)).Value ?? throw new InvalidOperationException();
+        job.Status.Should().Be(AiJobStatus.Succeeded);
+        job.ResultId.Should().NotBeNull();
+        (await h.Downstream.GetTicketPlanAsync(Owner, job.ResultId.GetValueOrDefault())).Value.Should().NotBeNull();
+        (await h.F.Db.AiJobs.CountAsync(j => j.Kind == AiJobKind.TicketBreakdown)).Should().Be(1, "背景執行沿用同一筆作業，不重複建立");
+    }
+
+    [Fact]
+    public async Task Duplicate_Active_Job_Is_Rejected_And_Idempotency_Key_Returns_Same_Job()
+    {
+        await using var h = new Harness();
+        var id = await FrozenDocumentAsync(h);
+
+        var first = (await h.Interactive.SubmitTicketPlanAsync(Owner, id, "key-1")).Value ?? throw new InvalidOperationException();
+        (await h.Interactive.SubmitTicketPlanAsync(Owner, id, "key-1")).Value?.Id.Should().Be(first.Id);
+        (await h.Interactive.SubmitTicketPlanAsync(Owner, id, "key-2")).Error?.Code.Should().Be("REQ.JOB_IN_PROGRESS");
+        (await h.Interactive.SubmitTicketPlanAsync(Owner, id, "x".PadRight(65, 'x'))).Error?.Status.Should().Be(400);
+    }
+
+    [Fact]
+    public async Task Submit_Checks_Permission_And_Ai_Availability_Before_Queueing()
+    {
+        await using var h = new Harness();
+        var id = await FrozenDocumentAsync(h);
+        (await h.Interactive.SubmitTicketPlanAsync(Stranger, id, null)).Error?.Status.Should().Be(404);
+
+        await using var off = new Fixture(aiEnabled: false);
+        var offInteractive = new ReqInteractiveJobService(off.Db, h.Artifacts, h.Downstream, h.Scope, off.Queue, off.Ai, off.Options, off.Clock,
+            NullLogger<ReqInteractiveJobService>.Instance);
+        (await offInteractive.SubmitTicketPlanAsync(Owner, id, null)).Error?.Code.Should().Be("REQ.AI_DISABLED");
+        (await h.Interactive.SubmitArtifactAsync(Owner, id, new GenerateArtifactRequest(ArtifactKind.Mermaid, "gantt"), null)).Error?.Status.Should().Be(400);
+    }
+
+    [Fact]
+    public async Task Run_Marks_Job_Failed_With_The_Service_Error_When_Document_Not_Frozen()
+    {
+        await using var h = new Harness();
+        var doc = (await h.F.Documents.CreateAsync(Owner, new CreateDocumentRequest("草稿", "客戶", ProjectId, OpportunityId, null))).Value ?? throw new InvalidOperationException();
+
+        var submitted = (await h.Interactive.SubmitTicketPlanAsync(Owner, doc.Id, null)).Value ?? throw new InvalidOperationException();
+        await h.Interactive.RunAsync(submitted.Id, default);
+
+        var job = (await h.F.Jobs.GetJobAsync(Owner, submitted.Id)).Value ?? throw new InvalidOperationException();
+        job.Status.Should().Be(AiJobStatus.Failed);
+        job.Error.Should().NotBeNullOrWhiteSpace();
+        job.ResultId.Should().BeNull();
+    }
+
+    [Fact]
+    public async Task Scope_Check_Pasted_Text_Is_Never_Stored_In_Job_Parameters()
+    {
+        await using var h = new Harness();
+        var id = await FrozenDocumentAsync(h);
+        const string secretText = "今天確認報告格式\n客戶希望加做行動 App 查詢報告-機密-9527\n其他閒聊";
+
+        var submitted = (await h.Interactive.SubmitScopeCheckAsync(Owner, id, new ScopeCheckRequest(secretText, null), null)).Value ?? throw new InvalidOperationException();
+        var row = await h.F.Db.AiJobs.AsNoTracking().SingleAsync(j => j.Id == submitted.Id);
+        row.ParametersJson.Should().NotContain("9527").And.NotContain("行動 App");
+
+        await h.Interactive.RunAsync(submitted.Id, default);
+        (await h.F.Jobs.GetJobAsync(Owner, submitted.Id)).Value?.Status.Should().Be(AiJobStatus.Succeeded);
+        (await h.Scope.ListAsync(Owner, id, pendingOnly: false)).Value.Should().NotBeNullOrEmpty();
+    }
+
+    [Fact]
+    public async Task Scope_Check_Job_Without_Its_In_Memory_Text_Fails_Instead_Of_Hanging()
+    {
+        await using var h = new Harness();
+        var id = await FrozenDocumentAsync(h);
+        var submitted = (await h.Interactive.SubmitScopeCheckAsync(Owner, id, new ScopeCheckRequest("客戶要行動 App", null), null)).Value ?? throw new InvalidOperationException();
+        h.F.Queue.TakePastedText(submitted.Id).Should().NotBeNull(); // 模擬服務重啟：原文已不在記憶體
+
+        await h.Interactive.RunAsync(submitted.Id, default);
+        var job = (await h.F.Jobs.GetJobAsync(Owner, submitted.Id)).Value ?? throw new InvalidOperationException();
+        job.Status.Should().Be(AiJobStatus.Failed);
+        job.Error.Should().Contain("原文");
+    }
+
+    [Fact]
+    public async Task Artifact_Job_Creates_Diagram_And_Self_Correction_Reuses_Job_Mechanism()
+    {
+        await using var h = new Harness();
+        var doc = (await h.F.Documents.CreateAsync(Owner, new CreateDocumentRequest("流程", "客戶", ProjectId, OpportunityId, null))).Value ?? throw new InvalidOperationException();
+        await h.F.Documents.AddItemAsync(Owner, doc.Id, new ItemInput(RequirementCategory.FR, MoscowPriority.Must, "申請", "申請單送審", 1, "manual"));
+
+        var submitted = (await h.Interactive.SubmitArtifactAsync(Owner, doc.Id, new GenerateArtifactRequest(ArtifactKind.Mermaid, null), null)).Value ?? throw new InvalidOperationException();
+        await h.Interactive.RunAsync(submitted.Id, default);
+        var job = (await h.F.Jobs.GetJobAsync(Owner, submitted.Id)).Value ?? throw new InvalidOperationException();
+        job.Status.Should().Be(AiJobStatus.Succeeded);
+        var artifactId = job.ResultId ?? throw new InvalidOperationException();
+        (await h.Artifacts.GetAsync(Owner, artifactId)).Value?.Content.Should().StartWith("flowchart");
+
+        var fix = (await h.Interactive.SubmitSelfCorrectAsync(Owner, artifactId, new SelfCorrectRequest("Parse error on line 2"), null)).Value ?? throw new InvalidOperationException();
+        fix.Kind.Should().Be(AiJobKind.SelfCorrect);
+        await h.Interactive.RunAsync(fix.Id, default);
+        var fixed1 = (await h.F.Jobs.GetJobAsync(Owner, fix.Id)).Value ?? throw new InvalidOperationException();
+        fixed1.Status.Should().Be(AiJobStatus.Succeeded);
+        fixed1.ResultId.Should().Be(artifactId);
+        (await h.Artifacts.GetAsync(Owner, artifactId)).Value?.SelfCorrections.Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Use_Case_Diagram_Is_Accepted_As_A_Flowchart_And_Titled()
+    {
+        await using var h = new Harness();
+        var doc = (await h.F.Documents.CreateAsync(Owner, new CreateDocumentRequest("流程", "客戶", ProjectId, OpportunityId, null))).Value ?? throw new InvalidOperationException();
+        await h.F.Documents.AddItemAsync(Owner, doc.Id, new ItemInput(RequirementCategory.FR, MoscowPriority.Must, "申請", "申請單送審", 1, "manual"));
+
+        var submitted = (await h.Interactive.SubmitArtifactAsync(Owner, doc.Id, new GenerateArtifactRequest(ArtifactKind.Mermaid, "useCaseDiagram"), null)).Value ?? throw new InvalidOperationException();
+        await h.Interactive.RunAsync(submitted.Id, default);
+        var job = (await h.F.Jobs.GetJobAsync(Owner, submitted.Id)).Value ?? throw new InvalidOperationException();
+        job.Status.Should().Be(AiJobStatus.Succeeded);
+        var artifact = (await h.Artifacts.GetAsync(Owner, job.ResultId ?? throw new InvalidOperationException())).Value ?? throw new InvalidOperationException();
+        artifact.Title.Should().StartWith("Use Case 圖");
+        artifact.Content.Should().StartWith("flowchart");
+
+        var bad = await h.Interactive.SubmitArtifactAsync(Owner, doc.Id, new GenerateArtifactRequest(ArtifactKind.Mermaid, "pieChart"), null);
+        bad.IsSuccess.Should().BeFalse();
+    }
+
+    [Fact]
+    public async Task Use_Case_Prompt_Asks_For_Actors_UseCases_And_System_Boundary()
+    {
+        await using var h = new Harness();
+        var created = (await h.F.Documents.CreateAsync(Owner, new CreateDocumentRequest("流程", "客戶", ProjectId, OpportunityId, null))).Value ?? throw new InvalidOperationException();
+        var doc = (await h.F.Documents.GetAsync(Owner, created.Id)).Value ?? throw new InvalidOperationException();
+
+        var text = SGS.Modules.REQ.Application.Ai.ReqArtifactPrompts.DiagramUser(doc, "useCaseDiagram");
+
+        text.Should().Contain("flowchart LR").And.Contain("subgraph").And.Contain("參與者");
     }
 }
 

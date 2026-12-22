@@ -101,7 +101,8 @@ public sealed record ExtractionRequest(Guid? MeetingId, Guid? FileId, string? Te
 
 public sealed record AiJobDto(
     Guid Id, Guid? RequirementDocId, AiJobKind Kind, AiJobStatus Status, string RequestedBy, DateTimeOffset RequestedAtUtc,
-    DateTimeOffset? StartedAtUtc, DateTimeOffset? CompletedAtUtc, string? Model, string? Error, string? ResultSummary);
+    DateTimeOffset? StartedAtUtc, DateTimeOffset? CompletedAtUtc, string? Model, string? Error, string? ResultSummary,
+    Guid? ResultId = null);
 
 public sealed record UploadedSourceDto(Guid FileId, string FileName, long FileSize, string Sha256);
 
@@ -147,7 +148,7 @@ public sealed record BaselineApproval(string Role, string UserId, string UserNam
 
 // ============================== 圖表與原型 ==============================
 
-/// <summary>產生產出物：Kind 為 Mermaid 或 HtmlPrototype；DiagramType 為 flowchart／sequenceDiagram／erDiagram。</summary>
+/// <summary>產生產出物：Kind 為 Mermaid 或 HtmlPrototype；DiagramType 為 flowchart／sequenceDiagram／erDiagram／useCaseDiagram（以 flowchart LR 呈現）。</summary>
 public sealed record GenerateArtifactRequest(ArtifactKind Kind, string? DiagramType);
 
 /// <summary>前端 mermaid.parse 的錯誤訊息。</summary>

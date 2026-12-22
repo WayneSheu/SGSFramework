@@ -16,7 +16,7 @@ namespace SGS.Modules.REQ.Controllers.V1;
 [Route("api/v{version:apiVersion}/req")]
 [ControllerTitle("需求圖表與原型", Icon = "fa-solid fa-diagram-project", Order = 4, Description = "AI 產生 Mermaid 圖與 HTML 原型")]
 [Produces(MediaTypeNames.Application.Json)]
-public sealed class ArtifactsController(ReqArtifactService artifacts) : ReqControllerBase
+public sealed class ArtifactsController(ReqArtifactService artifacts, ReqInteractiveJobService jobs) : ReqControllerBase
 {
     private const string Read = "REQ.DOC.READ";
     private const string Edit = "REQ.DOC.EDIT";
@@ -38,30 +38,31 @@ public sealed class ArtifactsController(ReqArtifactService artifacts) : ReqContr
     public async Task<ActionResult<ArtifactDto>> Get(Guid artifactId, CancellationToken ct = default) =>
         FromResult(await artifacts.GetAsync(await CallerAsync(ct).ConfigureAwait(false), artifactId, ct).ConfigureAwait(false));
 
-    /// <summary>以地端 LLM 產生 Mermaid 圖或 HTML 原型（同步，最長 3 分鐘）</summary>
+    /// <summary>以地端 LLM 產生 Mermaid 圖或 HTML 原型（非同步，回 202；成果以 ai-jobs/{id} 的 resultId 取得）</summary>
     [HttpPost("documents/{id:guid}/artifacts")]
     [RequestSizeLimit(16 * 1024)]
     [Function("GenerateRequirementArtifact", "產生圖表／原型", Order = 1, Description = "AI 產生 Mermaid 圖或 HTML 原型")]
     [RequiresPermission(AiRun, "執行 AI 需求萃取", ActionCategory.Operational)]
-    [ProducesResponseType(typeof(ArtifactDto), StatusCodes.Status201Created)]
+    [ProducesResponseType(typeof(AiJobDto), StatusCodes.Status202Accepted)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
-    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status422UnprocessableEntity)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status503ServiceUnavailable)]
-    public async Task<ActionResult<ArtifactDto>> Generate(Guid id, [FromBody] GenerateArtifactRequest request, CancellationToken ct = default)
-    {
-        var result = await artifacts.GenerateAsync(await CallerAsync(ct).ConfigureAwait(false), id, request, ct).ConfigureAwait(false);
-        return result.Value is { } a ? CreatedAtAction(nameof(Get), new { artifactId = a.Id, version = "1" }, a) : ProblemFrom(result.Error ?? ReqError.NotFound());
-    }
+    public async Task<ActionResult<AiJobDto>> Generate(Guid id, [FromBody] GenerateArtifactRequest request,
+        [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey, CancellationToken ct = default) =>
+        AcceptedJob(await jobs.SubmitArtifactAsync(await CallerAsync(ct).ConfigureAwait(false), id, request, idempotencyKey, ct).ConfigureAwait(false));
 
-    /// <summary>mermaid.parse 失敗時由 LLM 自我修正（上限 3 次）</summary>
+    /// <summary>mermaid.parse 失敗時由 LLM 自我修正（上限 3 次；非同步，回 202）</summary>
     [HttpPost("artifacts/{artifactId:guid}/self-correction")]
     [RequestSizeLimit(16 * 1024)]
     [RequiresPermission(AiRun, "執行 AI 需求萃取", ActionCategory.Operational)]
-    [ProducesResponseType(typeof(ArtifactDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(AiJobDto), StatusCodes.Status202Accepted)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status503ServiceUnavailable)]
-    public async Task<ActionResult<ArtifactDto>> SelfCorrect(Guid artifactId, [FromBody] SelfCorrectRequest request, CancellationToken ct = default) =>
-        FromResult(await artifacts.SelfCorrectAsync(await CallerAsync(ct).ConfigureAwait(false), artifactId, request, ct).ConfigureAwait(false));
+    public async Task<ActionResult<AiJobDto>> SelfCorrect(Guid artifactId, [FromBody] SelfCorrectRequest request,
+        [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey, CancellationToken ct = default) =>
+        AcceptedJob(await jobs.SubmitSelfCorrectAsync(await CallerAsync(ct).ConfigureAwait(false), artifactId, request, idempotencyKey, ct).ConfigureAwait(false));
 
     /// <summary>手動編修 Mermaid 原始碼</summary>
     [HttpPut("artifacts/{artifactId:guid}")]

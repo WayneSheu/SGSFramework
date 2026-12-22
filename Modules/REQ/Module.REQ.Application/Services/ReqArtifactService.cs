@@ -22,7 +22,7 @@ public sealed class ReqArtifactService(
     TimeProvider clock,
     ILogger<ReqArtifactService> logger)
 {
-    /// <summary>互動式產出的總時限（含排隊）。</summary>
+    /// <summary>單次產出的總時限（含排隊）；由背景作業執行，不受瀏覽器連線逾時限制。</summary>
     private static readonly TimeSpan GenerateTimeout = TimeSpan.FromMinutes(3);
 
     public async Task<ReqResult<IReadOnlyList<ArtifactListDto>>> ListAsync(ReqCaller caller, Guid documentId, CancellationToken ct = default)
@@ -42,14 +42,12 @@ public sealed class ReqArtifactService(
         return artifact is null ? error ?? ReqError.NotFound() : ReqResult<ArtifactDto>.Success(ToDto(artifact));
     }
 
-    public async Task<ReqResult<ArtifactDto>> GenerateAsync(ReqCaller caller, Guid documentId, GenerateArtifactRequest request, CancellationToken ct = default)
+    /// <param name="jobId">背景執行時由排程作業服務預先建立的作業 Id；省略則自建作業（同步呼叫與測試用）。</param>
+    public async Task<ReqResult<ArtifactDto>> GenerateAsync(ReqCaller caller, Guid documentId, GenerateArtifactRequest request, CancellationToken ct = default, Guid? jobId = null)
     {
         ArgumentNullException.ThrowIfNull(request);
-        if (request.Kind is not (ArtifactKind.Mermaid or ArtifactKind.HtmlPrototype))
-            return ReqError.Validation("只能產生 Mermaid 圖或 HTML 原型。");
+        if (ValidateGenerate(request) is { } invalid) return invalid;
         var diagramType = request.DiagramType ?? "flowchart";
-        if (request.Kind == ArtifactKind.Mermaid && diagramType is not ("flowchart" or "sequenceDiagram" or "erDiagram"))
-            return ReqError.Validation("圖表類型只支援 flowchart、sequenceDiagram、erDiagram。");
         if (!ai.IsEnabled) return ReqError.Unavailable("AI 服務未啟用。", "REQ.AI_DISABLED");
 
         var docResult = await documents.GetAsync(caller, documentId, ct).ConfigureAwait(false);
@@ -62,7 +60,7 @@ public sealed class ReqArtifactService(
         var (system, user) = request.Kind == ArtifactKind.Mermaid
             ? (ReqArtifactPrompts.DiagramSystem(), ReqArtifactPrompts.DiagramUser(doc, diagramType))
             : (ReqArtifactPrompts.PrototypeSystem(), ReqArtifactPrompts.PrototypeUser(doc));
-        var job = StartJob(caller, documentId, request.Kind == ArtifactKind.Mermaid ? AiJobKind.Diagram : AiJobKind.Prototype);
+        var job = await StartJobAsync(caller, documentId, request.Kind == ArtifactKind.Mermaid ? AiJobKind.Diagram : AiJobKind.Prototype, jobId, ct).ConfigureAwait(false);
 
         var reply = await CallAsync(job, system, user, ct).ConfigureAwait(false);
         if (reply.Error is { } err) return await FinishFailedAsync(job, err).ConfigureAwait(false);
@@ -70,7 +68,7 @@ public sealed class ReqArtifactService(
         string content;
         if (request.Kind == ArtifactKind.Mermaid)
         {
-            content = ArtifactRules.SanitizeMermaid(ArtifactRules.ExtractMermaid(reply.Text));
+            content = ArtifactRules.RepairMermaid(ArtifactRules.SanitizeMermaid(ArtifactRules.ExtractMermaid(reply.Text)));
             if (!ArtifactRules.LooksLikeMermaid(content))
                 return await FinishFailedAsync(job, ReqError.Unprocessable("REQ.AI_INVALID_OUTPUT", "AI 未產出有效的 Mermaid 圖，請重試或手動撰寫。")).ConfigureAwait(false);
         }
@@ -97,14 +95,26 @@ public sealed class ReqArtifactService(
         job.CompletedAtUtc = now;
         job.Model = reply.Model ?? ai.ModelName;
         job.ResultSummary = $"{artifact.Title}，{content.Length} 字元";
+        ReqAiJobService.SetResultId(job, artifact.Id);
         audit.Add(documentId, RequirementAuditAction.Artifact, caller.Name, caller.TraceId,
             detail: new { op = "generate", artifact_id = artifact.Id, kind = request.Kind.ToString(), diagram = diagramType, chars = content.Length });
         await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
         return ReqResult<ArtifactDto>.Success(ToDto(artifact));
     }
 
+    /// <summary>產生請求的格式檢查（送出作業與執行時共用，避免兩處規則漂移）。</summary>
+    public static ReqError? ValidateGenerate(GenerateArtifactRequest request)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (request.Kind is not (ArtifactKind.Mermaid or ArtifactKind.HtmlPrototype))
+            return ReqError.Validation("只能產生 Mermaid 圖或 HTML 原型。");
+        if (request.Kind == ArtifactKind.Mermaid && (request.DiagramType ?? "flowchart") is not ("flowchart" or "sequenceDiagram" or "erDiagram" or "useCaseDiagram"))
+            return ReqError.Validation("圖表類型只支援 flowchart、sequenceDiagram、erDiagram、useCaseDiagram。");
+        return null;
+    }
+
     /// <summary>前端 mermaid.parse 失敗時呼叫：把錯誤訊息交給 LLM 修正一次並存回（上限 <see cref="ArtifactRules.MaxSelfCorrections"/> 次）。</summary>
-    public async Task<ReqResult<ArtifactDto>> SelfCorrectAsync(ReqCaller caller, Guid artifactId, SelfCorrectRequest request, CancellationToken ct = default)
+    public async Task<ReqResult<ArtifactDto>> SelfCorrectAsync(ReqCaller caller, Guid artifactId, SelfCorrectRequest request, CancellationToken ct = default, Guid? jobId = null)
     {
         ArgumentNullException.ThrowIfNull(request);
         if (string.IsNullOrWhiteSpace(request.ParseError)) return ReqError.Validation("請提供 mermaid.parse 的錯誤訊息。");
@@ -115,11 +125,11 @@ public sealed class ReqArtifactService(
         if (artifact.SelfCorrections >= ArtifactRules.MaxSelfCorrections)
             return ReqError.Conflict("REQ.SELF_CORRECT_LIMIT", $"已自我修正 {ArtifactRules.MaxSelfCorrections} 次，請改為手動編修。");
 
-        var job = StartJob(caller, doc.Id, AiJobKind.SelfCorrect);
+        var job = await StartJobAsync(caller, doc.Id, AiJobKind.SelfCorrect, jobId, ct).ConfigureAwait(false);
         var reply = await CallAsync(job, ReqArtifactPrompts.DiagramSystem(), ReqArtifactPrompts.MermaidSelfCorrect(artifact.Content, request.ParseError.Trim()), ct).ConfigureAwait(false);
         if (reply.Error is { } err) return await FinishFailedAsync(job, err).ConfigureAwait(false);
 
-        var content = ArtifactRules.SanitizeMermaid(ArtifactRules.ExtractMermaid(reply.Text));
+        var content = ArtifactRules.RepairMermaid(ArtifactRules.SanitizeMermaid(ArtifactRules.ExtractMermaid(reply.Text)));
         if (!ArtifactRules.LooksLikeMermaid(content))
             return await FinishFailedAsync(job, ReqError.Unprocessable("REQ.AI_INVALID_OUTPUT", "AI 修正後仍不是有效的 Mermaid 圖，請手動編修。")).ConfigureAwait(false);
 
@@ -132,6 +142,7 @@ public sealed class ReqArtifactService(
         job.CompletedAtUtc = now;
         job.Model = reply.Model ?? ai.ModelName;
         job.ResultSummary = $"第 {artifact.SelfCorrections} 次自我修正";
+        ReqAiJobService.SetResultId(job, artifact.Id);
         audit.Add(doc.Id, RequirementAuditAction.Artifact, caller.Name, caller.TraceId,
             detail: new { op = "self_correct", artifact_id = artifact.Id, attempt = artifact.SelfCorrections });
         await db.SaveChangesAsync(CancellationToken.None).ConfigureAwait(false);
@@ -184,8 +195,13 @@ public sealed class ReqArtifactService(
         return (artifact, doc, null);
     }
 
-    private RequirementAiJob StartJob(ReqCaller caller, Guid documentId, AiJobKind kind)
+    private async Task<RequirementAiJob> StartJobAsync(ReqCaller caller, Guid documentId, AiJobKind kind, Guid? existingJobId, CancellationToken ct)
     {
+        if (existingJobId is { } id)
+        {
+            // 背景執行：作業已由排程服務建立並標為 Running，沿用同一筆（同一個 DbContext 範圍內已追蹤）
+            return await db.AiJobs.FirstAsync(j => j.Id == id, ct).ConfigureAwait(false);
+        }
         var now = clock.GetUtcNow();
         var job = new RequirementAiJob
         {
@@ -246,6 +262,7 @@ public sealed class ReqArtifactService(
     {
         "sequenceDiagram" => "循序圖",
         "erDiagram" => "資料實體圖",
+        "useCaseDiagram" => "Use Case 圖",
         _ => "業務流程圖"
     };
 
