@@ -147,19 +147,13 @@ public class GetUserMenuTreeQueryHandler : IRequestHandler<GetUserMenuTreeQuery,
             // 4. 權限比對：標記使用者直接具備存取權限之節點
             var authorizedItemIds = new HashSet<Guid>();
 
-            foreach (var kvp in menuDtoDict)
+            // 未設定 PermissionKey 的頁面由 MenuAccessPolicy 推導所需權限，無法推導時僅管理員可見
+            var accessPolicy = await MenuAccessPolicy.LoadAsync(_dbContext, allMenuItems, cancellationToken).ConfigureAwait(false);
+            foreach (var item in allMenuItems)
             {
-                Guid id = kvp.Key;
-                MenuItemDto item = kvp.Value;
-
-                // 管理員、未設定 PermissionKey 之公開選單、或持有對應 PermissionKey 者授權通過
-                bool isAuthorized = isAdmin
-                    || string.IsNullOrWhiteSpace(item.PermissionKey)
-                    || userPermissions.Contains(item.PermissionKey);
-
-                if (isAuthorized)
+                if (accessPolicy.CanView(item, userPermissions, isAdmin))
                 {
-                    authorizedItemIds.Add(id);
+                    authorizedItemIds.Add(item.Id);
                 }
             }
 
@@ -186,9 +180,8 @@ public class GetUserMenuTreeQueryHandler : IRequestHandler<GetUserMenuTreeQuery,
                     bool isNodeDirectlyAuthorized = authorizedItemIds.Contains(node.Id);
 
                     // 保留條件：本身具備權限，或其下包含任一合法存取之子節點
-                    // 標題 / 區段 / 群組僅為容器：必須至少有一個可見的頁面才顯示（未設權限的容器本身會被視為公開，不能單獨保留）
-                    bool isContainer = node.Type is MenuType.Section or MenuType.Group or MenuType.Label;
-                    if (hasAuthorizedChild || (isNodeDirectlyAuthorized && !isContainer))
+                    // 標題 / 區段 / 群組僅為容器：MenuAccessPolicy 不會直接授權，必須至少有一個可見的頁面才顯示
+                    if (hasAuthorizedChild || isNodeDirectlyAuthorized)
                     {
                         node.Children = node.Children.OrderBy(c => c.Order).ToList();
                         resultList.Add(node);

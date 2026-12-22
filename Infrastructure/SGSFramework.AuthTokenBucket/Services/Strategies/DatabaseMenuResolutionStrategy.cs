@@ -73,15 +73,12 @@ public class DatabaseMenuResolutionStrategy : IMenuResolutionStrategy
                 });
 
             var authorizedItemIds = new HashSet<Guid>();
-            foreach (var (id, item) in menuDtoDict)
+            var accessPolicy = await MenuAccessPolicy.LoadAsync(_dbContext, allMenuItems, cancellationToken).ConfigureAwait(false);
+            foreach (var item in allMenuItems)
             {
-                bool isAuthorized = isAdmin
-                    || string.IsNullOrWhiteSpace(item.PermissionKey)
-                    || userPermSet.Contains(item.PermissionKey);
-
-                if (isAuthorized)
+                if (accessPolicy.CanView(item, userPermSet, isAdmin))
                 {
-                    authorizedItemIds.Add(id);
+                    authorizedItemIds.Add(item.Id);
                 }
             }
 
@@ -102,9 +99,8 @@ public class DatabaseMenuResolutionStrategy : IMenuResolutionStrategy
                     bool hasAuthorizedChild = node.Children.Count > 0;
                     bool isNodeDirectlyAuthorized = authorizedItemIds.Contains(node.Id);
 
-                    // 區段 / 群組僅為容器：必須至少有一個可見的頁面才顯示（未設權限的容器本身會被視為公開，不能單獨保留）
-                    bool isContainer = node.Type is MenuType.Section or MenuType.Group;
-                    if (hasAuthorizedChild || (isNodeDirectlyAuthorized && !isContainer))
+                    // 標題 / 區段 / 群組僅為容器：MenuAccessPolicy 不會直接授權，必須至少有一個可見的頁面才顯示
+                    if (hasAuthorizedChild || isNodeDirectlyAuthorized)
                     {
                         node.Children = node.Children.OrderBy(c => c.Order).ToList();
                         resultList.Add(node);
