@@ -519,10 +519,11 @@ public class UserRuntimeScopeService(
             Path = "/GLOBAL",
             HierarchyLevel = 0,
             IsPrimary = true,
-            ParentLabId = null,
-            ParentTenantLabId = null,
-            ParentLabCode = null,
-            ParentLabName = null
+            // 上層填自己：登入回應依上層分組，前端以上層識別碼選取群組
+            ParentLabId = 0,
+            ParentTenantLabId = Guid.Empty,
+            ParentLabCode = "GLOBAL",
+            ParentLabName = "全域管理員預設實驗室"
         };
     }
 

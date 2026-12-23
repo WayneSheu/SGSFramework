@@ -63,6 +63,27 @@ public static class FunctionStatusRules
     public static IReadOnlyCollection<string> GetRemovedModuleNames() =>
         RemovedModules.Keys.Where(n => !IsProtectedModule(n)).ToList();
 
+    // 已上傳但尚未重新啟動的模組：中繼資料與選單已建立，Controller 尚未掛載。僅存於記憶體，重新啟動後自然清除。
+    private static readonly ConcurrentDictionary<string, byte> PendingRestartModules = new(StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>設定模組是否須重新啟動才能使用（導覽選單先不顯示，維護畫面照常列出）</summary>
+    public static void SetModulePendingRestart(string moduleName, bool pending)
+    {
+        if (string.IsNullOrWhiteSpace(moduleName)) return;
+        if (pending) PendingRestartModules[moduleName] = 0;
+        else PendingRestartModules.TryRemove(moduleName, out _);
+    }
+
+    /// <summary>模組是否已上傳但須重新啟動才能使用</summary>
+    public static bool IsModulePendingRestart(string moduleName) => PendingRestartModules.ContainsKey(moduleName);
+
+    /// <summary>取得導覽選單不可顯示的模組名稱：已卸載，或須重新啟動才能使用（不含核心模組）</summary>
+    public static IReadOnlyCollection<string> GetUnavailableModuleNames() =>
+        GetRemovedModuleNames()
+            .Concat(PendingRestartModules.Keys.Where(n => !IsProtectedModule(n)))
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
     public static bool IsProtectedModule(string moduleName) =>
         string.Equals(moduleName, ProtectedModuleName, StringComparison.OrdinalIgnoreCase);
 

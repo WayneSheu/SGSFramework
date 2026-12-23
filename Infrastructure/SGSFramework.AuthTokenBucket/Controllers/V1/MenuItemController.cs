@@ -92,10 +92,10 @@ public class MenuItemController : ApiControllerBase
     /// 取得完整選單樹結構 (後台選單管理維護用)
     /// </summary>
     [HttpGet("tree")]
-    [Function("GetFullMenuTree", "系統選單樹", Icon = "fa-solid fa-tree", Order = 2, Description = "取得包含未啟用/隱藏節點之完整選單階層樹", IsMenu = true, Path = "/system/menu-management")]
+    [Function("GetFullMenuTree", "選單管理", Icon = "fa-solid fa-tree", Order = 2, Description = "取得包含未啟用/隱藏節點之完整選單階層樹", IsMenu = true, Path = "/system/menu-management")]
     [RequiresPermission("SYSTEM.MENU.READ")]
 
-    [EndpointSummary("系統選單樹")]
+    [EndpointSummary("選單管理")]
     [EndpointDescription("取得包含未啟用/隱藏節點之完整選單階層樹。")]
     [ProducesResponseType(typeof(Result<List<MenuItemDto>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetFullMenuTree(CancellationToken cancellationToken)
@@ -215,7 +215,8 @@ public class MenuItemController : ApiControllerBase
                 request.ModuleName,
                 request.PermissionKey,
                 request.IsActive,
-                request.IsVisible);
+                request.IsVisible,
+                request.BlazorPath);
 
             var result = await _mediator.Send(command, cancellationToken);
             return HandleResult(result);
@@ -272,7 +273,7 @@ public class MenuItemController : ApiControllerBase
     [RequiresPermission("SYSTEM.MENU.DELETE", "刪除選單節點")]
 
     [EndpointSummary("刪除選單節點")]
-    [EndpointDescription("刪除選單節點 (若包含子節點則拒絕刪除)。")]
+    [EndpointDescription("刪除選單節點 (若包含子節點則拒絕刪除)。由功能產生的頁面會一併移出選單，同步、重啟或重建選單皆不會補回；可於系統功能管理重新開啟「作為選單頁面」。")]
     [ProducesResponseType(typeof(Result<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> DeleteMenuItem([FromRoute] Guid id, CancellationToken cancellationToken)
@@ -321,13 +322,13 @@ public class MenuItemController : ApiControllerBase
     }
 
     /// <summary>
-    /// 【破壞性】清空重建選單：備份後刪除全部選單節點，並依 Attribute 重新種子 (領域類別 → 模組 → 區塊 → 頁面)
+    /// 重建選單：備份後依 Attribute 重新種子 (領域類別 → 模組 → 區塊 → 頁面)，並還原管理者的自訂內容
     /// </summary>
     [HttpPost("rebuild")]
-    [Function("RebuildMenu", "重建選單", Icon = "fa-solid fa-arrows-rotate", Order = 9, Description = "【破壞性】備份後清空全部選單節點，並依 Attribute 重新建立選單；管理者的選單調整會消失。")]
+    [Function("RebuildMenu", "重建選單", Icon = "fa-solid fa-arrows-rotate", Order = 9, Description = "備份後依 Attribute 重新建立選單，並還原管理者的自訂欄位與手動新增的節點；未自訂的節點會恢復預設值。")]
     [RequiresPermission("SYSTEM.MENU.REBUILD", "重建選單")]
     [EndpointSummary("重建選單")]
-    [EndpointDescription("備份現有選單 (JSON) 後清空全部選單節點，並依 [Module] Domain、[ControllerTitle]、[Function] 重新種子。必須帶 confirm=true。")]
+    [EndpointDescription("備份現有選單 (JSON) 後依 [Module] Domain、[ControllerTitle]、[Function] 重新種子，並還原自訂欄位、手動新增的節點與 Vue 路由。必須帶 confirm=true。")]
     [ProducesResponseType(typeof(Result<string>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> RebuildMenu([FromQuery] bool confirm = false, CancellationToken cancellationToken = default)
@@ -338,7 +339,7 @@ public class MenuItemController : ApiControllerBase
             {
                 Status = StatusCodes.Status400BadRequest,
                 Title = "需要確認",
-                Detail = "此操作會刪除全部選單節點並重新建立（管理者在選單維護的調整會消失，現有選單會先備份成 JSON）。請加上 confirm=true 後再送出。",
+                Detail = "此操作會重新建立全部選單節點（管理者的自訂內容會還原，未自訂的節點恢復預設值；現有選單會先備份成 JSON）。請加上 confirm=true 後再送出。",
                 Instance = HttpContext.Request.Path
             });
         }

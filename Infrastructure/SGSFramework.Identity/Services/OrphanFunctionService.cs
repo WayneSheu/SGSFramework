@@ -31,6 +31,9 @@ namespace SGSFramework.Identity.Services
         private const string IndexActionName = "INDEX";
         private const string PurgeReason = "孤兒功能清除：程式碼已不存在，經管理者確認刪除中繼資料";
 
+        private const string MenuContainerPurgeReason = "孤兒功能清除：模組已卸載，一併刪除空的選單容器";
+        private const string MenuContainerAction = "MenuItem";
+
         // 與 DynamicControllerRepository<ControllerMetadata> 的快取鍵一致
         private const string RegistryCacheKey = "DynamicRegistry_ControllerMetadata";
 
@@ -133,6 +136,20 @@ namespace SGSFramework.Identity.Services
                 return new OrphanPurgeResultDto { SkippedIds = skipped };
             }
 
+            // 已卸載模組的區塊 / 群組在頁面清除後只剩空殼，一併刪除；重新安裝時由選單種子重新建立
+            var installedModules = await _moduleStatusReader.GetInstalledModuleNamesAsync(cancellationToken).ConfigureAwait(false);
+            var purgedModules = toDelete
+                .Select(o => o.ModuleName)
+                .Where(m => MenuTreeFilter.IsUninstalledPlugin(m, installedModules))
+                .ToHashSet(StringComparer.OrdinalIgnoreCase);
+            List<MenuItem> containers = [];
+            if (purgedModules.Count > 0)
+            {
+                var allNodes = await _dbContext.Set<MenuItem>().ToListAsync(cancellationToken).ConfigureAwait(false);
+                containers = MenuTreeFilter.FindEmptiedContainers(allNodes, nodesToDelete.Select(n => n.Id).ToHashSet(), purgedModules);
+                nodesToDelete.AddRange(containers);
+            }
+
             var now = _timeProvider.GetUtcNow();
             _ = Guid.TryParse(_currentUserService.UserId, out var actorId);
             Guid? actor = actorId == Guid.Empty ? null : actorId;
@@ -148,6 +165,24 @@ namespace SGSFramework.Identity.Services
                     PermissionKey = item.PermissionKey,
                     IsActive = false,
                     Reason = PurgeReason,
+                    ActorUserId = actor,
+                    ActorName = _currentUserService.UserName,
+                    ClientIp = clientIp,
+                    CreatedAt = now
+                });
+            }
+
+            foreach (var container in containers)
+            {
+                _dbContext.Set<FunctionStatusLog>().Add(new FunctionStatusLog
+                {
+                    ControllerMetadataId = container.Id,
+                    ControllerName = container.Key,
+                    ActionName = MenuContainerAction,
+                    DisplayName = container.DisplayName,
+                    PermissionKey = string.Empty,
+                    IsActive = false,
+                    Reason = MenuContainerPurgeReason,
                     ActorUserId = actor,
                     ActorName = _currentUserService.UserName,
                     ClientIp = clientIp,
@@ -255,7 +290,8 @@ namespace SGSFramework.Identity.Services
 
             return candidates
                 .Where(m => !FunctionStatusRules.IsProtectedModule(m.ModuleName))
-                .Where(m => !inactiveModules.Contains(m.ModuleName))
+                // GetInactiveModuleNamesAsync 將已卸載的模組一併視同停用，故須先排除，否則要等重新啟動後才能清除
+                .Where(m => IsRemovedModule(m) || !inactiveModules.Contains(m.ModuleName))
                 .Where(m => !FunctionStatusRules.IsProtected(m.ControllerName))
                 .Where(m => IsRemovedModule(m)
                     || (string.Equals(m.ActionName, IndexActionName, StringComparison.OrdinalIgnoreCase)

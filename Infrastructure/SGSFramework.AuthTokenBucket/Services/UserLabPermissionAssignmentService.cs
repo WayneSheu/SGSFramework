@@ -56,14 +56,17 @@ namespace SGSFramework.AuthTokenBucket.Services
             // 鍵可為：功能群組前綴（例如 ORG.MELABORATORYREPORT，與執行期解析 ResolvePermissionKey / 使用者直接權限同格式）、
             // 或相容舊格式的 Controller / 模組名稱。
             string featurePrefix = normalizedKey + ".";
-            bool isValidControllerKey = await _dbContext.Set<PermissionMetadata>()
-                .AnyAsync(p => p.ControllerName.ToUpper() == normalizedKey
-                               || p.ModuleName.ToUpper() == normalizedKey
-                               || p.PermissionKey.ToUpper() == normalizedKey
-                               || p.PermissionKey.ToUpper().StartsWith(featurePrefix), cancellationToken)
+            var owningModules = await _dbContext.Set<PermissionMetadata>()
+                .Where(p => p.ControllerName.ToUpper() == normalizedKey
+                            || p.ModuleName.ToUpper() == normalizedKey
+                            || p.PermissionKey.ToUpper() == normalizedKey
+                            || p.PermissionKey.ToUpper().StartsWith(featurePrefix))
+                .Select(p => p.ModuleName)
+                .Distinct()
+                .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);
 
-            if (!isValidControllerKey)
+            if (owningModules.Count == 0)
             {
                 _logger.LogWarning("指派實驗室權限失敗：無效的 Controller 或模組鍵 [{ControllerKey}]。", normalizedKey);
                 throw new ArgumentException($"無效的控制器或模組鍵 [{controllerOrModuleKey}]，該控制器不存在於系統權限元數據中。");
@@ -98,6 +101,18 @@ namespace SGSFramework.AuthTokenBucket.Services
             var existingPermission = await _dbContext.Set<UserLabPermission>()
                 .FirstOrDefaultAsync(x => x.UserId == userId && x.LabId == labId && x.ControllerOrModuleKey == normalizedKey, cancellationToken)
                 .ConfigureAwait(false);
+
+            // 未安裝（已卸載）模組的權限不會出現在指派畫面，用戶端會把看不到的既有記錄當成「已取消」送出 0：
+            // 一律保留原授權，模組重新部署後才能延續
+            if (existingPermission is not null)
+            {
+                var installedModules = await _moduleStatusReader.GetInstalledModuleNamesAsync(cancellationToken).ConfigureAwait(false);
+                if (!owningModules.Any(installedModules.Contains))
+                {
+                    _logger.LogInformation("保留使用者 [{UserId}] 在實驗室 [{LabId}] 未安裝模組 [{Module}] 的既有授權，不套用本次異動。", userId, labId, normalizedKey);
+                    return;
+                }
+            }
 
             // 停用權限不可新增指派 (既有綁定保留)：僅檢查本次新增的位元
             long addedBits = filteredBitmask & ~(existingPermission?.Bitmask ?? 0L);

@@ -20,6 +20,6 @@ MODDESC
    - 命令列：`dotnet ef migrations add MODCODEDB_Initial --project Modules/MODCODE/Module.MODCODE.Infrastructure --configuration Release`
 3a. 範例附件 API（分頁列表 / 上傳 / 下載）需要檔案管理（FMS）：把 `fms-category-fragment.json` 的分類加入 Host `appsettings.json` 的 `FileManagement:Categories`（分類代碼需與 `UploadSampleAttachmentCommandHandler.FileCategory` 一致）。FMS 未安裝時上傳 / 下載回 503。
 4. 新增 `docs/sql/<日期>_grant_modlower_schema.sql`（授予執行期帳號 DML 權限）。
-5. 建置 Module 專案，輸出會自動複製至 `Host/PhysLIMS.API/bin/<Configuration>/net10.0/plugins/`。
+5. 建置 Module 專案，輸出會自動複製至 `Host/PhysLIMS.API/bin/<Configuration>/net10.0/plugins/`。已於模組管理卸載的模組會略過複製，要重新安裝請加上 `-p:ReinstallModules=true`。
 6. 第三方套件不得放入 plugins（簽章驗證會隔離），改由 Host 主程式目錄提供。
 7. 權限代碼 `MODCODE.*` 需於角色治理中授權；時間一律使用 `TimeProvider`，不得使用 `DateTime.Now`。

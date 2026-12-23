@@ -622,6 +622,11 @@ namespace PhysLIMS.API.Migrations
                         .HasColumnType("uniqueidentifier")
                         .HasComment("識別主鍵");
 
+                    b.Property<string>("BlazorRoute")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .HasComment("Blazor 前端路由路徑 (選填，未設定時沿用 Route)");
+
                     b.Property<string>("Component")
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)")

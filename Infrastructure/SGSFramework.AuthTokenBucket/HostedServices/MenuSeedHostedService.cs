@@ -1,7 +1,9 @@
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
 using SGSFramework.AuthTokenBucket.Abstractions;
+using SGSFramework.AuthTokenBucket.Configurations;
 using System;
 using System.Threading;
 using System.Threading.Tasks;
@@ -18,15 +20,23 @@ namespace SGSFramework.AuthTokenBucket.HostedServices
     {
         private readonly IServiceProvider _serviceProvider;
         private readonly ILogger<MenuSeedHostedService> _logger;
+        private readonly IOptions<SeedMenuOptions> _options;
 
-        public MenuSeedHostedService(IServiceProvider serviceProvider, ILogger<MenuSeedHostedService> logger)
+        public MenuSeedHostedService(IServiceProvider serviceProvider, ILogger<MenuSeedHostedService> logger, IOptions<SeedMenuOptions> options)
         {
             _serviceProvider = serviceProvider ?? throw new ArgumentNullException(nameof(serviceProvider));
             _logger = logger ?? throw new ArgumentNullException(nameof(logger));
+            _options = options ?? throw new ArgumentNullException(nameof(options));
         }
 
         public async Task StartedAsync(CancellationToken cancellationToken)
         {
+            if (!_options.Value.Enabled)
+            {
+                _logger.LogWarning(">>> [System Startup] SeedMenu:Enabled = false，略過選單種子同步；新增的功能不會自動出現在選單，請於選單管理頁手動同步。");
+                return;
+            }
+
             _logger.LogInformation(">>> [System Startup] 開始同步動態選單種子...");
 
             try

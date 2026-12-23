@@ -33,7 +33,7 @@ public sealed class ReportController(IReportService reportService) : ControllerB
 
     /// <summary>查詢目前實驗室可見的報告</summary>
     [HttpGet]
-    [Function("GetReports", "報告列表", Icon = "fa-solid fa-eye", Order = 1,IsMenu = true,Description = "查詢目前實驗室中您有權瀏覽的檢驗報告")]
+    [Function("GetReports", "檢驗報告管理", Icon = "fa-solid fa-eye", Order = 1,IsMenu = true,Description = "查詢目前實驗室中您有權瀏覽的檢驗報告")]
     [RequiresPermission("RPT.REPORT.READ", "報告列表")]
     [ProducesResponseType(typeof(IReadOnlyList<ReportListItemDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> List([FromQuery] ReportListBox box, [FromQuery] ReportLifecycleStatus? status,

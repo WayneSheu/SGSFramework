@@ -73,6 +73,7 @@ public class ModuleManagementApplicationService : IModuleManagementApplicationSe
                 Version = m.Version,
                 AssemblyPath = m.AssemblyPath,
                 IsActive = m.IsActive,
+                IsRestartPending = FunctionStatusRules.IsModulePendingRestart(m.ModuleName),
                 LastLoadedAt = m.LastLoadedAt,
                 Checksum = m.Checksum,
                 Domain = m.Domain,
@@ -223,7 +224,9 @@ public class ModuleManagementApplicationService : IModuleManagementApplicationSe
 
             // 重新上傳即視為恢復：解除「已卸載」標記（註冊時亦會解除），清除攔截快取並通知線上使用者重載選單
             FunctionStatusRules.UnmarkModuleRemoved(detectedModuleName);
+            await ModuleDeploymentFinalizer.CompleteAsync(_serviceProvider, detectedModuleName, _logger, cancellationToken).ConfigureAwait(false);
             _cache.Remove(FunctionStatusRules.DisabledFunctionsCacheKey);
+            _cache.Remove(FunctionStatusRules.PermissionTreeCacheKey);
             await _permissionChangeNotifier.BroadcastAsync("module-status-changed", cancellationToken).ConfigureAwait(false);
 
             // 外掛的 DI 註冊與資料庫遷移（含獨立資料庫建置）只在啟動時執行：排定重新啟動，新模組才會實際生效
@@ -294,6 +297,17 @@ public class ModuleManagementApplicationService : IModuleManagementApplicationSe
         {
             _logger.LogWarning("模組 [{ModuleName}] 的檔案名稱無效，略過自 plugins 移除檔案。", moduleName);
             return;
+        }
+
+        // 留下標記，讓後續建置不再把此模組複製回 plugins；寫入失敗只影響開發建置，不阻擋卸載
+        try
+        {
+            Directory.CreateDirectory(pluginsDirectory);
+            ModuleUninstallMarker.Mark(pluginsDirectory, baseName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "無法寫入模組 [{ModuleName}] 的已卸載標記，重新建置後此模組可能被複製回 plugins。", moduleName);
         }
 
         var mainPath = Path.GetFullPath(Path.Combine(pluginsDirectory, baseName + ".dll"));
@@ -386,7 +400,8 @@ public class ModuleManagementApplicationService : IModuleManagementApplicationSe
     }
 
     /// <summary>
-    /// 延遲後停止應用程式（讓上傳回應先送達）。IIS 會重新啟動應用程式，啟動時載入新模組並執行其資料庫遷移。
+    /// 延遲後停止應用程式（讓上傳回應先送達）。IIS 會重新啟動應用程式，本機開發則由 API 自行啟動新的程序（SelfRelaunch）；
+    /// 啟動時載入新模組並執行其資料庫遷移。
     /// </summary>
     private void ScheduleRestart(string moduleName, string reason, TimeSpan delay)
     {
@@ -396,6 +411,7 @@ public class ModuleManagementApplicationService : IModuleManagementApplicationSe
             try
             {
                 await Task.Delay(delay, _lifetime.ApplicationStopping).ConfigureAwait(false);
+                if (_options.Value.SelfRelaunch) ApplicationSelfRelaunch.Request();
                 _lifetime.StopApplication();
             }
             catch (OperationCanceledException)
@@ -497,6 +513,7 @@ public class ModuleManagementApplicationService : IModuleManagementApplicationSe
         // 卸載後選單與 API 必須立即停用：直接編譯進主程式的模組（如 ORG）控制器不會隨之消失，
         // 故以記憶體標記讓 FunctionStatusAuthorizationFilter / 選單視同停用，並通知線上使用者重載選單。
         FunctionStatusRules.MarkModuleRemoved(moduleName);
+        FunctionStatusRules.SetModulePendingRestart(moduleName, false);
         _cache.Remove(FunctionStatusRules.DisabledFunctionsCacheKey);
         await _permissionChangeNotifier.BroadcastAsync("module-status-changed", cancellationToken).ConfigureAwait(false);
         _logger.LogWarning("模組 [{ModuleName}] 已卸載：模組資料列已移除、檔案已自 plugins 移除，其選單與功能資料列已軟停用，API 立即攔截（重新部署後恢復）。", moduleName);

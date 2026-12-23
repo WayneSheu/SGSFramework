@@ -21,6 +21,9 @@ namespace SGSFramework.Identity.Services
         {
             ["database:autoMigrate"] = "啟動時自動執行資料庫初始化腳本與 EF Core 遷移。僅限開發或內網環境，正式環境建議改用手動遷移。",
 
+            ["seed-menu:enabled"] = "啟動時是否自動同步選單種子。關閉後仍可於選單管理手動同步或重建；全新資料庫的選單會是空的。",
+            ["seed-menu:flattenSinglePageGroups"] = "群組只有一頁或與模組同名時，是否省略群組層級。改為否之後，已省略的群組需重建選單才會恢復。",
+
             ["database-settings:connectionString"] = "主資料庫連線字串（機密，已遮蔽），由環境變數或 claudesettings.json 注入。",
             ["database-settings:enableSensitiveDataLogging"] = "是否在日誌中記錄 SQL 參數實際值；利於除錯，但正式環境應關閉以免洩漏敏感資料。",
             ["database-settings:commandTimeout"] = "單一資料庫指令逾時秒數。",

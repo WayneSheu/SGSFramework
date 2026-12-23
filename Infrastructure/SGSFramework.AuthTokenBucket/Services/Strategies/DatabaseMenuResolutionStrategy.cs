@@ -47,6 +47,10 @@ public class DatabaseMenuResolutionStrategy : IMenuResolutionStrategy
                 .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);
 
+            // 與側邊選單一致：已卸載，或已上傳但須重新啟動才能使用的模組不顯示
+            var unavailable = FunctionStatusRules.GetUnavailableModuleNames();
+            allMenuItems.RemoveAll(m => unavailable.Contains(m.ModuleName, StringComparer.OrdinalIgnoreCase));
+
             if (allMenuItems.Count == 0)
             {
                 return [];
@@ -61,6 +65,7 @@ public class DatabaseMenuResolutionStrategy : IMenuResolutionStrategy
                     Key = m.Key,
                     Title = m.DisplayName,
                     Path = m.Route,
+                    BlazorPath = m.BlazorRoute,
                     Component = m.Component,
                     Icon = m.Icon ?? string.Empty,
                     Order = m.DisplayOrder,

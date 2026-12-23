@@ -34,7 +34,7 @@ public class AuditLogManagementController : ControllerBase
 
     /// <summary>分頁條件查詢資料日誌</summary>
     [HttpPost("search")]
-    [Function("QueryAuditLogs", "查詢資料日誌", Icon = "fa-solid fa-clock-rotate-left", Order = 1, Description = "檢索 core.AuditLogs 資料異動稽核紀錄", IsMenu = true, Path = "/sgsframework.system/auditlog")]
+    [Function("QueryAuditLogs", "資料日誌管理", Icon = "fa-solid fa-clock-rotate-left", Order = 1, Description = "檢索 core.AuditLogs 資料異動稽核紀錄", IsMenu = true, Path = "/sgsframework.system/auditlog")]
     [RequiresPermission("LOG.AUDITLOG.READ")]
     [ProducesResponseType(typeof(PagedResult<AuditLogListItemDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]

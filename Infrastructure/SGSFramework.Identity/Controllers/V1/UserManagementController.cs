@@ -60,9 +60,9 @@ public sealed class UserManagementController(
     /// </summary>
     [HttpGet]
     [Obsolete("此說明會顯示在編譯警告中：本介面已過時，請改呼叫分頁版的 GetPagedUsers()。")]
-    [Function("GetUsers", "查詢使用者列表", Icon = "fa-solid fa-users", Order = 9, Description = "取得系統所有有效使用者清單，包含帳號、Email、驗證狀態與所屬角色等資訊", IsMenu = true)]
+    [Function("GetUsers", "使用者管理", Icon = "fa-solid fa-users", Order = 9, Description = "取得系統所有有效使用者清單，包含帳號、Email、驗證狀態與所屬角色等資訊", IsMenu = true)]
     [RequiresPermission("SYSTEM.USERMANAGEMENT.READ")]
-    [EndpointSummary("查詢使用者列表")]
+    [EndpointSummary("使用者管理")]
     [EndpointDescription("取得系統所有有效使用者清單，包含帳號、Email、驗證狀態與所屬角色等資訊")]
     [ProducesResponseType(typeof(Result<List<UserDto>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
@@ -127,7 +127,7 @@ public sealed class UserManagementController(
     /// 分頁條件查詢使用者列表 (採用 POST 請求與 Request Body 傳遞複雜查詢與排序參數)
     /// </summary>
     [HttpPost("search")]
-    [Function("GetPagedUsers", "分頁查詢使用者", Icon = "fa-solid fa-users", Order = 1, Description = "分頁取得系統使用者清單，支援關鍵字搜尋、條件過濾與進階排序", IsMenu = true)]
+    [Function("GetPagedUsers", "分頁查詢使用者", Icon = "fa-solid fa-users", Order = 1, Description = "分頁取得系統使用者清單，支援關鍵字搜尋、條件過濾與進階排序")]
     [RequiresPermission("SYSTEM.USERMANAGEMENT.READ")]
     [EndpointSummary("分頁查詢使用者")]
     [EndpointDescription("分頁取得系統使用者清單，支援關鍵字搜尋、條件過濾與進階排序。")]

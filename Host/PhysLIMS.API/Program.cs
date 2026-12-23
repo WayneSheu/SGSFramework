@@ -318,4 +318,6 @@ catch (Exception ex)
 finally
 {
     Log.CloseAndFlush();
+    // 部署模組後的自動重新啟動（僅 ModularSettings:SelfRelaunch = true 的本機開發環境；此時連接埠已釋放）
+    SGSFramework.ModulePlugin.Systems.Module.Loaders.ApplicationSelfRelaunch.StartIfRequested();
 }

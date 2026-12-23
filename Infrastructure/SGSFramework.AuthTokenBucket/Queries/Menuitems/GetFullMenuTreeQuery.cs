@@ -16,7 +16,7 @@ using System.Threading;
 using System.Threading.Tasks;
 
 /// <summary>
-/// 取得完整選單管理樹 (包含已停用與隱藏節點，供後台選單管理維護使用) 之 Query
+/// 取得完整選單管理樹 (包含已停用與隱藏節點，不含未安裝模組的殘留節點，供後台選單管理維護使用) 之 Query
 /// </summary>
 public record GetFullMenuTreeQuery() : IRequest<Result<List<MenuItemDto>>>;
 
@@ -81,6 +81,7 @@ public class GetFullMenuTreeQueryHandler : IRequestHandler<GetFullMenuTreeQuery,
                     Key = m.Key,
                     Title = m.DisplayName,
                     Path = m.Route,
+                    BlazorPath = m.BlazorRoute,
                     Component = m.Component,
                     Icon = m.Icon ?? string.Empty,
                     Order = m.DisplayOrder,
@@ -124,9 +125,11 @@ public class GetFullMenuTreeQueryHandler : IRequestHandler<GetFullMenuTreeQuery,
                 return sortedList;
             }
 
-            var finalFullTree = SortTreeRecursively(rootNodes);
+            // 5. 未安裝（含已卸載）模組殘留的節點不列出；已停用的模組仍列出
+            var installedModules = await _moduleStatusReader.GetInstalledModuleNamesAsync(cancellationToken).ConfigureAwait(false);
+            var finalFullTree = SortTreeRecursively(MenuTreeFilter.KeepInstalled(rootNodes, installedModules));
 
-            _logger.LogInformation("成功產生完整選單管理樹，總計包含 {TotalCount} 個節點，頂層容器共 {RootCount} 個。",
+            _logger.LogInformation("成功產生完整選單管理樹，資料庫共 {TotalCount} 個節點，頂層容器共 {RootCount} 個。",
                 allMenuItems.Count, finalFullTree.Count);
 
             return Result.Success(finalFullTree);

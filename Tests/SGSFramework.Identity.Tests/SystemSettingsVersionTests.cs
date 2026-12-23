@@ -395,6 +395,20 @@ public sealed class SystemSettingsVersionTests
     }
 
     [Fact]
+    public async Task SeedMenuCategory_ExposesBothSwitches_WithDescriptions()
+    {
+        var category = new OptionsSettingCategory<SGSFramework.AuthTokenBucket.Configurations.SeedMenuOptions>(
+            new TestOptionsMonitor<SGSFramework.AuthTokenBucket.Configurations.SeedMenuOptions>(new() { Enabled = false }),
+            "seed-menu", "選單種子", null, SGSFramework.AuthTokenBucket.Configurations.SeedMenuOptions.SectionName);
+
+        var effective = (await category.GetEffectiveAsync())!.AsObject();
+
+        effective["enabled"]!.GetValue<bool>().Should().BeFalse();
+        effective["flattenSinglePageGroups"]!.GetValue<bool>().Should().BeTrue();
+        effective.Select(p => $"seed-menu:{p.Key}").Should().OnlyContain(k => SystemSettingFieldDescriptionDefaults.All.ContainsKey(k));
+    }
+
+    [Fact]
     public async Task DescriptionSeeder_EmptyTable_InsertsAllDefaults()
     {
         await CreateSeeder().StartAsync(CancellationToken.None);

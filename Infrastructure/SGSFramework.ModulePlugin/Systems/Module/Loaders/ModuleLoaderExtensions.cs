@@ -174,6 +174,7 @@ public static class ModuleLoaderExtensions
                     }
 
                     services.AddSingleton(currentContext);
+                    ClearUninstallMarker(directory, baseModuleName);
                 }
                 catch (Exception ex)
                 {
@@ -513,6 +514,19 @@ public static class ModuleLoaderExtensions
         catch
         {
             return false;
+        }
+    }
+
+    /// <summary>模組已重新部署並載入：清除「已卸載」標記，讓後續建置恢復更新此模組</summary>
+    private static void ClearUninstallMarker(string pluginsDirectory, string assemblyName)
+    {
+        try
+        {
+            ModuleUninstallMarker.Clear(pluginsDirectory, assemblyName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warning(ex, ">>> 無法清除模組 {Module} 的已卸載標記", assemblyName);
         }
     }
 

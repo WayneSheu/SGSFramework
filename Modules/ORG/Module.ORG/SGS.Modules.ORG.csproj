@@ -38,7 +38,7 @@
 	  <ProjectReference Include="..\Module.ORG.Infrastructure\SGS.Modules.ORG.Infrastructure.csproj" />
 	</ItemGroup>
 	<!-- 加入「建置後事件」，確保每次編譯 SES.Modules.ORG 時，自動將主程式及所有相依的 DLL 複製到 API 主專案的執行目錄下。-->
-	<Target Name="CopyModuleDllToHost" AfterTargets="Build">
+	<Target Name="CopyModuleDllToHost" AfterTargets="Build" Condition="!Exists('$(SgsModuleUninstalledMarker)') Or Exists('$(SgsModulePluginDll)')">
 		<ItemGroup>
 			<ModuleFiles Include="$(TargetDir)SGS.Modules.ORG*.dll;$(TargetDir)SGS.Modules.ORG*.pdb" />
 		</ItemGroup>

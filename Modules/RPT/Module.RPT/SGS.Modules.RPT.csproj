@@ -30,7 +30,7 @@
   </ItemGroup>
 
   <!-- 建置後將模組主程式與附屬組件複製至 API 主專案的 plugins 目錄（由 ModuleLoader 以獨立 ALC 載入）-->
-  <Target Name="CopyModuleDllToHost" AfterTargets="Build">
+  <Target Name="CopyModuleDllToHost" AfterTargets="Build" Condition="!Exists('$(SgsModuleUninstalledMarker)') Or Exists('$(SgsModulePluginDll)')">
     <ItemGroup>
       <ModuleFiles Include="$(TargetDir)SGS.Modules.RPT*.dll;$(TargetDir)SGS.Modules.RPT*.pdb" />
     </ItemGroup>

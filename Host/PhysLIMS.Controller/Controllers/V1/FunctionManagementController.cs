@@ -77,7 +77,7 @@ public sealed class FunctionManagementController : ApiControllerBase
     }
 
     /// <summary>
-    /// 清除指定的孤兒功能 (含其選單頁面節點)；不刪除權限定義、角色授權與權限位元
+    /// 清除指定的孤兒功能 (含其選單頁面節點，以及已卸載模組因此清空的區塊 / 群組 / 領域標題)；不刪除權限定義、角色授權與權限位元
     /// </summary>
     [HttpPost("orphans/purge")]
     [Function("PurgeOrphanFunctions", "清除孤兒功能", Icon = "fa-solid fa-broom", Order = 11, Description = "刪除管理者確認的孤兒功能中繼資料與其選單頁面節點，並寫入稽核紀錄。")]
@@ -135,9 +135,9 @@ public sealed class FunctionManagementController : ApiControllerBase
     /// <param name="cancellationToken">非同步取消權牌</param>
     /// <returns>控制器與功能中繼資料清單集合</returns>
     [HttpGet]
-    [Function("GetAllFunctionMetadatas", "系統功能列表", Icon = "fa-solid fa-list", Order = 1, Description = "取得系統所有 Controller 與 Function 中繼資料清單", IsMenu = true, Path = "/sgsframework.system/functionmanagement")]
+    [Function("GetAllFunctionMetadatas", "系統功能管理", Icon = "fa-solid fa-list", Order = 1, Description = "取得系統所有 Controller 與 Function 中繼資料清單", IsMenu = true, Path = "/sgsframework.system/functionmanagement")]
     [RequiresPermission("SYSTEM.FUNCTIONMANAGEMENT.READ")]
-    [EndpointSummary("系統功能列表")]
+    [EndpointSummary("系統功能管理")]
     [EndpointDescription("取得系統內所有已加載的功能相關資料。")]
     [ProducesResponseType(typeof(IEnumerable<ControllerMetadataDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]

@@ -64,6 +64,7 @@ public static class ServiceCollectionExtensions
         }
         // 核心啟動 / 部署參數：唯讀登錄（多數需重啟才生效，且屬安全基線，不開放線上修改；機密欄位自動遮蔽）
         services.AddSystemSettingCategory<DatabaseStartupOptions>("database", "資料庫啟動", ownerModule: null, DatabaseStartupOptions.SectionName);
+        services.AddSystemSettingCategory<SGSFramework.AuthTokenBucket.Configurations.SeedMenuOptions>("seed-menu", "選單種子", ownerModule: null, SGSFramework.AuthTokenBucket.Configurations.SeedMenuOptions.SectionName);
         services.AddSystemSettingCategory<IisHostingOptions>("iis-hosting", "IIS 託管", ownerModule: null, IisHostingOptions.SectionName);
         services.AddSystemSettingCategory<SGSFramework.ModulePlugin.Configurations.ModularOptions>("modular-plugins", "外掛模組載入", ownerModule: null, SGSFramework.ModulePlugin.Configurations.ModularOptions.SectionName);
         services.AddSystemSettingCategory<SGSFramework.CodeSecurity.Options.CodeSecurityOptions>("code-security", "程式碼簽章安全", ownerModule: null, "CodeSecurity");

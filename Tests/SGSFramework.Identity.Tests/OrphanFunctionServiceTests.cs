@@ -7,7 +7,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 using NSubstitute;
 using SGSFramework.AuthTokenBucket.Abstractions;
 using SGSFramework.AuthTokenBucket.Services;
+using SGSFramework.Core.Abstractions.DbContexts;
 using SGSFramework.Core.Abstractions.Entities.Controller;
+using SGSFramework.Core.Abstractions.Entities.Modules;
 using SGSFramework.Core.Abstractions.Identities;
 using SGSFramework.Identity.Services;
 using System.Reflection;
@@ -27,6 +29,7 @@ public sealed class OrphanFunctionServiceTests
             modelBuilder.ApplyConfiguration(new ControllerMetadataConfig());
             modelBuilder.ApplyConfiguration(new MenuItemConfiguration());
             modelBuilder.ApplyConfiguration(new FunctionStatusLogConfiguration());
+            modelBuilder.Entity<ModuleMetadata>().HasKey(m => m.ModuleName);
         }
     }
 
@@ -53,6 +56,8 @@ public sealed class OrphanFunctionServiceTests
     {
         _moduleStatus.GetInactiveModuleNamesAsync(Arg.Any<CancellationToken>())
             .Returns(new HashSet<string>(StringComparer.OrdinalIgnoreCase));
+        _moduleStatus.GetInstalledModuleNamesAsync(Arg.Any<CancellationToken>())
+            .Returns(new HashSet<string>([FunctionStatusRules.ProtectedModuleName, "SGS.Modules.LOG"], StringComparer.OrdinalIgnoreCase));
         _user.UserName.Returns("admin");
         SetLiveActions(nameof(LiveController.Keep), nameof(LiveController.KeepAsync));
     }
@@ -155,6 +160,40 @@ public sealed class OrphanFunctionServiceTests
     }
 
     [Fact]
+    public async Task 卸載後不需重新啟動_即可清除_停用中的模組仍保留()
+    {
+        const string removed = "SGS.Modules.RemovedNow";
+        var orphan = AddRow(removed, LiveName, "Keep");
+        var section = AddMenu("SEC_REMOVED", MenuType.Section, removed);
+        AddMenu("REMOVED.KEEP", MenuType.Page, removed, section, orphan.Id);
+        AddRow("SGS.Modules.Disabled", "GoneController", "X");
+        _db.Set<ModuleMetadata>().Add(new ModuleMetadata { ModuleName = "SGS.Modules.Disabled", IsActive = false });
+        _db.SaveChanges();
+
+        // 使用實際的 ModuleStatusReader：已卸載的模組會同時出現在「停用」名單
+        var tokenDb = Substitute.For<ITokenDbContext>();
+        tokenDb.Set<ModuleMetadata>().Returns(_ => _db.Set<ModuleMetadata>());
+        var sut = new OrphanFunctionService(_db, _actions, _cache, _user, _notifier, new ModuleStatusReader(tokenDb),
+            TimeProvider.System, NullLogger<OrphanFunctionService>.Instance);
+        FunctionStatusRules.MarkModuleRemoved(removed);
+
+        try
+        {
+            (await sut.GetOrphansAsync()).Should().ContainSingle(o => o.Id == orphan.Id);
+
+            var result = await sut.PurgeAsync([orphan.Id], null);
+
+            result.DeletedFunctions.Should().Be(1);
+            (await _db.Set<MenuItem>().AnyAsync()).Should().BeFalse("頁面與空的模組區塊須一併刪除");
+            (await _db.Set<ControllerMetadata>().Select(m => m.ModuleName).ToListAsync()).Should().Equal("SGS.Modules.Disabled");
+        }
+        finally
+        {
+            FunctionStatusRules.UnmarkModuleRemoved(removed);
+        }
+    }
+
+    [Fact]
     public async Task MVC動作清單為空_不判定任何孤兒()
     {
         AddRow("Mod", "GoneController", "Run");
@@ -218,6 +257,50 @@ public sealed class OrphanFunctionServiceTests
         result.DeletedFunctions.Should().Be(0);
         result.SkippedIds.Should().Contain(orphan.Id);
         (await _db.Set<ControllerMetadata>().AnyAsync(m => m.Id == orphan.Id)).Should().BeTrue();
+    }
+
+    private MenuItem AddMenu(string key, MenuType type, string module, MenuItem? parent = null, Guid? controllerId = null)
+    {
+        var node = new MenuItem { Id = Guid.NewGuid(), Key = key, DisplayName = key, Type = type, ModuleName = module, ParentId = parent?.Id, ControllerId = controllerId };
+        _db.Set<MenuItem>().Add(node);
+        _db.SaveChanges();
+        return node;
+    }
+
+    [Fact]
+    public async Task 清除_已卸載模組的區塊群組與清空的標題一併刪除_並寫稽核()
+    {
+        const string module = "SGS.Modules.WFL";
+        var orphan = AddRow(module, "GoneController", "Run");
+        var label = AddMenu("LBL_流程", MenuType.Label, "System");
+        var section = AddMenu("SEC_WFL", MenuType.Section, module, label);
+        var group = AddMenu("GRP_WFL", MenuType.Group, module, section);
+        AddMenu("WFL.RUN", MenuType.Page, module, group, orphan.Id);
+        AddMenu("LBL_空標題", MenuType.Label, "System");
+        AddMenu("SEC_LOG", MenuType.Section, "SGS.Modules.LOG");
+
+        var result = await CreateSut().PurgeAsync([orphan.Id], "10.0.0.1");
+
+        result.DeletedMenuNodes.Should().Be(4);
+        (await _db.Set<MenuItem>().Select(m => m.Key).ToListAsync()).Should().BeEquivalentTo("LBL_空標題", "SEC_LOG");
+        (await _db.Set<FunctionStatusLog>().Where(l => l.ActionName == "MenuItem").Select(l => l.ControllerName).ToListAsync())
+            .Should().BeEquivalentTo("LBL_流程", "SEC_WFL", "GRP_WFL");
+    }
+
+    [Fact]
+    public async Task 清除_容器仍有其他節點或模組仍安裝時保留()
+    {
+        var uninstalled = AddRow("SGS.Modules.WFL", "GoneController", "Run");
+        var installed = AddRow("SGS.Modules.LOG", "GoneController", "Old");
+        var section = AddMenu("SEC_WFL", MenuType.Section, "SGS.Modules.WFL");
+        AddMenu("WFL.RUN", MenuType.Page, "SGS.Modules.WFL", section, uninstalled.Id);
+        AddMenu("CUSTOM", MenuType.Page, "System", section);
+        var logSection = AddMenu("SEC_LOG", MenuType.Section, "SGS.Modules.LOG");
+        AddMenu("LOG.OLD", MenuType.Page, "SGS.Modules.LOG", logSection, installed.Id);
+
+        await CreateSut().PurgeAsync([uninstalled.Id, installed.Id], null);
+
+        (await _db.Set<MenuItem>().Select(m => m.Key).ToListAsync()).Should().BeEquivalentTo("SEC_WFL", "CUSTOM", "SEC_LOG");
     }
 
     [Fact]

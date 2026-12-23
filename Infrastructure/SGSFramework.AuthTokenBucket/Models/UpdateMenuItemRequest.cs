@@ -20,6 +20,7 @@ namespace SGSFramework.AuthTokenBucket.Models
     /// <param name="PermissionKey">關聯權限鍵值</param>
     /// <param name="IsActive">是否啟用</param>
     /// <param name="IsVisible">是否顯示於導覽列</param>
+    /// <param name="BlazorPath">Blazor 前端路由路徑（選填）：未提供（null）保留原值、空字串清除、有值則更新</param>
     public record UpdateMenuItemRequest(
         Guid? ParentId,
         string Key,
@@ -32,6 +33,7 @@ namespace SGSFramework.AuthTokenBucket.Models
         string ModuleName,
         string? PermissionKey,
         bool IsActive,
-        bool IsVisible
+        bool IsVisible,
+        string? BlazorPath = null
     );
 }

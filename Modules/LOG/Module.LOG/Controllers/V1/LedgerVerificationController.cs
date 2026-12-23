@@ -39,7 +39,7 @@ namespace SGS.Modules.LOG.Controllers.V1
         /// 列出可驗證的帳本資料表 (已註冊 DbContext 中實作 ILedgerEntity 的實體)
         /// </summary>
         [HttpGet("entities")]
-        [Function("GetLedgerEntities", "帳本資料表清單", Icon = "fa-solid fa-list-check", Order = 0, Description = "列出系統中可進行總帳驗證的 DbContext 與帳本實體", IsMenu = true, Path = "/sgsframework.system/ledgerverification")]
+        [Function("GetLedgerEntities", "總帳驗證管理", Icon = "fa-solid fa-list-check", Order = 0, Description = "列出系統中可進行總帳驗證的 DbContext 與帳本實體", IsMenu = true, Path = "/sgsframework.system/ledgerverification")]
         [RequiresPermission("LOG.LEDGERVERIFICATION.READ")]
         [ProducesResponseType(typeof(IReadOnlyList<LedgerEntityInfo>), StatusCodes.Status200OK)]
         [ProducesResponseType(StatusCodes.Status500InternalServerError)]

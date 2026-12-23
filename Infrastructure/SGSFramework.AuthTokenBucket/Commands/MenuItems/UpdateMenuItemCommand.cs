@@ -31,6 +31,7 @@ namespace SGSFramework.AuthTokenBucket.Commands.MenuItems
     /// <param name="PermissionKey">關聯權限鍵值</param>
     /// <param name="IsActive">是否啟用</param>
     /// <param name="IsVisible">是否顯示於導覽列</param>
+    /// <param name="BlazorPath">Blazor 前端路由路徑（選填）：未提供（null）保留原值、空字串清除、有值則更新</param>
     public record UpdateMenuItemCommand(
         Guid Id,
         Guid? ParentId,
@@ -44,7 +45,8 @@ namespace SGSFramework.AuthTokenBucket.Commands.MenuItems
         string ModuleName,
         string? PermissionKey,
         bool IsActive,
-        bool IsVisible
+        bool IsVisible,
+        string? BlazorPath = null
     ) : IRequest<Result<bool>>;
 
     /// <summary>
@@ -170,6 +172,11 @@ namespace SGSFramework.AuthTokenBucket.Commands.MenuItems
                     }
                 }
 
+                if (MenuRouteRules.ValidateBlazorPath(request.BlazorPath) is { } routeError)
+                {
+                    return Result.Failure<bool>(Error.Validation("INVALID_BLAZOR_PATH", routeError));
+                }
+
                 // 5. 比對使用者實際修改的欄位，更新 Entity 並標記自訂鎖定
                 string trimmedDisplayName = request.Title.Trim();
                 string? trimmedRoute = request.Path?.Trim();
@@ -198,6 +205,13 @@ namespace SGSFramework.AuthTokenBucket.Commands.MenuItems
                 {
                     menuItem.Route = trimmedRoute;
                     customizedFields.Add(nameof(MenuItem.Route));
+                }
+
+                string? blazorRoute = MenuRouteRules.ResolveBlazorRoute(menuItem.BlazorRoute, request.BlazorPath);
+                if (!string.Equals(menuItem.BlazorRoute, blazorRoute, StringComparison.Ordinal))
+                {
+                    menuItem.BlazorRoute = blazorRoute;
+                    customizedFields.Add(nameof(MenuItem.BlazorRoute));
                 }
 
                 if (!string.Equals(menuItem.Component, trimmedComponent, StringComparison.Ordinal))

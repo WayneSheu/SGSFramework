@@ -1,0 +1,16 @@
+<Project>
+  <!--
+    已由「模組管理」卸載的模組，建置時不再複製回 Host 的 plugins，否則下次啟動 API 又會重新註冊。
+    卸載時 API 會在 plugins 留下 {模組}.uninstalled 標記；各模組專案的 CopyModuleDllToHost 依此略過複製。
+    重新安裝：於模組管理上傳，或建置該模組時加上 -p:ReinstallModules=true（API 載入模組後會自動清除標記）。
+  -->
+  <PropertyGroup>
+    <SgsModulePluginDir>$(MSBuildThisFileDirectory)Host\PhysLIMS.API\bin\$(Configuration)\net10.0\plugins\</SgsModulePluginDir>
+    <SgsModulePluginDll>$(SgsModulePluginDir)$(MSBuildProjectName).dll</SgsModulePluginDll>
+    <SgsModuleUninstalledMarker Condition="'$(ReinstallModules)' != 'true'">$(SgsModulePluginDir)$(MSBuildProjectName).uninstalled</SgsModuleUninstalledMarker>
+  </PropertyGroup>
+
+  <Target Name="NotifyUninstalledModule" AfterTargets="Build" Condition="Exists('$(SgsModuleUninstalledMarker)') And !Exists('$(SgsModulePluginDll)')">
+    <Message Importance="high" Text="$(MSBuildProjectName) 已於模組管理卸載，略過複製至 plugins（要重新安裝請加上 -p:ReinstallModules=true）。" />
+  </Target>
+</Project>

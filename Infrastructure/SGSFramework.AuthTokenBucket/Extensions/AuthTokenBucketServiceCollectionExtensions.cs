@@ -273,6 +273,11 @@ public static class AuthTokenBucketServiceCollectionExtensions
         services.AddScoped<ILabPermissionStrategy, AdjunctLabPermissionStrategy>();
 
 
+        // 選單種子開關與群組層級設定 (SeedMenu)
+        services.AddOptions<SeedMenuOptions>()
+            .BindConfiguration(SeedMenuOptions.SectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
         // 註冊獨立的動態選單種子服務
         services.AddScoped<IMenuSeedService, MenuSeedService<TDbContext>>();
         // 於所有 HostedService 寫入 ControllerMetadata 之後 (StartedAsync) 才同步選單

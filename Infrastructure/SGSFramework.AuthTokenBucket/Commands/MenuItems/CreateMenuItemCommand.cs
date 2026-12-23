@@ -2,6 +2,7 @@
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Caching.Memory;
 using Microsoft.Extensions.Logging;
+using SGSFramework.AuthTokenBucket.Services;
 using SGSFramework.Core.Abstractions.DbContexts;
 using SGSFramework.Core.Abstractions.Entities.Controller;
 using SGSFramework.Core.Errors;
@@ -27,6 +28,7 @@ namespace SGSFramework.AuthTokenBucket.Commands.MenuItems
     /// <param name="PermissionKey">關聯權限鍵值</param>
     /// <param name="IsActive">是否啟用 (預設為 true)</param>
     /// <param name="IsVisible">是否顯示於導覽列 (預設為 true)</param>
+    /// <param name="BlazorPath">Blazor 前端路由路徑（選填）：未設定時沿用 Path</param>
     public record CreateMenuItemCommand(
         Guid? ParentId,
         string Key,
@@ -39,7 +41,8 @@ namespace SGSFramework.AuthTokenBucket.Commands.MenuItems
         string ModuleName,
         string? PermissionKey,
         bool IsActive = true,
-        bool IsVisible = true
+        bool IsVisible = true,
+        string? BlazorPath = null
     ) : IRequest<Result<Guid>>;
 
 
@@ -110,6 +113,11 @@ namespace SGSFramework.AuthTokenBucket.Commands.MenuItems
                         Error.Validation("INVALID_PARENT_TYPE", MenuHierarchyRules.Describe(request.Type)));
                 }
 
+                if (MenuRouteRules.ValidateBlazorPath(request.BlazorPath) is { } routeError)
+                {
+                    return Result.Failure<Guid>(Error.Validation("INVALID_BLAZOR_PATH", routeError));
+                }
+
                 // 3. 建構 Entity 物件
                 var newMenuItem = new MenuItem
                 {
@@ -118,6 +126,7 @@ namespace SGSFramework.AuthTokenBucket.Commands.MenuItems
                     Key = request.Key.Trim(),
                     DisplayName = request.Title.Trim(),
                     Route = request.Path?.Trim(),
+                    BlazorRoute = MenuRouteRules.ResolveBlazorRoute(null, request.BlazorPath),
                     Component = request.Component?.Trim(),
                     Icon = request.Icon?.Trim() ?? string.Empty,
                     DisplayOrder = request.Order,
@@ -125,7 +134,9 @@ namespace SGSFramework.AuthTokenBucket.Commands.MenuItems
                     ModuleName = request.ModuleName.Trim(),
                     PermissionKey = string.IsNullOrWhiteSpace(request.PermissionKey) ? null : request.PermissionKey.Trim(),
                     IsActive = request.IsActive,
-                    IsVisible = request.IsVisible
+                    IsVisible = request.IsVisible,
+                    // 手動新增的節點整筆屬於管理者：Key 與程式功能相同時，選單同步也不得改寫
+                    IsCustomized = true
                     //CreatedUtc = DateTime.UtcNow
                 };
 

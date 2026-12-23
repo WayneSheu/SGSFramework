@@ -100,8 +100,8 @@ public class GetUserMenuTreeQueryHandler : IRequestHandler<GetUserMenuTreeQuery,
                 .ToListAsync(cancellationToken)
                 .ConfigureAwait(false);
 
-            // 已卸載的模組（模組管理 > 卸載）亦隱藏其選單
-            inactiveModuleNames.AddRange(FunctionStatusRules.GetRemovedModuleNames());
+            // 已卸載的模組，以及已上傳但須重新啟動才能使用的模組，亦隱藏其選單
+            inactiveModuleNames.AddRange(FunctionStatusRules.GetUnavailableModuleNames());
 
             if (inactiveModuleNames.Count > 0)
             {
@@ -133,6 +133,7 @@ public class GetUserMenuTreeQueryHandler : IRequestHandler<GetUserMenuTreeQuery,
                     Key = m.Key,
                     Title = m.DisplayName,
                     Path = m.Route,
+                    BlazorPath = m.BlazorRoute,
                     Component = m.Component,
                     Icon = m.Icon ?? string.Empty,
                     Order = m.DisplayOrder,

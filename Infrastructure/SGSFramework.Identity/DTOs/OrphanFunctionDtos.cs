@@ -25,7 +25,7 @@ namespace SGSFramework.Identity.DTOs
         /// <summary>實際刪除的功能中繼資料列數</summary>
         public int DeletedFunctions { get; init; }
 
-        /// <summary>實際刪除的選單頁面節點數</summary>
+        /// <summary>實際刪除的選單節點數 (頁面，以及已卸載模組因此清空的區塊 / 群組 / 領域標題)</summary>
         public int DeletedMenuNodes { get; init; }
 
         /// <summary>要求清除但不符合孤兒條件、因而略過的識別碼 (已恢復啟用、不存在、選單節點尚有子節點等)</summary>

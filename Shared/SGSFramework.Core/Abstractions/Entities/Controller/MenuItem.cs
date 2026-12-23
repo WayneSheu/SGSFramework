@@ -21,6 +21,7 @@ public class MenuItem : IMenuCustomizationPolicy
         nameof(DisplayName),
         nameof(Icon),
         nameof(Route),
+        nameof(BlazorRoute),
         nameof(Component),
         nameof(DisplayOrder),
         nameof(IsActive),
@@ -66,6 +67,13 @@ public class MenuItem : IMenuCustomizationPolicy
     [DisplayName("前端路由路徑 (僅 MenuType.Page 必須填寫)")]
     [Comment("前端路由路徑 (僅 MenuType.Page 必須填寫)")]
     public string? Route { get; set; }
+
+    /// <summary>
+    /// Blazor 前端路由路徑（選填）；未設定時 Blazor 沿用 <see cref="Route"/>，Vue 一律使用 <see cref="Route"/>
+    /// </summary>
+    [DisplayName("Blazor 前端路由路徑 (選填，未設定時沿用 Route)")]
+    [Comment("Blazor 前端路由路徑 (選填，未設定時沿用 Route)")]
+    public string? BlazorRoute { get; set; }
 
     /// <summary>
     /// 前端對應 Component 組件路徑 (適用於 Vue/Blazor 動態載入)
@@ -156,10 +164,13 @@ public class MenuItem : IMenuCustomizationPolicy
 
     /// <summary>
     /// 標記一或多個欄位為使用者自訂，並啟用 <see cref="IsCustomized"/>。
+    /// 整筆受保護的節點（已自訂但未列欄位）維持整筆保護：若改為只列出本次欄位，其餘欄位會失去保護。
     /// </summary>
     public void MarkFieldsAsCustomized(IEnumerable<string> fieldNames)
     {
         ArgumentNullException.ThrowIfNull(fieldNames);
+
+        if (IsCustomized && string.IsNullOrWhiteSpace(CustomizedFields)) return;
 
         var fields = string.IsNullOrWhiteSpace(CustomizedFields)
             ? new HashSet<string>(StringComparer.OrdinalIgnoreCase)
@@ -209,6 +220,9 @@ public class MenuItemConfiguration : IEntityTypeConfiguration<MenuItem>
             .HasMaxLength(100);
 
         builder.Property(x => x.Route)
+            .HasMaxLength(200);
+
+        builder.Property(x => x.BlazorRoute)
             .HasMaxLength(200);
 
         builder.Property(x => x.Component)

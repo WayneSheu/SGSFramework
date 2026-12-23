@@ -70,6 +70,7 @@ namespace SGSFramework.AuthTokenBucket.Queries.Menuitems
                     Key = menuItem.Key,
                     Title = menuItem.DisplayName,
                     Path = menuItem.Route,
+                    BlazorPath = menuItem.BlazorRoute,
                     Component = menuItem.Component,
                     Icon = menuItem.Icon ?? string.Empty,
                     Order = menuItem.DisplayOrder,

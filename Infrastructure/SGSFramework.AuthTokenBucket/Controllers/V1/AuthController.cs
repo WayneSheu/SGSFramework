@@ -1,12 +1,10 @@
-﻿using MediatR;
-using Microsoft.AspNetCore.Authorization;
+﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
-using SGS.Modules.ORG.Contracts.Queries;
 using SGSFramework.AuthTokenBucket.Abstractions;
 using SGSFramework.AuthTokenBucket.Configurations;
 using SGSFramework.AuthTokenBucket.Controllers.V1.DTOs;
@@ -48,8 +46,7 @@ public sealed class AuthController(
     ILogger<AuthController> logger,
     IAuditProvider auditProvider,
     ISecurityLogger securityLogger,
-    IUserRuntimeScopeService runtimeScopeService,
-    ISender mediator) : ApiControllerBase
+    IUserRuntimeScopeService runtimeScopeService) : ApiControllerBase
 {
     private readonly UserManager<ApplicationUser> _userManager = userManager ?? throw new ArgumentNullException(nameof(userManager));
     private readonly TokenManager _tokenManager = tokenManager ?? throw new ArgumentNullException(nameof(tokenManager));
@@ -61,7 +58,6 @@ public sealed class AuthController(
     private readonly IAuditProvider _auditProvider = auditProvider ?? throw new ArgumentNullException(nameof(auditProvider));
     private readonly ISecurityLogger _securityLogger = securityLogger ?? throw new ArgumentNullException(nameof(securityLogger));
     private readonly IUserRuntimeScopeService _runtimeScopeService = runtimeScopeService ?? throw new ArgumentNullException(nameof(runtimeScopeService));
-    private readonly ISender _mediator = mediator ?? throw new ArgumentNullException(nameof(mediator));
 
 
     /// <summary>
@@ -290,10 +286,10 @@ public sealed class AuthController(
                 targetRequestedLabId,
                 cancellationToken).ConfigureAwait(false);
 
-            var accessibleLabsResult = await _mediator
-                .Send(new GetAccessibleLaboratoriesQuery(user.Id.ToString()), cancellationToken)
+            // 與「我的實驗室」、切換實驗室同源；不可直接呼叫組織模組的查詢，該模組卸載後會使所有人無法登入
+            var flatLabs = await _runtimeScopeService
+                .GetAccessibleLabsAsync(user.Id.ToString(), cancellationToken)
                 .ConfigureAwait(false);
-            var flatLabs = accessibleLabsResult.IsSuccess ? accessibleLabsResult.Value : [];
             var groupedLabs = AccessibleLabGroupDto.CreateGroupedList(flatLabs);
 
             var tokenResult = await _tokenEngine
