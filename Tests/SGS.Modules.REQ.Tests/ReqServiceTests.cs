@@ -72,14 +72,13 @@ internal sealed class Fixture : IAsyncDisposable
     public IChatClient Chat { get; }
     public IAiChatClientProvider Ai { get; }
     public IFileManagementService Files { get; }
-    public AiTaskScheduler Scheduler { get; } = new();
+    public BasicAiTaskScheduler Scheduler { get; } = new();
     public RequirementDocumentService Documents { get; }
     public ReqAiJobService Jobs { get; }
     public RequirementExtractionService Extraction { get; }
 
     public async ValueTask DisposeAsync()
     {
-        Scheduler.Dispose();
         await Db.DisposeAsync();
     }
 }

@@ -1,14 +1,10 @@
-using DocumentFormat.OpenXml;
-using DocumentFormat.OpenXml.Packaging;
-using DocumentFormat.OpenXml.Wordprocessing;
 using FluentAssertions;
 using Microsoft.Extensions.Time.Testing;
+using SGS.Modules.AIC.Application.Services;
 using SGSFramework.Core.Ai;
-using SGSFramework.Core.Documents;
-using System.Text;
 using Xunit;
 
-namespace SGSFramework.Core.Tests.Ai;
+namespace SGS.Modules.AIC.Tests;
 
 public class AiTaskSchedulerTests
 {
@@ -133,70 +129,4 @@ public class AiTaskSchedulerTests
         (await s.TryAcquireAsync(TimeSpan.Zero)).Should().BeNull();
         await b.DisposeAsync();
     }
-}
-
-public class DocumentTextExtractorTests
-{
-    private readonly DocumentTextExtractor _sut = new();
-
-    [Fact]
-    public async Task 文字檔依段落切塊並編號()
-    {
-        var bytes = Encoding.UTF8.GetBytes("\uFEFF第一段需求\r\n\r\n第二段需求\n\n\n第三段");
-        var r = await _sut.ExtractAsync(new MemoryStream(bytes), "rfp.md");
-
-        r.Format.Should().Be("md");
-        r.Blocks.Select(b => b.Ref).Should().Equal("para1", "para2", "para3");
-        r.Blocks[0].Text.Should().Be("第一段需求");
-    }
-
-    [Fact]
-    public async Task Docx擷取段落與表格()
-    {
-        using var ms = new MemoryStream();
-        using (var doc = WordprocessingDocument.Create(ms, WordprocessingDocumentType.Document))
-        {
-            var main = doc.AddMainDocumentPart();
-            main.Document = new Document(new Body(
-                new Paragraph(new Run(new Text("系統須支援單一登入"))),
-                new Table(new TableRow(
-                    new TableCell(new Paragraph(new Run(new Text("編號")))),
-                    new TableCell(new Paragraph(new Run(new Text("需求"))))))));
-        }
-        ms.Position = 0;
-
-        var r = await _sut.ExtractAsync(ms, "spec.docx");
-
-        r.Blocks.Should().HaveCount(2);
-        r.Blocks[0].Should().Be(new DocumentTextBlock("para1", "系統須支援單一登入"));
-        r.Blocks[1].Should().Be(new DocumentTextBlock("tbl1.r1", "編號 | 需求"));
-    }
-
-    [Fact]
-    public async Task 內容與副檔名不符拒絕() =>
-        await FluentActions.Awaiting(() => _sut.ExtractAsync(new MemoryStream(Encoding.UTF8.GetBytes("plain")), "fake.pdf"))
-            .Should().ThrowAsync<DocumentExtractionException>();
-
-    [Fact]
-    public async Task 不支援格式與超過大小拒絕()
-    {
-        await FluentActions.Awaiting(() => _sut.ExtractAsync(new MemoryStream([1, 2]), "a.exe"))
-            .Should().ThrowAsync<DocumentExtractionException>();
-        await FluentActions.Awaiting(() => _sut.ExtractAsync(new MemoryStream(new byte[2048]), "a.txt", new DocumentExtractionLimits(MaxBytes: 1024)))
-            .Should().ThrowAsync<DocumentExtractionException>();
-    }
-
-    [Fact]
-    public async Task 超過字數上限截斷並標示()
-    {
-        var r = await _sut.ExtractAsync(new MemoryStream(Encoding.UTF8.GetBytes(new string('需', 50) + "\n\n" + new string('求', 50))), "a.txt",
-            new DocumentExtractionLimits(MaxChars: 60));
-        r.Truncated.Should().BeTrue();
-        r.CharCount.Should().Be(60);
-    }
-
-    [Fact]
-    public async Task 非UTF8文字檔拒絕() =>
-        await FluentActions.Awaiting(() => _sut.ExtractAsync(new MemoryStream([0xC3, 0x28, 0xA0]), "a.txt"))
-            .Should().ThrowAsync<DocumentExtractionException>();
 }

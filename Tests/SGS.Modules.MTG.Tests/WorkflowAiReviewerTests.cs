@@ -19,7 +19,7 @@ public class WorkflowAiReviewerTests
         new(Guid.NewGuid(), "TST", "B-1", "出差申請", "檢查金額", new Dictionary<string, object?> { ["amount"] = 1234 }, "說明");
 
     private static WorkflowAiReviewer Make(FakeGenerator g, AiComputeGate? gate = null) =>
-        new(g, gate ?? new AiComputeGate(), NullLogger<WorkflowAiReviewer>.Instance);
+        new(g, gate ?? new AiComputeGate(new SGSFramework.Core.Ai.BasicAiTaskScheduler()), NullLogger<WorkflowAiReviewer>.Instance);
 
     [Fact]
     public async Task Parses_Json_Wrapped_In_Noise_And_Clamps_Score()
@@ -54,7 +54,7 @@ public class WorkflowAiReviewerTests
     [Fact]
     public async Task Busy_Compute_Gate_Reports_Failure_Without_Calling_Model()
     {
-        var gate = new AiComputeGate();
+        var gate = new AiComputeGate(new SGSFramework.Core.Ai.BasicAiTaskScheduler());
         await gate.EnterAsync(default);
         var g = new FakeGenerator(_ => Task.FromResult("{\"riskScore\":1}"));
         var r = await Make(g, gate).ReviewAsync(Req());
@@ -66,7 +66,7 @@ public class WorkflowAiReviewerTests
     [Fact]
     public async Task Gate_Is_Released_After_Review()
     {
-        var gate = new AiComputeGate();
+        var gate = new AiComputeGate(new SGSFramework.Core.Ai.BasicAiTaskScheduler());
         await Make(new FakeGenerator(_ => Task.FromResult("{\"riskScore\":5}")), gate).ReviewAsync(Req());
         (await gate.TryEnterAsync(TimeSpan.Zero, default)).Should().BeTrue();
     }
@@ -85,7 +85,7 @@ public class AiComputeGateSharedSchedulerTests
     [Fact]
     public async Task Gate_Shares_Core_Scheduler_With_Other_Modules()
     {
-        var scheduler = new SGSFramework.Core.Ai.AiTaskScheduler();
+        var scheduler = new SGSFramework.Core.Ai.BasicAiTaskScheduler();
         var gate = new SGS.Modules.MTG.Application.Services.AiComputeGate(scheduler);
 
         // 其他模組（例如 REQ）佔用唯一的 GPU 槽：MTG 的初審必須降級

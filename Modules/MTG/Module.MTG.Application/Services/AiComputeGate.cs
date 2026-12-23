@@ -11,11 +11,6 @@ public sealed class AiComputeGate(IAiTaskScheduler scheduler)
 {
     private IAsyncDisposable? _lease;
 
-    /// <summary>單元測試用：獨立的排程器（不與其他模組共用）。</summary>
-    public AiComputeGate() : this(new AiTaskScheduler())
-    {
-    }
-
     public async Task<bool> TryEnterAsync(TimeSpan wait, CancellationToken cancellationToken)
     {
         var lease = await scheduler.TryAcquireAsync(wait, cancellationToken).ConfigureAwait(false);
