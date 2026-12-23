@@ -75,6 +75,20 @@ public class MenuItemController : ApiControllerBase
     }
 
     /// <summary>
+    /// 說明目前登入者的選單為何沒有任何項目（僅於 user-tree 回傳空樹時由前端呼叫）
+    /// </summary>
+    [HttpGet("user-tree/empty-reason")]
+    [AuthenticatedOnly]
+    [Function("GetEmptyMenuReason", "選單為空原因", Order = 9, Description = "說明目前登入者的選單為何沒有任何項目")]
+    [EndpointSummary("選單為空原因")]
+    [EndpointDescription("說明目前登入者的選單為何沒有任何項目，例如缺少稽核指派或角色不適用於目前實驗室。")]
+    [ProducesResponseType(typeof(EmptyMenuReasonDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetEmptyMenuReason(CancellationToken cancellationToken) =>
+        HandleResult(await _mediator.Send(new GetEmptyMenuReasonQuery(), cancellationToken));
+
+    /// <summary>
     /// 取得完整選單樹結構 (後台選單管理維護用)
     /// </summary>
     [HttpGet("tree")]
