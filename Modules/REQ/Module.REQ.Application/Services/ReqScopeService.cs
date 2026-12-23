@@ -181,7 +181,8 @@ public sealed class ReqScopeService(
         var (finding, error) = await LoadPendingAsync(caller, findingId, ct).ConfigureAwait(false);
         if (finding is null) return error ?? ReqError.NotFound();
         var doc = await db.Documents.AsNoTracking().FirstAsync(d => d.Id == finding.RequirementDocId, ct).ConfigureAwait(false);
-        if (doc.ProjectId is not { } projectId) return ReqError.Validation("需求文件未關聯 PMS 專案，無法開立 CR。");
+        if (await downstream.ResolveCrProjectIdAsync(doc, finding.BaselineId, ct).ConfigureAwait(false) is not { } projectId)
+            return ReqError.Validation("需求文件未關聯 PMS 專案，且此基準尚未成功推送工單，無法開立 CR。請先推送工單至 PMS。");
         var baseline = await db.Baselines.AsNoTracking().FirstOrDefaultAsync(b => b.Id == finding.BaselineId, ct).ConfigureAwait(false);
         if (baseline is null) return ReqError.NotFound("找不到比對的基準。");
 

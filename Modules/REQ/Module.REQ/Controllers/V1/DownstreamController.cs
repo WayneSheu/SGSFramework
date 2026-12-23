@@ -16,13 +16,58 @@ namespace SGS.Modules.REQ.Controllers.V1;
 [Route("api/v{version:apiVersion}/req")]
 [ControllerTitle("需求下游整合", Icon = "fa-solid fa-share-nodes", Order = 5, Description = "工單拆解、PMS 工單推送、QTN 報價草稿")]
 [Produces(MediaTypeNames.Application.Json)]
-public sealed class DownstreamController(ReqDownstreamService downstream, ReqInteractiveJobService jobs) : ReqControllerBase
+public sealed class DownstreamController(ReqDownstreamService downstream, ReqInteractiveJobService jobs, ReqLinkService links) : ReqControllerBase
 {
     private const string Read = "REQ.DOC.READ";
     private const string AiRun = "REQ.AI.RUN";
     private const string Push = "REQ.PUSH.MANAGE";
 
-    /// <summary>以 AI 依凍結基準拆解 INVEST 工單計畫（非同步，回 202；計畫 Id 以 ai-jobs/{id} 的 resultId 取得）</summary>
+    /// <summary>可關聯的 PMS 專案（只列本人為成員且進行中的專案，最多 50 筆；PMS 未安裝時為空清單）</summary>
+    [HttpPost("project-options/search")]
+    [RequestSizeLimit(4 * 1024)]
+    [RequiresPermission(Read, "檢視需求文件")]
+    [ProducesResponseType(typeof(IReadOnlyList<LinkOptionDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<LinkOptionDto>>> SearchProjects([FromBody] LinkOptionSearchRequest? request, CancellationToken ct = default) =>
+        Ok(await links.SearchProjectsAsync(await CallerAsync(ct).ConfigureAwait(false), request?.Keyword, ct).ConfigureAwait(false));
+
+    /// <summary>可關聯的 QTN 商機（只列本人為業務且進行中的商機，最多 50 筆；QTN 未安裝時為空清單）</summary>
+    [HttpPost("opportunity-options/search")]
+    [RequestSizeLimit(4 * 1024)]
+    [RequiresPermission(Read, "檢視需求文件")]
+    [ProducesResponseType(typeof(IReadOnlyList<LinkOptionDto>), StatusCodes.Status200OK)]
+    public async Task<ActionResult<IReadOnlyList<LinkOptionDto>>> SearchOpportunities([FromBody] LinkOptionSearchRequest? request, CancellationToken ct = default) =>
+        Ok(await links.SearchOpportunitiesAsync(await CallerAsync(ct).ConfigureAwait(false), request?.Keyword, ct).ConfigureAwait(false));
+
+    /// <summary>需求文件關聯的專案、商機名稱，以及開 CR 會使用的專案</summary>
+    [HttpGet("documents/{id:guid}/links")]
+    [RequiresPermission(Read, "檢視需求文件")]
+    [ProducesResponseType(typeof(DocumentLinksDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<ActionResult<DocumentLinksDto>> GetLinks(Guid id, CancellationToken ct = default) =>
+        FromResult(await downstream.GetLinksAsync(await CallerAsync(ct).ConfigureAwait(false), id, ct).ConfigureAwait(false));
+
+    /// <summary>生效基準與先前推送到該專案的版本差異、變更單狀態與是否可推送（projectId 省略時用關聯或最近推送的專案）</summary>
+    [HttpGet("documents/{id:guid}/baseline-change")]
+    [RequiresPermission(Read, "檢視需求文件")]
+    [ProducesResponseType(typeof(BaselineChangeDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    public async Task<ActionResult<BaselineChangeDto>> GetBaselineChange(Guid id, [FromQuery] Guid? projectId = null, CancellationToken ct = default) =>
+        FromResult(await downstream.GetBaselineChangeAsync(await CallerAsync(ct).ConfigureAwait(false), id, projectId, ct).ConfigureAwait(false));
+
+    /// <summary>依基準差異於 PMS 開立一張需求變更單（同一版基準冪等；須為專案 PM）</summary>
+    [HttpPost("documents/{id:guid}/baseline-change/change-request")]
+    [RequestSizeLimit(4 * 1024)]
+    [RequiresPermission(Push, "推送下游工單與報價", ActionCategory.Operational)]
+    [ProducesResponseType(typeof(BaselineChangeDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status503ServiceUnavailable)]
+    public async Task<ActionResult<BaselineChangeDto>> OpenBaselineChangeRequest(Guid id, [FromBody] OpenBaselineChangeRequest request, CancellationToken ct = default) =>
+        FromResult(await downstream.OpenBaselineChangeRequestAsync(await CallerAsync(ct).ConfigureAwait(false), id, request, ct).ConfigureAwait(false));
+
+    /// <summary>以 AI 依凍結基準拆解 INVEST 工單計畫（曾推送先前版本時只拆解差異；非同步，回 202；計畫 Id 以 ai-jobs/{id} 的 resultId 取得）</summary>
     [HttpPost("documents/{id:guid}/ticket-plans")]
     [RequestSizeLimit(4 * 1024)]
     [RequiresPermission(AiRun, "執行 AI 需求萃取", ActionCategory.Operational)]
@@ -30,8 +75,9 @@ public sealed class DownstreamController(ReqDownstreamService downstream, ReqInt
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status409Conflict)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status429TooManyRequests)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status503ServiceUnavailable)]
-    public async Task<ActionResult<AiJobDto>> GeneratePlan(Guid id, [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey, CancellationToken ct = default) =>
-        AcceptedJob(await jobs.SubmitTicketPlanAsync(await CallerAsync(ct).ConfigureAwait(false), id, idempotencyKey, ct).ConfigureAwait(false));
+    public async Task<ActionResult<AiJobDto>> GeneratePlan(Guid id, [FromHeader(Name = "Idempotency-Key")] string? idempotencyKey,
+        [FromQuery] Guid? projectId = null, CancellationToken ct = default) =>
+        AcceptedJob(await jobs.SubmitTicketPlanAsync(await CallerAsync(ct).ConfigureAwait(false), id, idempotencyKey, ct, projectId).ConfigureAwait(false));
 
     /// <summary>工單計畫內容與驗證結果</summary>
     [HttpGet("ticket-plans/{artifactId:guid}")]

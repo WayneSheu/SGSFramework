@@ -97,6 +97,7 @@ namespace SGSFramework.Core.Extensions
             builder.Services.TryAddScoped<SGSFramework.Core.ProjectContracts.IMeetingTranscriptSource, SGSFramework.Core.ProjectContracts.NullMeetingTranscriptSource>();
             builder.Services.TryAddScoped<SGSFramework.Core.ProjectContracts.IRequirementTaskWriteback, SGSFramework.Core.ProjectContracts.NullRequirementTaskWriteback>();
             builder.Services.TryAddScoped<SGSFramework.Core.ProjectContracts.IRequirementQuoteDraft, SGSFramework.Core.ProjectContracts.NullRequirementQuoteDraft>();
+            builder.Services.TryAddScoped<SGSFramework.Core.ProjectContracts.IRequirementOpportunityLookup, SGSFramework.Core.ProjectContracts.NullRequirementOpportunityLookup>();
             builder.Services.TryAddScoped<SGSFramework.Core.ProjectContracts.IChangeRequestIntake, SGSFramework.Core.ProjectContracts.NullChangeRequestIntake>();
 
 

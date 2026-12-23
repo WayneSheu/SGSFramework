@@ -360,7 +360,8 @@ public sealed class RequirementReviewService(
         if (doc is null || !CanReview(caller, doc)) return ReqError.NotFound("需求文件不存在。");
 
         string? current = null;
-        if (doc.Status is RequirementDocumentStatus.InReview or RequirementDocumentStatus.Draft)
+        // 凍結後同樣重算：讓「目前內容」與基準雜湊持續可比對，繞過系統直接改資料庫時會顯示不一致
+        if (doc.Status is RequirementDocumentStatus.InReview or RequirementDocumentStatus.Draft or RequirementDocumentStatus.Frozen)
         {
             var items = await db.Items.AsNoTracking().Where(i => i.RequirementDocId == id).ToListAsync(ct).ConfigureAwait(false);
             var clarifications = await db.Clarifications.AsNoTracking().Where(c => c.RequirementDocId == id).ToListAsync(ct).ConfigureAwait(false);

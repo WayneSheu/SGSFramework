@@ -24,12 +24,14 @@ public static class ServiceCollectionExtensions
 
         services.AddSingleton<ReqAiQueue>();
         services.AddScoped<ReqAuditWriter>();
+        services.AddScoped<ReqLinkService>();
         services.AddScoped<RequirementDocumentService>();
         services.AddScoped<ReqAiJobService>();
         services.AddScoped<RequirementExtractionService>();
         services.AddScoped<RequirementReviewService>();
         services.AddScoped<ReqExportService>();
         services.AddScoped<ReqArtifactService>();
+        services.AddScoped<ReqBaselineChangeService>();
         services.AddScoped<ReqDownstreamService>();
         services.AddScoped<ReqScopeService>();
         services.AddScoped<ReqInteractiveJobService>();

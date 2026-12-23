@@ -1,5 +1,6 @@
 using SGS.Modules.REQ.Application.Rules;
 using SGS.Modules.REQ.Infrastructure.Entities;
+using SGSFramework.Core.ProjectContracts;
 
 namespace SGS.Modules.REQ.Application.Contracts;
 
@@ -179,7 +180,33 @@ public sealed record PushQuoteRequest(Guid? OpportunityId);
 
 public sealed record PushDto(
     Guid Id, Guid BaselineId, PushTarget Target, Guid TargetId, PushStatus Status, int Attempts, string? Error, string? ResultSummary,
-    string RequestedBy, DateTimeOffset RequestedAtUtc, DateTimeOffset? CompletedAtUtc);
+    string RequestedBy, DateTimeOffset RequestedAtUtc, DateTimeOffset? CompletedAtUtc, string? TargetName = null,
+    Guid? ResultId = null);
+
+/// <summary>
+/// 生效基準與「最近一次推送到該專案的其他版本」之差異。<see cref="FromBaselineId"/> 為 null 表示首次推送，不需要變更單。
+/// </summary>
+public sealed record BaselineChangeDto(
+    Guid? ProjectId, Guid? FromBaselineId, int? FromVersion, Guid ToBaselineId, int ToVersion,
+    BaselineDiff Diff, IReadOnlyList<AffectedTicketDto> AffectedTickets, BaselineChangeRequestDto? ChangeRequest,
+    bool CanPush, string? BlockReason);
+
+/// <summary>已刪除或移出範圍的條目，在 PMS 既有的工單。</summary>
+public sealed record AffectedTicketDto(Guid TaskId, string Title, IReadOnlyList<string> ItemCodes);
+
+public sealed record BaselineChangeRequestDto(Guid Id, string CrNo, ChangeRequestOutcome? Outcome, string StatusName);
+
+/// <summary>由基準差異開立變更單；CustomerInitiated 為 true 時建為客戶 CR，否則為內部 CR。</summary>
+public sealed record OpenBaselineChangeRequest(Guid? ProjectId, bool CustomerInitiated);
+
+/// <summary>關聯選項搜尋（PMS 專案、QTN 商機共用）。</summary>
+public sealed record LinkOptionSearchRequest(string? Keyword);
+
+/// <summary>可關聯的 PMS 專案或 QTN 商機；<see cref="Note"/> 為補充說明（客戶、是否已有報價）。</summary>
+public sealed record LinkOptionDto(Guid Id, string Code, string Name, string? Note = null);
+
+/// <summary>需求文件目前的關聯；看不到的專案或商機為 null。<see cref="CrProject"/> 為範疇蔓延開 CR 時會使用的專案。</summary>
+public sealed record DocumentLinksDto(LinkOptionDto? Project, LinkOptionDto? Opportunity, Guid? CrProjectId, LinkOptionDto? CrProject);
 
 /// <summary>範疇偵測：來源為貼上文字或 MTG 會議逐字稿（二擇一）。</summary>
 public sealed record ScopeCheckRequest(string? Text, Guid? MeetingId);

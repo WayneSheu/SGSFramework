@@ -82,6 +82,8 @@ public sealed record BaselineClarification(
 
 public sealed record TicketPlan
 {
+    /// <summary>拆解時比對的先前基準；null 表示完整拆解，有值表示只涵蓋與該版的差異（由伺服器寫入）。</summary>
+    [JsonPropertyName("compared_baseline_id")] public Guid? ComparedBaselineId { get; init; }
     /// <summary>此計畫依據的凍結基準（由伺服器寫入，不採用用戶端值）。</summary>
     [JsonPropertyName("baseline_id")] public Guid? BaselineId { get; init; }
     [JsonPropertyName("epics")] public List<TicketPlanEpic> Epics { get; init; } = [];
@@ -130,6 +132,7 @@ public static class TicketPlanRules
     public static TicketPlan Normalize(TicketPlan plan) => new()
     {
         BaselineId = plan.BaselineId,
+        ComparedBaselineId = plan.ComparedBaselineId,
         Epics = plan.Epics.Select(e => e with
         {
             TempId = e.TempId.Trim(),
@@ -144,6 +147,19 @@ public static class TicketPlanRules
                 BlockedByTempIds = t.BlockedByTempIds.Select(x => x.Trim()).Where(x => x.Length > 0).Distinct(StringComparer.Ordinal).ToList(),
                 RequirementItemCodes = t.RequirementItemCodes.Select(x => x.Trim()).Where(x => x.Length > 0).Distinct(StringComparer.Ordinal).ToList()
             }).ToList()
+        }).ToList()
+    };
+
+    /// <summary>
+    /// 為所有 temp_id 加前綴。內容改回舊版時沿用舊基準，PMS 冪等標記 [REQ:baselineId:tempId] 會與當時的工單相同，
+    /// 不加前綴新工單會被當成既有而略過。
+    /// </summary>
+    public static TicketPlan PrefixIds(TicketPlan plan, string prefix) => plan with
+    {
+        Epics = plan.Epics.Select(e => e with
+        {
+            TempId = prefix + e.TempId,
+            Tickets = e.Tickets.Select(t => t with { TempId = prefix + t.TempId, BlockedByTempIds = t.BlockedByTempIds.Select(b => prefix + b).ToList() }).ToList()
         }).ToList()
     };
 
@@ -192,7 +208,7 @@ public static class TicketPlanRules
                 else if (!ticketIds.Contains(b)) Error($"工單 {t.TempId} 依賴的「{b}」不存在。");
             }
             foreach (var c in t.RequirementItemCodes.Where(c => !knownCodes.Contains(c)))
-                Error($"工單 {t.TempId} 對應的條目 {c} 不在基準內。");
+                Error($"工單 {t.TempId} 對應的條目 {c} 不在{(plan.ComparedBaselineId is null ? "基準內" : "此次變更範圍內")}。");
             if (t.RequirementItemCodes.Count == 0) Warn($"工單 {t.TempId} 未對應任何需求條目（無法追溯）。");
         }
 

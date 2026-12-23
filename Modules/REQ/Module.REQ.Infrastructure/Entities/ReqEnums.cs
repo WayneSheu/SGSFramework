@@ -212,7 +212,10 @@ public enum ScopeDisposition
 public enum PushTarget
 {
     PmsTasks = 0,
-    QtnQuote = 1
+    QtnQuote = 1,
+
+    /// <summary>基準變更開立的 PMS 需求變更單（同步建立，不經 Outbox）。</summary>
+    PmsChangeRequest = 2
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]

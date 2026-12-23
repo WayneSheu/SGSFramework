@@ -17,6 +17,7 @@ namespace SGS.Modules.PMS.Application.Services;
 /// <para>
 /// 權限：專案不存在或呼叫者不是內部成員 → 404（防 IDOR）；內部成員但非 PM → 403。
 /// 冪等：需求描述帶 <c>[REQ-FINDING:{發現識別碼}]</c> 標記；同專案已有此標記的 CR 時直接回傳（AlreadyExisted），不重複建單。
+/// 基準變更改用 <c>[REQ-BASELINE:{基準識別碼}]</c>，且已取消的 CR 不算既有，可重新開立。
 /// </para>
 /// </summary>
 public sealed class ChangeRequestIntake(ChangeRequestService changeRequests, PMSDbContext db) : IChangeRequestIntake
@@ -27,12 +28,37 @@ public sealed class ChangeRequestIntake(ChangeRequestService changeRequests, PMS
 
     public static string Marker(Guid findingId) => $"[REQ-FINDING:{findingId:N}]";
 
+    public static string BaselineMarker(Guid baselineId) => $"[REQ-BASELINE:{baselineId:N}]";
+
+    private static string MarkerFor(ChangeRequestOrigin origin, Guid key) =>
+        origin == ChangeRequestOrigin.BaselineChange ? BaselineMarker(key) : Marker(key);
+
+    public async Task<ChangeRequestState?> GetStateAsync(Guid projectId, Guid changeRequestId, CancellationToken cancellationToken = default)
+    {
+        var row = await db.ChangeRequests.AsNoTracking()
+            .Where(c => c.Id == changeRequestId && c.ProjectId == projectId)
+            .Select(c => new { c.Id, c.CrNo, c.Status })
+            .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
+        if (row is null) return null;
+        var (outcome, name) = row.Status switch
+        {
+            CrStatus.Approved => (ChangeRequestOutcome.Approved, "已核准"),
+            CrStatus.Rejected => (ChangeRequestOutcome.Rejected, "已駁回"),
+            CrStatus.Deferred => (ChangeRequestOutcome.Deferred, "暫緩"),
+            CrStatus.Cancelled => (ChangeRequestOutcome.Cancelled, "已取消"),
+            CrStatus.PendingDecision => (ChangeRequestOutcome.InProgress, "待決策"),
+            CrStatus.PendingSign => (ChangeRequestOutcome.InProgress, "待簽核"),
+            _ => (ChangeRequestOutcome.InProgress, "已受理")
+        };
+        return new ChangeRequestState(row.Id, row.CrNo, outcome, name);
+    }
+
     public async Task<IntegrationResult<ChangeRequestIntakeResult>> CreateAsync(ChangeRequestIntakeRequest request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
 
         if (request.ProjectId == Guid.Empty || request.FindingId == Guid.Empty)
-            return IntegrationResult<ChangeRequestIntakeResult>.Failure("請指定專案與範疇蔓延發現。", 400);
+            return IntegrationResult<ChangeRequestIntakeResult>.Failure("請指定專案與變更來源。", 400);
         if (request.UserId == Guid.Empty || string.IsNullOrWhiteSpace(request.Actor))
             return IntegrationResult<ChangeRequestIntakeResult>.Failure("缺少操作者身分。", 400);
         if (string.IsNullOrWhiteSpace(request.Title) || request.Title.Trim().Length > MaxTitle)
@@ -51,9 +77,11 @@ public sealed class ChangeRequestIntake(ChangeRequestService changeRequests, PMS
         if (!ProjectAccessPolicy.IsPm(request.UserId, members))
             return IntegrationResult<ChangeRequestIntakeResult>.Failure("僅專案 PM 可建立 CR（SOP 4.1：新需求一律由 PM 建立 CR 單）。", 403);
 
-        var marker = Marker(request.FindingId);
+        var marker = MarkerFor(request.Origin, request.FindingId);
+        var ignoreCancelled = request.Origin == ChangeRequestOrigin.BaselineChange;
         var existing = await db.ChangeRequests.AsNoTracking()
-            .Where(c => c.ProjectId == request.ProjectId && c.Description.Contains(marker))
+            .Where(c => c.ProjectId == request.ProjectId && c.Description.Contains(marker)
+                        && (!ignoreCancelled || c.Status != CrStatus.Cancelled))
             .Select(c => new { c.Id, c.CrNo })
             .FirstOrDefaultAsync(cancellationToken).ConfigureAwait(false);
         if (existing is not null)
@@ -61,7 +89,7 @@ public sealed class ChangeRequestIntake(ChangeRequestService changeRequests, PMS
 
         var created = await changeRequests.CreateAsync(request.UserId, request.Actor,
             new CreateCrRequest(request.ProjectId, request.CustomerInitiated ? CrKind.Customer : CrKind.Internal,
-                request.Title.Trim(), BuildDescription(request.Description, request.FindingId)), cancellationToken).ConfigureAwait(false);
+                request.Title.Trim(), BuildDescription(request.Description, marker)), cancellationToken).ConfigureAwait(false);
 
         return created is { Error: null, Value: { } cr }
             ? IntegrationResult<ChangeRequestIntakeResult>.Success(new ChangeRequestIntakeResult(cr.Id, cr.CrNo, false))
@@ -69,9 +97,9 @@ public sealed class ChangeRequestIntake(ChangeRequestService changeRequests, PMS
     }
 
     /// <summary>需求描述＝REQ 提供的內容（含凍結基準條款與 SHA-256），最後一行為冪等標記。</summary>
-    public static string BuildDescription(string description, Guid findingId)
+    public static string BuildDescription(string description, string marker)
     {
         ArgumentNullException.ThrowIfNull(description);
-        return $"{description.Trim()}\n\n{Marker(findingId)}";
+        return $"{description.Trim()}\n\n{marker}";
     }
 }

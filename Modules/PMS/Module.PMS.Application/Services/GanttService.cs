@@ -11,7 +11,7 @@ namespace SGS.Modules.PMS.Application.Services;
 /// 並自動疊加既有資料的里程碑（需求凍結線、Gate 放行、上線檢核表預計上線日、已核准 CR 的新上線日、UAT 驗收）。
 /// PM／Tech Lead 維護全部；被指派者只能更新自己任務的進度；內部成員可檢視；客戶與非成員一律 404。
 /// </summary>
-public sealed class GanttService(PMSDbContext db, TimeProvider clock)
+public sealed class GanttService(PMSDbContext db, HolidayService holidays, TimeProvider clock)
 {
     private static readonly (ProjectPhase Phase, string Name)[] SeedPhases =
     [
@@ -185,7 +185,7 @@ public sealed class GanttService(PMSDbContext db, TimeProvider clock)
         Touch(task, actor, now);
 
         var shifted = 0;
-        if (datesChanged && request.Cascade && !hasChildren) shifted = Cascade(c, [task.Id], actor, now);
+        if (datesChanged && request.Cascade && !hasChildren) shifted = await CascadeAsync(c, [task.Id], actor, now, ct).ConfigureAwait(false);
 
         return await SaveAsync(new GanttMutationResult(task.Id, shifted), ct).ConfigureAwait(false);
     }
@@ -237,7 +237,7 @@ public sealed class GanttService(PMSDbContext db, TimeProvider clock)
             movedLeaves = [task.Id];
         }
 
-        var shifted = request.Cascade ? Cascade(c, movedLeaves, actor, now) : 0;
+        var shifted = request.Cascade ? await CascadeAsync(c, movedLeaves, actor, now, ct).ConfigureAwait(false) : 0;
         return await SaveAsync(new GanttMutationResult(taskId, shifted), ct).ConfigureAwait(false);
     }
 
@@ -358,7 +358,7 @@ public sealed class GanttService(PMSDbContext db, TimeProvider clock)
         db.ProjectTaskDependencies.Add(dependency);
         c.Deps.Add(dependency);
 
-        var shifted = request.Cascade ? Cascade(c, [pred.Id], actor, clock.GetUtcNow()) : 0;
+        var shifted = request.Cascade ? await CascadeAsync(c, [pred.Id], actor, clock.GetUtcNow(), ct).ConfigureAwait(false) : 0;
         return await SaveAsync(new GanttMutationResult(succ.Id, shifted), ct).ConfigureAwait(false);
     }
 
@@ -587,11 +587,15 @@ public sealed class GanttService(PMSDbContext db, TimeProvider clock)
         }
     }
 
-    /// <summary>連動順延後繼任務（只動葉子任務），回傳被順延的數量。</summary>
-    private static int Cascade(Context c, IReadOnlyCollection<Guid> movedIds, string actor, DateTimeOffset now)
+    /// <summary>連動順延後繼任務（只動葉子任務，依 CAL 工作日曆跳過週末與假日），回傳被順延的數量。</summary>
+    private async Task<int> CascadeAsync(Context c, IReadOnlyCollection<Guid> movedIds, string actor, DateTimeOffset now, CancellationToken ct)
     {
+        if (!c.Deps.Any(d => movedIds.Contains(d.PredecessorId))) return 0;
+
         var leaves = c.Tasks.Where(t => !HasChildren(c, t.Id)).ToDictionary(t => t.Id, t => (t.StartDate, t.EndDate));
-        var shifts = GanttRules.CascadeShifts(leaves, ToDependencies(c.Deps), movedIds);
+        // 順延可能超出目前最晚結束日，往後多載入兩年的假日
+        var calendar = await holidays.LoadCalendarAsync(leaves.Values.Min(l => l.StartDate), leaves.Values.Max(l => l.EndDate).AddYears(2), ct).ConfigureAwait(false);
+        var shifts = GanttRules.CascadeShifts(leaves, ToDependencies(c.Deps), movedIds, calendar);
         if (shifts.Count == 0) return 0;
 
         var byId = c.Tasks.ToDictionary(t => t.Id);

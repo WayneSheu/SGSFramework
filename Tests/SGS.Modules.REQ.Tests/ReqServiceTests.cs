@@ -44,8 +44,9 @@ internal sealed class StubAiProvider(IChatClient client, bool enabled = true) : 
 
 internal sealed class Fixture : IAsyncDisposable
 {
-    public Fixture(IChatClient? chat = null, bool aiEnabled = true)
+    public Fixture(IChatClient? chat = null, bool aiEnabled = true, IMeetingProjectLookup? projects = null, IRequirementOpportunityLookup? opportunities = null)
     {
+        Links = new ReqLinkService(projects ?? new NullMeetingProjectLookup(), opportunities ?? new NullRequirementOpportunityLookup());
         var opts = new DbContextOptionsBuilder<REQDbContext>().UseInMemoryDatabase(Guid.NewGuid().ToString())
             .ConfigureWarnings(w => w.Ignore(InMemoryEventId.TransactionIgnoredWarning)).Options;
         Db = new REQDbContext(opts);
@@ -56,13 +57,14 @@ internal sealed class Fixture : IAsyncDisposable
         Chat = chat ?? new StubChatClient(_ => "{}");
         Ai = new StubAiProvider(Chat, aiEnabled);
         Files = new NullFileManagementService(NullLogger<NullFileManagementService>.Instance);
-        Documents = new RequirementDocumentService(Db, Audit, Clock);
+        Documents = new RequirementDocumentService(Db, Links, Audit, Clock);
         Jobs = new ReqAiJobService(Db, Audit, Queue, Ai, new NullMeetingTranscriptSource(), Files, new DocumentTextExtractor(), Options, Clock);
         Extraction = new RequirementExtractionService(Db, Audit, Queue, Ai, Scheduler, new NullMeetingTranscriptSource(), Files,
             new DocumentTextExtractor(), Options, Clock, NullLogger<RequirementExtractionService>.Instance);
     }
 
     public REQDbContext Db { get; }
+    public ReqLinkService Links { get; }
     public TimeProvider Clock { get; }
     public ReqAuditWriter Audit { get; }
     public Microsoft.Extensions.Options.IOptions<ReqOptions> Options { get; }

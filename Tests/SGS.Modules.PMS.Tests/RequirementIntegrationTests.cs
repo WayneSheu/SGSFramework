@@ -43,7 +43,7 @@ public class RequirementIntegrationTests
         db.ChangeTracker.Clear();
 
         var holidays = new HolidayService(new NullWorkCalendarProvider());
-        var gantt = new GanttService(db, TimeProvider.System);
+        var gantt = new GanttService(db, holidays, TimeProvider.System);
         var crs = new ChangeRequestService(db, holidays, TimeProvider.System, new FakeGovernance(false));
         return new Env(db, new RequirementTaskWriteback(gantt, holidays, db), new ChangeRequestIntake(crs, db), pid);
     }
@@ -62,6 +62,18 @@ public class RequirementIntegrationTests
                 ]);
 
     // ---------- 工單寫回 ----------
+
+    [Fact]
+    public async Task Writeback_dependent_ticket_skips_weekend()
+    {
+        var env = await CreateAsync();
+        var epic = new RequirementEpicItem("E-1", "登入", null, [Ticket("T-1", 3), Ticket("T-2", 3, "T-1")]);
+        (await env.Writeback.WriteAsync(Request(env.ProjectId, Pm, null, epic))).Succeeded.Should().BeTrue();
+
+        // T-1 週一～週三；T-2 週四起 3 個工作天 → 跨週末到下週一
+        var task = await env.Db.ProjectTasks.AsNoTracking().SingleAsync(t => t.Name == "工單 T-2");
+        (task.StartDate, task.EndDate).Should().Be((Monday.AddDays(3), Monday.AddDays(7)));
+    }
 
     [Fact]
     public async Task Writeback_creates_epics_tickets_and_dependencies_with_parent_links()
@@ -265,6 +277,31 @@ public class RequirementIntegrationTests
         second.Value.ChangeRequestId.Should().Be(first.Value!.ChangeRequestId);
         second.Value.CrNo.Should().Be(first.Value.CrNo);
         (await env.Db.ChangeRequests.CountAsync()).Should().Be(1);
+    }
+
+    [Fact]
+    public async Task Baseline_cr_is_idempotent_until_cancelled_and_reports_state()
+    {
+        var env = await CreateAsync();
+        var baseline = Guid.NewGuid();
+        var request = CrRequest(env.ProjectId, Pm, baseline) with { Origin = ChangeRequestOrigin.BaselineChange };
+        var first = (await env.Intake.CreateAsync(request)).Value ?? throw new InvalidOperationException();
+        (await env.Intake.CreateAsync(request)).Value?.ChangeRequestId.Should().Be(first.ChangeRequestId);
+        (await env.Intake.GetStateAsync(env.ProjectId, first.ChangeRequestId))?.Outcome.Should().Be(ChangeRequestOutcome.InProgress);
+        (await env.Intake.GetStateAsync(Guid.NewGuid(), first.ChangeRequestId)).Should().BeNull("必須是同一專案的單");
+
+        async Task SetAsync(CrStatus status)
+        {
+            (await env.Db.ChangeRequests.SingleAsync(c => c.Id == first.ChangeRequestId)).Status = status;
+            await env.Db.SaveChangesAsync();
+            env.Db.ChangeTracker.Clear();
+        }
+        await SetAsync(CrStatus.Approved);
+        (await env.Intake.GetStateAsync(env.ProjectId, first.ChangeRequestId))?.Outcome.Should().Be(ChangeRequestOutcome.Approved);
+        await SetAsync(CrStatus.Rejected);
+        (await env.Intake.CreateAsync(request)).Value?.AlreadyExisted.Should().BeTrue("駁回的單不可靠重開繞過");
+        await SetAsync(CrStatus.Cancelled);
+        (await env.Intake.CreateAsync(request)).Value?.AlreadyExisted.Should().BeFalse();
     }
 
     [Fact]

@@ -112,6 +112,9 @@ public sealed class RequirementReviewTests
         (await reviews.SignAsync(Arch, id, new SignoffRequest(SignoffRole.Architect, SignoffDecision.Approve, hash, null))).IsSuccess.Should().BeTrue();
         var final = (await reviews.SignAsync(Eng, id, new SignoffRequest(SignoffRole.Engineering, SignoffDecision.Approve, hash, null))).Value ?? throw new InvalidOperationException();
         final.Status.Should().Be(RequirementDocumentStatus.Frozen);
+        // 凍結後仍重算目前內容，未變更時須與送審雜湊一致
+        final.CurrentHash.Should().Be(hash);
+        final.HashMatches.Should().BeTrue();
 
         var baselines = await reviews.ListBaselinesAsync(Owner, id);
         var b = baselines.Should().ContainSingle().Subject;
@@ -128,6 +131,28 @@ public sealed class RequirementReviewTests
 
         var actions = await f.Db.AuditHistories.Where(a => a.RequirementDocId == id).Select(a => a.Action).ToListAsync();
         actions.Should().Contain([RequirementAuditAction.SubmitReview, RequirementAuditAction.Signoff, RequirementAuditAction.Freeze, RequirementAuditAction.VerifyHash]);
+    }
+
+    [Fact]
+    public async Task Frozen_Document_Content_Changed_Outside_System_Reports_Mismatch()
+    {
+        await using var f = new Fixture();
+        var reviews = Reviews(f);
+        var id = await ReadyDocumentAsync(f);
+        var hash = (await reviews.SubmitAsync(Owner, id, Submit())).Value?.SubmittedHash ?? throw new InvalidOperationException();
+        foreach (var (who, role) in new[] { (Pm, SignoffRole.ProjectManager), (Arch, SignoffRole.Architect), (Eng, SignoffRole.Engineering) })
+            await reviews.SignAsync(who, id, new SignoffRequest(role, SignoffDecision.Approve, hash, null));
+
+        // 模擬繞過系統直接改資料庫的需求條目
+        f.Db.ChangeTracker.Clear();
+        var item = await f.Db.Items.FirstAsync(i => i.RequirementDocId == id);
+        item.Title += "（竄改）";
+        await f.Db.SaveChangesAsync();
+
+        var status = (await reviews.GetStatusAsync(Owner, id)).Value ?? throw new InvalidOperationException();
+        status.Status.Should().Be(RequirementDocumentStatus.Frozen);
+        status.CurrentHash.Should().NotBeNull().And.NotBe(hash);
+        status.HashMatches.Should().BeFalse();
     }
 
     [Fact]

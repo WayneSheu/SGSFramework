@@ -213,7 +213,7 @@ public class GanttRulesTests
         };
 
         var shifts = GanttRules.CascadeShifts(leaves,
-            [new GanttDependency(Guid.NewGuid(), a, b, 0), new GanttDependency(Guid.NewGuid(), b, c, 0)], [a]).ToDictionary(s => s.TaskId);
+            [new GanttDependency(Guid.NewGuid(), a, b, 0), new GanttDependency(Guid.NewGuid(), b, c, 0)], [a], EveryDay).ToDictionary(s => s.TaskId);
 
         shifts[b].Start.Should().Be(D(11));      // B：4 天，11~14
         shifts[b].End.Should().Be(D(14));
@@ -228,7 +228,7 @@ public class GanttRulesTests
         Guid a = Guid.NewGuid(), b = Guid.NewGuid();
         var leaves = new Dictionary<Guid, (DateOnly, DateOnly)> { [a] = (D(1), D(3)), [b] = (D(20), D(22)) };
 
-        GanttRules.CascadeShifts(leaves, [new GanttDependency(Guid.NewGuid(), a, b, 0)], [a]).Should().BeEmpty();
+        GanttRules.CascadeShifts(leaves, [new GanttDependency(Guid.NewGuid(), a, b, 0)], [a], EveryDay).Should().BeEmpty();
     }
 
     [Fact]
@@ -242,7 +242,7 @@ public class GanttRulesTests
         };
 
         var shifts = GanttRules.CascadeShifts(leaves,
-            [new GanttDependency(Guid.NewGuid(), a, b, 2), new GanttDependency(Guid.NewGuid(), unrelatedPred, unrelated, 0)], [a]);
+            [new GanttDependency(Guid.NewGuid(), a, b, 2), new GanttDependency(Guid.NewGuid(), unrelatedPred, unrelated, 0)], [a], EveryDay);
 
         shifts.Should().ContainSingle();
         shifts[0].TaskId.Should().Be(b);
@@ -257,14 +257,55 @@ public class GanttRulesTests
         var leaves = new Dictionary<Guid, (DateOnly, DateOnly)> { [p1] = (D(1), D(10)), [p2] = (D(1), D(14)), [s] = (D(5), D(6)) };
 
         var shifts = GanttRules.CascadeShifts(leaves,
-            [new GanttDependency(Guid.NewGuid(), p1, s, 0), new GanttDependency(Guid.NewGuid(), p2, s, 0)], [p1, p2]);
+            [new GanttDependency(Guid.NewGuid(), p1, s, 0), new GanttDependency(Guid.NewGuid(), p2, s, 0)], [p1, p2], EveryDay);
 
         shifts.Should().ContainSingle().Which.Start.Should().Be(D(15));
     }
 
     [Fact]
     public void Cascade_NoSuccessors_ReturnsEmpty() =>
-        GanttRules.CascadeShifts(new Dictionary<Guid, (DateOnly, DateOnly)> { [Guid.NewGuid()] = (D(1), D(2)) }, [], [Guid.NewGuid()]).Should().BeEmpty();
+        GanttRules.CascadeShifts(new Dictionary<Guid, (DateOnly, DateOnly)> { [Guid.NewGuid()] = (D(1), D(2)) }, [], [Guid.NewGuid()], EveryDay).Should().BeEmpty();
+
+    /// <summary>每天都是工作日：上面的案例只驗證相依傳遞，不受週末影響。</summary>
+    private static readonly WorkCalendar EveryDay =
+        new(Enumerable.Range(0, 400).Select(i => new HolidayEntry(new DateOnly(2026, 1, 1).AddDays(i), true)));
+
+    private static DateOnly Dec(int day) => new(2026, 12, day);
+
+    [Fact]
+    public void Cascade_Skips_Weekend_And_Holiday_And_Keeps_Workdays()
+    {
+        Guid a = Guid.NewGuid(), b = Guid.NewGuid(), c = Guid.NewGuid();
+        var calendar = new WorkCalendar([new HolidayEntry(Dec(25), false)]);
+        // 12/22（二）～24（四）各 3 個工作天；12/25 放假、26～27 週末
+        var leaves = new Dictionary<Guid, (DateOnly, DateOnly)> { [a] = (Dec(22), Dec(24)), [b] = (Dec(22), Dec(24)), [c] = (Dec(22), Dec(24)) };
+
+        var shifts = GanttRules.CascadeShifts(leaves,
+            [new GanttDependency(Guid.NewGuid(), a, b, 0), new GanttDependency(Guid.NewGuid(), b, c, 0)], [a], calendar).ToDictionary(s => s.TaskId);
+
+        (shifts[b].Start, shifts[b].End).Should().Be((Dec(28), Dec(30)));
+        (shifts[c].Start, shifts[c].End).Should().Be((Dec(31), new DateOnly(2027, 1, 4)));   // 跨越 1/2～1/3 週末
+    }
+
+    [Fact]
+    public void Cascade_Uses_Makeup_Workday_And_Leaves_Valid_Weekend_Task_Alone()
+    {
+        Guid a = Guid.NewGuid(), b = Guid.NewGuid(), weekend = Guid.NewGuid();
+        var calendar = new WorkCalendar([new HolidayEntry(Dec(19), true)]);   // 週六補班
+        var leaves = new Dictionary<Guid, (DateOnly, DateOnly)> { [a] = (Dec(17), Dec(18)), [b] = (Dec(18), Dec(18)), [weekend] = (Dec(20), Dec(20)) };
+
+        var shifts = GanttRules.CascadeShifts(leaves,
+            [new GanttDependency(Guid.NewGuid(), a, b, 0), new GanttDependency(Guid.NewGuid(), a, weekend, 0)], [a], calendar);
+
+        shifts.Should().ContainSingle().Which.Should().Be(new GanttShift(b, Dec(19), Dec(19), 1));
+    }
+
+    [Theory]
+    [InlineData(21, 27, 5)]   // 週一～週日
+    [InlineData(24, 28, 3)]   // 跨週末
+    [InlineData(26, 27, 2)]   // 全為週末：以日曆天計
+    public void WorkdaySpan_Counts_Workdays(int start, int end, int expected) =>
+        GanttRules.WorkdaySpan(new WorkCalendar(), Dec(start), Dec(end)).Should().Be(expected);
 
     // ---------- 偏差與逾期 ----------
 

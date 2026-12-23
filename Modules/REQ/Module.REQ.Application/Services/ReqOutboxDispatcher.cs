@@ -16,6 +16,7 @@ namespace SGS.Modules.REQ.Application.Services;
 
 /// <summary>
 /// REQ Outbox 投遞：<c>req.push</c>（PMS 工單／QTN 報價草稿）與 <c>req.vector.sync</c>（AnythingLLM）。
+/// 多個執行個體可能共用同一資料庫：處理前先以條件更新認領（<see cref="TryClaimAsync"/>），避免同一筆同時寫入下游兩次。
 /// 下游 5xx 或連線失敗 → 指數退避重試；4xx（權限、驗證、衝突）→ 直接標記推送失敗，不重試。
 /// </summary>
 public sealed class ReqOutboxDispatcher(
@@ -30,6 +31,9 @@ public sealed class ReqOutboxDispatcher(
     public const string VectorSyncEventType = "req.vector.sync";
     public const int PushMaxRetries = 8;
 
+    /// <summary>認領期限：處理途中程序終止時，期滿後由其他執行個體接手。</summary>
+    public static readonly TimeSpan ClaimLease = TimeSpan.FromMinutes(5);
+
     public async Task<int> DispatchPendingAsync(int batchSize, CancellationToken ct)
     {
         var now = clock.GetUtcNow().UtcDateTime;
@@ -39,13 +43,30 @@ public sealed class ReqOutboxDispatcher(
                         && (m.ScheduledAtUtc == null || m.ScheduledAtUtc <= now))
             .OrderBy(m => m.OccurredOnUtc).Take(Math.Clamp(batchSize, 1, 100))
             .ToListAsync(ct).ConfigureAwait(false);
+        var handled = 0;
         foreach (var message in batch)
         {
+            // InMemory 提供者（單元測試）不支援 ExecuteUpdate，且沒有跨程序競爭
+            if (db.Database.IsRelational()
+                && !await TryClaimAsync(db.OutboxMessages, message.Id, clock.GetUtcNow().UtcDateTime, ct).ConfigureAwait(false)) continue;
+            handled++;
             if (message.Type == ReqDownstreamService.PushEventType) await DispatchPushAsync(message, ct).ConfigureAwait(false);
             else await DispatchVectorAsync(message, ct).ConfigureAwait(false);
             await db.SaveChangesAsync(ct).ConfigureAwait(false);
         }
-        return batch.Count;
+        return handled;
+    }
+
+    /// <summary>
+    /// 以單一 UPDATE 認領訊息：把下次處理時間往後推一個 <see cref="ClaimLease"/>。資料列鎖保證同時只有一個執行個體更新成功；
+    /// 沿用既有的 ScheduledAtUtc 條件，因此尚未升級的舊版執行個體也會略過已認領的訊息。
+    /// </summary>
+    public static async Task<bool> TryClaimAsync(IQueryable<OutboxMessage> messages, Guid id, DateTime nowUtc, CancellationToken ct)
+    {
+        DateTime? leaseUntil = nowUtc.Add(ClaimLease);
+        return await messages
+            .Where(m => m.Id == id && m.ProcessedOnUtc == null && !m.IsDead && (m.ScheduledAtUtc == null || m.ScheduledAtUtc <= nowUtc))
+            .ExecuteUpdateAsync(u => u.SetProperty(m => m.ScheduledAtUtc, leaseUntil), ct).ConfigureAwait(false) == 1;
     }
 
     private async Task DispatchPushAsync(OutboxMessage message, CancellationToken ct)

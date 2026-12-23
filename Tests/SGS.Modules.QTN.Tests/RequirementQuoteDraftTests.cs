@@ -67,6 +67,28 @@ public class RequirementQuoteDraftTests
         ["行動 App"]);
 
     [Fact]
+    public async Task Opportunity_Lookup_Lists_Only_Open_Opportunities_Where_User_Is_Sales()
+    {
+        var env = await CreateAsync();
+        var lookup = new RequirementOpportunityLookup(new QtnAccess(env.Db));
+
+        var row = (await lookup.SearchAsync(Sales, "2026-001", 50)).Should().ContainSingle().Subject;
+        row.Should().Be(new RequirementOpportunityInfo(env.OpportunityId, "OP-2026-001", "商機", "客戶", false));
+        (await lookup.SearchAsync(Sales, "查無此商機", 50)).Should().BeEmpty();
+        (await lookup.SearchAsync(TechLead, null, 50)).Should().BeEmpty("非業務不能建立報價");
+        (await lookup.GetManyAsync(TechLead, [env.OpportunityId])).Should().ContainKey(env.OpportunityId, "成員仍可看到名稱");
+        (await lookup.GetManyAsync(Outsider, [env.OpportunityId])).Should().BeEmpty();
+
+        (await env.Svc.CreateDraftAsync(Request(env.OpportunityId, Sales))).Succeeded.Should().BeTrue();
+        (await lookup.SearchAsync(Sales, null, 50)).Should().ContainSingle().Which.HasQuotes.Should().BeTrue();
+
+        var entity = await env.Db.Opportunities.FirstAsync(o => o.Id == env.OpportunityId);
+        entity.Status = OpportunityStatus.Lost;
+        await env.Db.SaveChangesAsync();
+        (await lookup.SearchAsync(Sales, null, 50)).Should().BeEmpty();
+    }
+
+    [Fact]
     public async Task Creates_Draft_With_Hierarchy_And_Pert_Effort()
     {
         var env = await CreateAsync();

@@ -20,6 +20,9 @@ public sealed record InteractiveParameters(Guid UserId, string Name, bool ViewAl
 /// <summary>SelfCorrect 作業的內容（mermaid.parse 的錯誤訊息不含需求原文）。</summary>
 public sealed record SelfCorrectJobPayload(Guid ArtifactId, string ParseError);
 
+/// <summary>TicketBreakdown 作業的內容：預計推送的專案，用於判斷是否只拆解差異。</summary>
+public sealed record TicketPlanJobPayload(Guid? ProjectId);
+
 /// <summary>
 /// 長時間 AI 互動操作（圖表／原型、Mermaid 自我修正、工單計畫、範疇偵測）的非同步化：
 /// 送出時只建立 Queued 作業並回 202，由 <see cref="ReqAiWorker"/> 的互動通道在背景執行，
@@ -59,8 +62,8 @@ public sealed class ReqInteractiveJobService(
         return await SubmitAsync(caller, documentId.Value, AiJobKind.SelfCorrect, JsonSerializer.Serialize(payload, ReqJson.Options), null, idempotencyKey, ct).ConfigureAwait(false);
     }
 
-    public Task<ReqResult<AiJobDto>> SubmitTicketPlanAsync(ReqCaller caller, Guid documentId, string? idempotencyKey, CancellationToken ct = default) =>
-        SubmitAsync(caller, documentId, AiJobKind.TicketBreakdown, "{}", null, idempotencyKey, ct);
+    public Task<ReqResult<AiJobDto>> SubmitTicketPlanAsync(ReqCaller caller, Guid documentId, string? idempotencyKey, CancellationToken ct = default, Guid? projectId = null) =>
+        SubmitAsync(caller, documentId, AiJobKind.TicketBreakdown, JsonSerializer.Serialize(new TicketPlanJobPayload(projectId), ReqJson.Options), null, idempotencyKey, ct);
 
     public Task<ReqResult<AiJobDto>> SubmitScopeCheckAsync(ReqCaller caller, Guid documentId, ScopeCheckRequest request, string? idempotencyKey, CancellationToken ct = default)
     {
@@ -175,7 +178,8 @@ public sealed class ReqInteractiveJobService(
                 AiJobKind.SelfCorrect => Deserialize<SelfCorrectJobPayload>(parameters.Payload) is { } correct
                     ? (await artifacts.SelfCorrectAsync(caller, correct.ArtifactId, new SelfCorrectRequest(correct.ParseError), ct, jobId).ConfigureAwait(false)).Error
                     : ReqError.Validation("作業參數損毀。"),
-                AiJobKind.TicketBreakdown => (await downstream.GenerateTicketPlanAsync(caller, docId, ct, jobId).ConfigureAwait(false)).Error,
+                AiJobKind.TicketBreakdown => (await downstream.GenerateTicketPlanAsync(caller, docId, ct, jobId,
+                    Deserialize<TicketPlanJobPayload>(parameters.Payload)?.ProjectId).ConfigureAwait(false)).Error,
                 AiJobKind.ScopeCheck => Deserialize<ScopeCheckRequest>(parameters.Payload) is { } check
                     ? (await scope.CheckAsync(caller, docId, check with { Text = pasted }, ct, jobId).ConfigureAwait(false)).Error
                     : ReqError.Validation("作業參數損毀。"),

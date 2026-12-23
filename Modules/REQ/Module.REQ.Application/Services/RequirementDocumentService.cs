@@ -11,7 +11,7 @@ namespace SGS.Modules.REQ.Application.Services;
 /// 可見範圍：擁有者，或具全域檢視權（<see cref="ReqCaller.ViewAllProjects"/>，如審查者／管理者）。
 /// 只有 <see cref="RequirementDocumentStatus.Draft"/> 可編輯；送審中、凍結後須走退回或重新開啟（新修訂版）。
 /// </summary>
-public sealed class RequirementDocumentService(REQDbContext db, ReqAuditWriter audit, TimeProvider clock)
+public sealed class RequirementDocumentService(REQDbContext db, ReqLinkService links, ReqAuditWriter audit, TimeProvider clock)
 {
     public const int MaxPageSize = 100;
     public const int MaxClarificationsPerDocument = 300;
@@ -75,6 +75,7 @@ public sealed class RequirementDocumentService(REQDbContext db, ReqAuditWriter a
         ArgumentNullException.ThrowIfNull(caller);
         ArgumentNullException.ThrowIfNull(request);
         if (ValidateHeader(request.Title, request.CustomerName) is { } err) return ReqError.Validation(err);
+        if (await links.ValidateAsync(caller, request.ProjectId, request.OpportunityId, ct).ConfigureAwait(false) is { } linkError) return linkError;
 
         var now = clock.GetUtcNow();
         var prefix = DocumentNumbering.Prefix(now.Year);
@@ -123,9 +124,13 @@ public sealed class RequirementDocumentService(REQDbContext db, ReqAuditWriter a
 
         var (doc, error) = await LoadEditableAsync(caller, id, ct).ConfigureAwait(false);
         if (doc is null) return error ?? ReqError.NotFound();
+        // 只檢查有變更的關聯：既有關聯的專案日後結案或成員異動，不應擋住草稿儲存
+        if (await links.ValidateAsync(caller, request.ProjectId == doc.ProjectId ? null : request.ProjectId,
+                request.OpportunityId == doc.OpportunityId ? null : request.OpportunityId, ct).ConfigureAwait(false) is { } linkError) return linkError;
         db.Entry(doc).Property(d => d.RowVersion).OriginalValue = rowVersion;
 
         var before = ReqJson.ReadData(doc.DataJson);
+        var linksChanged = doc.ProjectId != request.ProjectId || doc.OpportunityId != request.OpportunityId;
         var data = new RequirementDocumentData { Dimensions = request.Dimensions, Summary = NullIfEmpty(request.Summary) };
         doc.Title = request.Title.Trim();
         doc.CustomerName = NullIfEmpty(request.CustomerName);
@@ -136,7 +141,7 @@ public sealed class RequirementDocumentService(REQDbContext db, ReqAuditWriter a
         Touch(doc, caller);
 
         var changed = data.Dimensions.All().Where(d => before.Dimensions.Get(d.Key) != d.Value).Select(d => d.Key).ToList();
-        audit.Add(doc.Id, RequirementAuditAction.SaveDraft, caller.Name, caller.TraceId, detail: new { section = "header", changed_dimensions = changed });
+        audit.Add(doc.Id, RequirementAuditAction.SaveDraft, caller.Name, caller.TraceId, detail: new { section = "header", changed_dimensions = changed, links_changed = linksChanged });
         return await SaveAndReloadAsync(caller, doc.Id, ct).ConfigureAwait(false);
     }
 

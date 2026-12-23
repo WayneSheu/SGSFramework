@@ -165,10 +165,40 @@ public sealed class NullRequirementQuoteDraft : IRequirementQuoteDraft
         Task.FromResult(IntegrationResult<RequirementQuoteResult>.Failure("報價管理模組（QTN）未安裝，無法建立報價草稿。", 503));
 }
 
+/// <summary>需求文件可關聯的商機（只含挑選與顯示所需的最少欄位，不含任何金額或毛利）。</summary>
+public sealed record RequirementOpportunityInfo(Guid Id, string OpportunityNo, string Title, string CustomerName, bool HasQuotes);
+
+/// <summary>
+/// 需求文件 → 商機查詢（Core 契約）：由 SGS.Modules.QTN 實作。必須套用 QTN 的資料列授權，
+/// 看不到的商機一律當作不存在（防 IDOR）。QTN 未安裝時由 <see cref="NullRequirementOpportunityLookup"/> 接管。
+/// </summary>
+public interface IRequirementOpportunityLookup
+{
+    bool IsAvailable { get; }
+
+    /// <summary>搜尋 <paramref name="userId"/> 可建立報價的商機（進行中且本人為業務），最近異動者在前。</summary>
+    Task<IReadOnlyList<RequirementOpportunityInfo>> SearchAsync(Guid userId, string? keyword, int max, CancellationToken cancellationToken = default);
+
+    /// <summary>以識別碼批次取得可見的商機（不限狀態）；不存在或看不到的不會出現在結果中。</summary>
+    Task<IReadOnlyDictionary<Guid, RequirementOpportunityInfo>> GetManyAsync(Guid userId, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken = default);
+}
+
+public sealed class NullRequirementOpportunityLookup : IRequirementOpportunityLookup
+{
+    public bool IsAvailable => false;
+
+    public Task<IReadOnlyList<RequirementOpportunityInfo>> SearchAsync(Guid userId, string? keyword, int max, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<RequirementOpportunityInfo>>([]);
+
+    public Task<IReadOnlyDictionary<Guid, RequirementOpportunityInfo>> GetManyAsync(Guid userId, IReadOnlyCollection<Guid> ids, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyDictionary<Guid, RequirementOpportunityInfo>>(new Dictionary<Guid, RequirementOpportunityInfo>());
+}
+
 // ---------------------------------- PMS：Scope Creep → CR ----------------------------------
 
 /// <summary>
-/// 範疇蔓延 → 需求變更單（FORM-CR-01）。<see cref="FindingId"/> 為冪等鍵；<see cref="Description"/> 須引用凍結基準條款與 SHA-256。
+/// 範疇蔓延或基準變更 → 需求變更單（FORM-CR-01）。<see cref="FindingId"/> 為冪等鍵（依 <see cref="Origin"/> 為發現或新版基準的識別碼）；
+/// <see cref="Description"/> 須引用凍結基準條款與 SHA-256。
 /// </summary>
 public sealed record ChangeRequestIntakeRequest(
     Guid ProjectId,
@@ -177,9 +207,31 @@ public sealed record ChangeRequestIntakeRequest(
     string Description,
     bool CustomerInitiated,
     Guid UserId,
-    string Actor);
+    string Actor,
+    ChangeRequestOrigin Origin = ChangeRequestOrigin.ScopeFinding);
+
+/// <summary>變更單來源：範疇蔓延發現，或需求基準改版。</summary>
+public enum ChangeRequestOrigin
+{
+    ScopeFinding = 0,
+    BaselineChange = 1
+}
 
 public sealed record ChangeRequestIntakeResult(Guid ChangeRequestId, string CrNo, bool AlreadyExisted);
+
+/// <summary>變更單目前的決策結果；尚在評估、決策或簽核者一律為 <see cref="InProgress"/>。</summary>
+[System.Text.Json.Serialization.JsonConverter(typeof(System.Text.Json.Serialization.JsonStringEnumConverter))]
+public enum ChangeRequestOutcome
+{
+    InProgress = 0,
+    Approved = 1,
+    Rejected = 2,
+    Deferred = 3,
+    Cancelled = 4
+}
+
+/// <summary>變更單狀態；<see cref="StatusName"/> 為可直接顯示的中文名稱。</summary>
+public sealed record ChangeRequestState(Guid ChangeRequestId, string CrNo, ChangeRequestOutcome Outcome, string StatusName);
 
 /// <summary>需求變更單建立（Core 契約）：由 SGS.Modules.PMS 實作，沿用 CR 建立規則（僅專案 PM、專案進行中）。</summary>
 public interface IChangeRequestIntake
@@ -187,6 +239,12 @@ public interface IChangeRequestIntake
     bool IsAvailable { get; }
 
     Task<IntegrationResult<ChangeRequestIntakeResult>> CreateAsync(ChangeRequestIntakeRequest request, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 查詢變更單狀態；專案內沒有該單時回傳 null。不做使用者權限檢查，呼叫端須先確認使用者可檢視來源文件，
+    /// 且識別碼須取自先前 <see cref="CreateAsync"/> 的結果，不可採用用戶端輸入。
+    /// </summary>
+    Task<ChangeRequestState?> GetStateAsync(Guid projectId, Guid changeRequestId, CancellationToken cancellationToken = default);
 }
 
 public sealed class NullChangeRequestIntake : IChangeRequestIntake
@@ -195,4 +253,7 @@ public sealed class NullChangeRequestIntake : IChangeRequestIntake
 
     public Task<IntegrationResult<ChangeRequestIntakeResult>> CreateAsync(ChangeRequestIntakeRequest request, CancellationToken cancellationToken = default) =>
         Task.FromResult(IntegrationResult<ChangeRequestIntakeResult>.Failure("專案管理模組（PMS）未安裝，無法建立需求變更單。", 503));
+
+    public Task<ChangeRequestState?> GetStateAsync(Guid projectId, Guid changeRequestId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<ChangeRequestState?>(null);
 }

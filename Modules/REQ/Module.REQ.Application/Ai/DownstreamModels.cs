@@ -39,14 +39,22 @@ public static class ReqDownstreamPrompts
         欄位：epics[].temp_id、title、description、tickets[].temp_id、title、description、track、story_points、blocked_by_temp_ids、requirement_item_codes。
         """;
 
-    public static string TicketUser(BaselineSnapshot b)
+    public static string TicketUser(BaselineSnapshot b, BaselineDiff? diff = null)
     {
         var sb = new StringBuilder();
         sb.Append("專案：").AppendLine(b.Title);
         if (!string.IsNullOrWhiteSpace(b.Summary)) sb.Append("摘要：").AppendLine(b.Summary);
-        sb.AppendLine("=== 範圍內需求條目 ===");
-        foreach (var i in b.Items.Where(i => i.InScope).Take(150))
+        if (diff is not null)
+            sb.AppendLine("這是既有專案的需求變更：只針對下列新增或修改的條目拆解工單，未列出的條目已有工單，不可重複建立。修改的條目只拆解與原內容的差異工作，工單標題以「[變更] 」開頭。");
+        var before = diff?.Items.Where(c => c.Before is { InScope: true }).ToDictionary(c => c.Code, c => c.Before, StringComparer.Ordinal);
+        var scope = diff?.TicketScope(b).Items ?? b.Items.Where(i => i.InScope);
+        sb.AppendLine(diff is null ? "=== 範圍內需求條目 ===" : "=== 新增或修改的需求條目 ===");
+        foreach (var i in scope.Take(150))
+        {
             sb.Append(i.Code).Append(" [").Append(i.Category).Append('/').Append(i.Moscow).Append("] ").Append(i.Title).Append("：").AppendLine(Short(i.Description, 300));
+            if (before is not null && before.TryGetValue(i.Code, out var old) && old is not null)
+                sb.Append("  （修改前）").Append(old.Title).Append("：").AppendLine(Short(old.Description, 300));
+        }
         var oos = b.Items.Where(i => !i.InScope).Select(i => i.Title).ToList();
         if (oos.Count > 0) sb.Append("不在範圍內（不可開工單）：").AppendLine(string.Join("、", oos));
         return sb.ToString();

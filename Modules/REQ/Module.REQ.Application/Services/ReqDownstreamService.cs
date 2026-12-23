@@ -26,6 +26,8 @@ public sealed class ReqDownstreamService(
     IAiTaskScheduler scheduler,
     IRequirementTaskWriteback taskWriteback,
     IRequirementQuoteDraft quoteDraft,
+    ReqLinkService links,
+    ReqBaselineChangeService changes,
     ReqAuditWriter audit,
     TimeProvider clock,
     ILogger<ReqDownstreamService> logger)
@@ -35,14 +37,19 @@ public sealed class ReqDownstreamService(
 
     // ---------------------------------- 工單計畫 ----------------------------------
 
+    /// <param name="projectId">預計推送的專案：曾推送過先前版本時，只拆解差異條目。省略則用文件關聯或最近推送的專案。</param>
     /// <param name="jobId">背景執行時由排程作業服務預先建立的作業 Id；省略則自建作業（同步呼叫與測試用）。</param>
-    public async Task<ReqResult<TicketPlanDto>> GenerateTicketPlanAsync(ReqCaller caller, Guid documentId, CancellationToken ct = default, Guid? jobId = null)
+    public async Task<ReqResult<TicketPlanDto>> GenerateTicketPlanAsync(ReqCaller caller, Guid documentId, CancellationToken ct = default, Guid? jobId = null, Guid? projectId = null)
     {
         if (!ai.IsEnabled) return ReqError.Unavailable("AI 服務未啟用。", "REQ.AI_DISABLED");
         var (doc, baseline, error) = await LoadFrozenAsync(caller, documentId, edit: true, ct).ConfigureAwait(false);
         if (doc is null || baseline is null) return error ?? ReqError.NotFound();
         var snapshot = BaselineSnapshot.Parse(baseline.CanonicalPayloadJson);
         if (!snapshot.Items.Any(i => i.InScope)) return ReqError.Unprocessable("REQ.NO_ITEMS", "基準沒有範圍內的需求條目。");
+        var comparison = await changes.CompareAsync(baseline, projectId ?? await ResolveCrProjectIdAsync(doc, baseline.Id, ct).ConfigureAwait(false), ct).ConfigureAwait(false);
+        var scoped = comparison is null ? snapshot : comparison.Diff.TicketScope(snapshot);
+        if (scoped.Items.Count == 0)
+            return ReqError.Unprocessable("REQ.NO_TICKET_CHANGES", "與先前推送的基準相比，沒有需要新增工單的變更。");
 
         var now = clock.GetUtcNow();
         RequirementAiJob job;
@@ -70,7 +77,7 @@ public sealed class ReqDownstreamService(
                 await using var lease = await scheduler.AcquireAsync(AiTaskPriority.High, timeout.Token).ConfigureAwait(false);
                 result = await ai.GetChatClient().GetStructuredAsync<AiTicketPlanOutput>(
                     [new ChatMessage(ChatRole.System, ReqDownstreamPrompts.TicketSystem()),
-                     new ChatMessage(ChatRole.User, ReasoningRules.AppendNoThink(ReqDownstreamPrompts.TicketUser(snapshot)))],
+                     new ChatMessage(ChatRole.User, ReasoningRules.AppendNoThink(ReqDownstreamPrompts.TicketUser(snapshot, comparison?.Diff)))],
                     new ChatOptions { Temperature = 0.1f }, timeout.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
@@ -86,13 +93,15 @@ public sealed class ReqDownstreamService(
         if (result.Value is not { } output || output.Epics.Count == 0)
             return await FailJobAsync(job, ReqError.Unprocessable("REQ.AI_INVALID_OUTPUT", "AI 未產出有效的工單計畫，請重試。")).ConfigureAwait(false);
 
-        var plan = TicketPlanRules.Normalize(new TicketPlan { BaselineId = baseline.Id, Epics = output.Epics });
-        var issues = TicketPlanRules.Validate(plan, snapshot);
+        var plan = TicketPlanRules.Normalize(new TicketPlan { BaselineId = baseline.Id, ComparedBaselineId = comparison?.From.Id, Epics = output.Epics });
+        if (comparison is not null && comparison.From.BaselineVersion > baseline.BaselineVersion)
+            plan = TicketPlanRules.PrefixIds(plan, $"R{comparison.From.BaselineVersion}-");
+        var issues = TicketPlanRules.Validate(plan, scoped);
         now = clock.GetUtcNow();
         var artifact = new RequirementArtifact
         {
             Id = Guid.NewGuid(), RequirementDocId = documentId, Kind = ArtifactKind.TicketPlan,
-            Title = $"工單計畫（基準 v{baseline.BaselineVersion}）", Content = TicketPlanRules.Serialize(plan),
+            Title = comparison is null ? $"工單計畫（基準 v{baseline.BaselineVersion}）" : $"變更工單計畫（基準 v{comparison.From.BaselineVersion} → v{baseline.BaselineVersion}）", Content = TicketPlanRules.Serialize(plan),
             DocumentRevision = baseline.DocumentRevision, IsAiGenerated = true, CreatedBy = caller.Name, CreatedAtUtc = now
         };
         db.Artifacts.Add(artifact);
@@ -121,7 +130,7 @@ public sealed class ReqDownstreamService(
         ArgumentNullException.ThrowIfNull(request.Plan);
         var (artifact, existing, snapshot, error) = await LoadPlanAsync(caller, artifactId, edit: true, ct).ConfigureAwait(false);
         if (artifact is null || existing is null || snapshot is null) return error ?? ReqError.NotFound();
-        var plan = TicketPlanRules.Normalize(request.Plan with { BaselineId = existing.BaselineId });
+        var plan = TicketPlanRules.Normalize(request.Plan with { BaselineId = existing.BaselineId, ComparedBaselineId = existing.ComparedBaselineId });
         var content = TicketPlanRules.Serialize(plan);
         if (content.Length > 500_000) return ReqError.Validation("工單計畫過大。");
         artifact.Content = content;
@@ -151,6 +160,14 @@ public sealed class ReqDownstreamService(
             return ReqError.Unprocessable("REQ.PLAN_INVALID", string.Join(" ", issues.Where(i => i.Severity == "error").Take(5).Select(i => i.Message)));
         var projectId = request.ProjectId ?? doc.ProjectId;
         if (projectId is not { } pid || pid == Guid.Empty) return ReqError.Validation("請指定要寫入的 PMS 專案。");
+        if (await links.ValidateAsync(caller, pid, null, ct).ConfigureAwait(false) is { } linkError) return linkError;
+
+        // 先前版本已推送到此專案：計畫須是與該版的差異，且變更單須已核准
+        var comparison = await changes.CompareAsync(baseline, pid, ct).ConfigureAwait(false);
+        if (plan.ComparedBaselineId != comparison?.From.Id)
+            return ReqError.Conflict("REQ.PLAN_STALE", "工單計畫比對的版本與此專案最近推送的基準不同，請選定專案後重新拆解。");
+        if (comparison is not null && await changes.GetBlockReasonAsync(baseline, pid, ct).ConfigureAwait(false) is { } blocked)
+            return ReqError.Conflict("REQ.CR_NOT_APPROVED", blocked);
 
         var payload = new RequirementTaskRequest(pid, baseline.Id, doc.DocumentNo, baseline.BaselineVersion, baseline.Sha256Hash,
             request.StartDate, caller.UserId, caller.Name, TicketPlanRules.ToContract(plan));
@@ -166,6 +183,7 @@ public sealed class ReqDownstreamService(
         if (doc is null || baseline is null) return error ?? ReqError.NotFound();
         var opportunityId = request.OpportunityId ?? doc.OpportunityId;
         if (opportunityId is not { } oid || oid == Guid.Empty) return ReqError.Validation("請指定報價的商機。");
+        if (await links.ValidateAsync(caller, null, oid, ct).ConfigureAwait(false) is { } linkError) return linkError;
         var snapshot = BaselineSnapshot.Parse(baseline.CanonicalPayloadJson);
         var (items, assumptions, outOfScope, errors) = QuoteDraftRules.Build(snapshot);
         if (errors.Count > 0) return ReqError.Unprocessable("REQ.QUOTE_INVALID", string.Join(" ", errors.Take(5)));
@@ -183,7 +201,63 @@ public sealed class ReqDownstreamService(
         var baselineIds = await db.Baselines.AsNoTracking().Where(b => b.RequirementDocId == documentId).Select(b => b.Id).ToListAsync(ct).ConfigureAwait(false);
         var list = await db.Pushes.AsNoTracking().Where(p => baselineIds.Contains(p.BaselineId))
             .OrderByDescending(p => p.RequestedAtUtc).Take(100).ToListAsync(ct).ConfigureAwait(false);
-        return ReqResult<IReadOnlyList<PushDto>>.Success(list.Select(ToPushDto).ToList());
+        var projectNames = await links.ProjectsAsync(caller, list.Where(p => p.Target != PushTarget.QtnQuote).Select(p => p.TargetId), ct).ConfigureAwait(false);
+        var opportunityNames = await links.OpportunitiesAsync(caller, list.Where(p => p.Target == PushTarget.QtnQuote).Select(p => p.TargetId), ct).ConfigureAwait(false);
+        return ReqResult<IReadOnlyList<PushDto>>.Success(list.Select(p =>
+        {
+            var target = (p.Target == PushTarget.QtnQuote ? opportunityNames : projectNames).GetValueOrDefault(p.TargetId);
+            return ToPushDto(p) with { TargetName = target is null ? null : $"{target.Code} · {target.Name}" };
+        }).ToList());
+    }
+
+    /// <summary>需求文件的關聯名稱，以及範疇蔓延開 CR 會使用的專案。</summary>
+    public async Task<ReqResult<DocumentLinksDto>> GetLinksAsync(ReqCaller caller, Guid documentId, CancellationToken ct = default)
+    {
+        var doc = await db.Documents.AsNoTracking().FirstOrDefaultAsync(d => d.Id == documentId, ct).ConfigureAwait(false);
+        if (doc is null || !RequirementDocumentService.CanSee(caller, doc)) return ReqError.NotFound("需求文件不存在。");
+        var crProjectId = await ResolveCrProjectIdAsync(doc, doc.ActiveBaselineId, ct).ConfigureAwait(false);
+        var projectMap = await links.ProjectsAsync(caller, new[] { doc.ProjectId, crProjectId }.OfType<Guid>(), ct).ConfigureAwait(false);
+        var opportunityMap = await links.OpportunitiesAsync(caller, new[] { doc.OpportunityId }.OfType<Guid>(), ct).ConfigureAwait(false);
+        return ReqResult<DocumentLinksDto>.Success(new DocumentLinksDto(
+            doc.ProjectId is { } p ? projectMap.GetValueOrDefault(p) : null,
+            doc.OpportunityId is { } o ? opportunityMap.GetValueOrDefault(o) : null,
+            crProjectId, crProjectId is { } c ? projectMap.GetValueOrDefault(c) : null));
+    }
+
+    /// <summary>
+    /// 開 CR 的專案：優先用需求文件關聯的專案；未關聯時用最近一次已寫入工單（成功或部分成功）的專案，
+    /// 該基準沒有推送過時改看同一文件的其他版本。
+    /// 凍結後不回寫 ProjectId，因為專案屬於基準雜湊內容，補寫會使內容與基準不一致。
+    /// </summary>
+    internal async Task<Guid?> ResolveCrProjectIdAsync(RequirementDocument doc, Guid? baselineId, CancellationToken ct)
+    {
+        if (doc.ProjectId is { } linked) return linked;
+        if (baselineId is not { } id) return null;
+        return await db.Pushes.AsNoTracking()
+            .Where(p => p.Target == PushTarget.PmsTasks && (p.Status == PushStatus.Succeeded || p.Status == PushStatus.Partial)
+                        && db.Baselines.Any(b => b.Id == p.BaselineId && b.RequirementDocId == doc.Id))
+            .OrderByDescending(p => p.BaselineId == id).ThenByDescending(p => p.RequestedAtUtc).Select(p => (Guid?)p.TargetId).FirstOrDefaultAsync(ct).ConfigureAwait(false);
+    }
+
+    /// <summary>生效基準與先前推送版本的差異、變更單狀態與是否可推送。</summary>
+    public async Task<ReqResult<BaselineChangeDto>> GetBaselineChangeAsync(ReqCaller caller, Guid documentId, Guid? projectId, CancellationToken ct = default)
+    {
+        var (doc, baseline, error) = await LoadFrozenAsync(caller, documentId, edit: false, ct).ConfigureAwait(false);
+        if (doc is null || baseline is null) return error ?? ReqError.NotFound();
+        var pid = projectId ?? await ResolveCrProjectIdAsync(doc, baseline.Id, ct).ConfigureAwait(false);
+        return ReqResult<BaselineChangeDto>.Success(await changes.DescribeAsync(baseline, pid, ct).ConfigureAwait(false));
+    }
+
+    /// <summary>依基準差異開立一張 PMS 變更單；同一版基準重複呼叫會回傳既有的單。</summary>
+    public async Task<ReqResult<BaselineChangeDto>> OpenBaselineChangeRequestAsync(ReqCaller caller, Guid documentId, OpenBaselineChangeRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var (doc, baseline, error) = await LoadFrozenAsync(caller, documentId, edit: true, ct).ConfigureAwait(false);
+        if (doc is null || baseline is null) return error ?? ReqError.NotFound();
+        if ((request.ProjectId ?? await ResolveCrProjectIdAsync(doc, baseline.Id, ct).ConfigureAwait(false)) is not { } pid || pid == Guid.Empty)
+            return ReqError.Validation("請指定要開立變更單的 PMS 專案。");
+        if (await links.ValidateAsync(caller, pid, null, ct).ConfigureAwait(false) is { } linkError) return linkError;
+        return await changes.OpenAsync(caller, doc, baseline, pid, request.CustomerInitiated, ct).ConfigureAwait(false);
     }
 
     private async Task<ReqResult<PushDto>> EnqueueAsync(ReqCaller caller, RequirementDocument doc, RequirementBaseline baseline, PushTarget target,
@@ -250,7 +324,15 @@ public sealed class ReqDownstreamService(
         if (plan.BaselineId is not { } baselineId) return (null, null, null, ReqError.Unprocessable("REQ.PLAN_CORRUPT", "工單計畫缺少基準。"));
         var baseline = await db.Baselines.AsNoTracking().FirstOrDefaultAsync(b => b.Id == baselineId, ct).ConfigureAwait(false);
         if (baseline is null) return (null, null, null, ReqError.NotFound("工單計畫的基準不存在。"));
-        return (artifact, plan, BaselineSnapshot.Parse(baseline.CanonicalPayloadJson), null);
+        var snapshot = BaselineSnapshot.Parse(baseline.CanonicalPayloadJson);
+        if (plan.ComparedBaselineId is { } comparedId)
+        {
+            // 變更計畫只能涵蓋差異條目
+            var compared = await db.Baselines.AsNoTracking().FirstOrDefaultAsync(b => b.Id == comparedId && b.RequirementDocId == doc.Id, ct).ConfigureAwait(false);
+            if (compared is null) return (null, null, null, ReqError.NotFound("工單計畫比對的基準不存在。"));
+            snapshot = BaselineDiffRules.Compare(compared.CanonicalPayloadJson, baseline.CanonicalPayloadJson).TicketScope(snapshot);
+        }
+        return (artifact, plan, snapshot, null);
     }
 
     private async Task<ReqResult<TicketPlanDto>> FailJobAsync(RequirementAiJob job, ReqError error)
@@ -266,11 +348,13 @@ public sealed class ReqDownstreamService(
         new(a.Id, plan.BaselineId ?? Guid.Empty, plan, issues, plan.Epics.Sum(e => e.Tickets.Sum(t => t.StoryPoints)), a.UpdatedAtUtc ?? a.CreatedAtUtc);
 
     internal static PushDto ToPushDto(RequirementPush p) =>
-        new(p.Id, p.BaselineId, p.Target, p.TargetId, p.Status, p.Attempts, p.Error, Summary(p), p.RequestedBy, p.RequestedAtUtc, p.CompletedAtUtc);
+        new(p.Id, p.BaselineId, p.Target, p.TargetId, p.Status, p.Attempts, p.Error, Summary(p), p.RequestedBy, p.RequestedAtUtc, p.CompletedAtUtc,
+            ResultId: ReqBaselineChangeService.ReadResult(p)?.ChangeRequestId);
 
     private static string? Summary(RequirementPush p)
     {
         if (string.IsNullOrWhiteSpace(p.ResultJson)) return null;
+        if (ReqBaselineChangeService.ReadResult(p) is { } cr) return $"變更單 {cr.CrNo}{(cr.AlreadyExisted ? "（既有）" : string.Empty)}";
         try
         {
             if (p.Target == PushTarget.PmsTasks && JsonSerializer.Deserialize<RequirementTaskBatchResult>(p.ResultJson, ReqJson.Options) is { } t)
