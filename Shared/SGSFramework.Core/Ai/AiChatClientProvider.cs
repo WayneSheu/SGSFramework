@@ -9,7 +9,9 @@ namespace SGSFramework.Core.Ai;
 
 /// <summary>
 /// 取得已組裝完成的企業 AI 管線（Core 契約，Singleton）。業務模組只依賴此介面，不直接建立 OpenAI／Ollama 用戶端。
-/// <para>管線順序（由外到內，嚴禁調換）：OpenTelemetry 遙測 → 個資遮罩 → Polly 韌性 → 推理控制 → Keyed 上游。</para>
+/// <para>管線順序（由外到內，嚴禁調換）：OpenTelemetry 遙測 → 個資遮罩 → 算力排程 → Polly 韌性 → 推理控制 → Keyed 上游。
+/// 安裝 SGS.Modules.AGW 後由完整閘道取代（另含快取、額度、防護與多目標路由）。</para>
+/// <para>算力由管線取得，呼叫端不得再自行向 <see cref="IAiTaskScheduler"/> 取租約；優先序以 <see cref="AiRequestContext"/> 指定。</para>
 /// </summary>
 public interface IAiChatClientProvider
 {
@@ -83,6 +85,7 @@ internal sealed class AiChatClientProvider : IAiChatClientProvider
 
     public AiChatClientProvider(
         [FromKeyedServices(AiServiceKeys.UpstreamRawChatClient)] IChatClient upstream,
+        IAiTaskScheduler scheduler,
         IOptionsMonitor<AiGatewayOptions> options,
         ILoggerFactory loggerFactory)
     {
@@ -91,6 +94,7 @@ internal sealed class AiChatClientProvider : IAiChatClientProvider
             // 最外層：遙測（不記錄 Prompt／回應內容，只有模型、延遲與 token 數）
             .UseOpenTelemetry(loggerFactory, AiTelemetry.SourceName, c => c.EnableSensitiveData = false)
             .Use(inner => new PiiMaskingChatClient(inner, options, loggerFactory.CreateLogger<PiiMaskingChatClient>()))
+            .Use(inner => new SchedulingChatClient(inner, scheduler))
             .Use(inner => new ResilienceChatClient(inner, options, loggerFactory.CreateLogger<ResilienceChatClient>()))
             .Use(inner => new ReasoningControlChatClient(inner, options))
             .Build();

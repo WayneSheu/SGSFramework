@@ -96,6 +96,11 @@
     <Project Path="Modules/RUL/Module.RUL.Infrastructure/SGS.Modules.RUL.Infrastructure.csproj" />
     <Project Path="Modules/RUL/Module.RUL/SGS.Modules.RUL.csproj" />
   </Folder>
+  <Folder Name="/Modules/AGW/">
+    <Project Path="Modules/AGW/Module.AGW.Application/SGS.Modules.AGW.Application.csproj" />
+    <Project Path="Modules/AGW/Module.AGW.Infrastructure/SGS.Modules.AGW.Infrastructure.csproj" />
+    <Project Path="Modules/AGW/Module.AGW/SGS.Modules.AGW.csproj" />
+  </Folder>
   <Folder Name="/Modules/AIC/">
     <Project Path="Modules/AIC/Module.AIC.Application/SGS.Modules.AIC.Application.csproj" />
     <Project Path="Modules/AIC/Module.AIC/SGS.Modules.AIC.csproj" />
@@ -198,6 +203,7 @@
   <Folder Name="/Tests/">
     <Project Path="Modules/EXM/Example/Module.Example.Tests/SGS.Modules.Example.Tests.csproj" Id="e845a01b-939c-425d-891d-c1f3e788b19a" />
     <Project Path="Tests/PhysLIMS.Health.Tests/PhysLIMS.Health.Tests.csproj" />
+    <Project Path="Tests/SGS.Modules.AGW.Tests/SGS.Modules.AGW.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.AIC.Tests/SGS.Modules.AIC.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.CAL.Tests/SGS.Modules.CAL.Tests.csproj" />
     <Project Path="Tests/SGS.Modules.FMS.Tests/SGS.Modules.FMS.Tests.csproj" />

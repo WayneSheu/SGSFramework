@@ -1,0 +1,40 @@
+# vLLM 推論節點範例：一張 GPU 切成兩個 MIG 切片，每個切片跑一個引擎。
+# 使用前：1) 依 README 切好 MIG 並填入 UUID  2) 複製 vllm.env.example 為 vllm.env 並填值（vllm.env 不進版控）
+#   docker compose --env-file vllm.env -f docker-compose.vllm.yml up -d
+# 沒有切 MIG 時，把 NVIDIA_VISIBLE_DEVICES 改成 GPU 編號（例如 0、1）即可。
+x-vllm: &vllm
+  image: ${VLLM_IMAGE:?請指定固定版本的映像，不要用 latest}
+  runtime: nvidia
+  ipc: host
+  restart: unless-stopped
+  volumes:
+    - ${HF_CACHE:?請指定模型快取目錄}:/root/.cache/huggingface
+  healthcheck:
+    test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=5)"]
+    interval: 15s
+    timeout: 10s
+    retries: 5
+    start_period: 15m # 首次載入模型可能要數分鐘
+
+services:
+  gpu0-a: # 線上推論
+    <<: *vllm
+    environment:
+      NVIDIA_VISIBLE_DEVICES: ${MIG_A:?}
+    ports: ["${BIND_IP:?請填內網介面 IP}:8001:8000"]
+    command: >
+      --model ${MODEL_PATH:?} --served-model-name qwen3-14b
+      --max-model-len 32768 --max-num-seqs 16
+      --default-chat-template-kwargs '{"enable_thinking": false}'
+      --api-key ${VLLM_KEY:?}
+
+  gpu0-b: # 潮汐節點：尖峰推論，離峰由批次作業 runner 停止／啟動
+    <<: *vllm
+    environment:
+      NVIDIA_VISIBLE_DEVICES: ${MIG_B:?}
+    ports: ["${BIND_IP:?}:8002:8000"]
+    command: >
+      --model ${MODEL_PATH:?} --served-model-name qwen3-14b
+      --max-model-len 32768 --max-num-seqs 16
+      --default-chat-template-kwargs '{"enable_thinking": false}'
+      --api-key ${VLLM_KEY:?}

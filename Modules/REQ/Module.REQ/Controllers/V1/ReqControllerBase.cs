@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Security.Claims;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
+using SGSFramework.Core.Ai;
 using SGS.Modules.REQ.Application.Contracts;
 
 namespace SGS.Modules.REQ.Controllers.V1;
@@ -24,7 +25,7 @@ public abstract class ReqControllerBase : ControllerBase
     {
         var viewAll = await HttpContext.RequestServices.GetRequiredService<SGSFramework.AuthTokenBucket.Abstractions.IPermissionAuthorizationService>()
             .HasPermissionAsync(User, AdminPermission, ct).ConfigureAwait(false);
-        return new ReqCaller(CurrentUserId, Actor, viewAll, TraceId);
+        return new ReqCaller(CurrentUserId, Actor, viewAll, TraceId, HttpContext.GetVerifiedLabId());
     }
 
     /// <summary>非同步作業送出結果：成功回 202 + 作業內容（前端以 ai-jobs/{id} 輪詢），失敗回 ProblemDetails。</summary>

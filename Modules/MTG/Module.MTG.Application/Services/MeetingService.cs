@@ -20,7 +20,8 @@ public sealed class MeetingService(
     IFileManagementService files,
     IMeetingProjectLookup projects,
     ILogger<MeetingService> logger,
-    SGSFramework.Core.Ai.IAiTaskScheduler? aiScheduler = null)
+    SGSFramework.Core.Ai.IAiTaskScheduler? aiScheduler = null,
+    MtgAiScope? aiScope = null)
 {
     public const int MaxTitleLength = 200;
 
@@ -317,7 +318,7 @@ public sealed class MeetingService(
         meeting.UpdatedAtUtc = clock.GetUtcNow();
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
 
-        if (!queue.TryEnqueue(new MinutesWorkItem(id, scenario, actor)))
+        if (!queue.TryEnqueue(new MinutesWorkItem(id, scenario, actor, aiScope?.LabId, aiScope?.UserId)))
         {
             // 佇列已滿：還原狀態，避免會議永遠卡在「產生中」
             meeting.Status = previousStatus;

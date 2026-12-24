@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using SGSFramework.Core.Ai;
 using System;
 using System.Collections.Generic;
 using System.Text;
@@ -39,8 +40,14 @@ namespace SGSFramework.Core.Exceptions
             {
                 KeyNotFoundException => (StatusCodes.Status404NotFound, "Resource Not Found"),
                 ArgumentException => (StatusCodes.Status400BadRequest, "Invalid Request"),
+                AiQuotaExceededException => (StatusCodes.Status429TooManyRequests, "AI Quota Exceeded"),
+                AiPromptRejectedException => (StatusCodes.Status422UnprocessableEntity, "AI Prompt Rejected"),
+                AiGatewayException => (StatusCodes.Status503ServiceUnavailable, "AI Service Unavailable"),
                 _ => (StatusCodes.Status500InternalServerError, "Server Error")
             };
+
+            if (exception is AiQuotaExceededException { RetryAfter: { } retryAfter })
+                httpContext.Response.Headers.RetryAfter = Math.Max(1, (int)Math.Ceiling(retryAfter.TotalSeconds)).ToString(System.Globalization.CultureInfo.InvariantCulture);
 
             // 3) Build ProblemDetails (don’t leak internals in prod)
             var problem = new ProblemDetails
@@ -48,7 +55,7 @@ namespace SGSFramework.Core.Exceptions
                 Status = status,
                 Title = title,
                 Type = exception.GetType().Name,
-                Detail = httpContext.RequestServices
+                Detail = exception is AiGatewayException || httpContext.RequestServices // AI 閘道的訊息可安全顯示
                                      .GetRequiredService<IHostEnvironment>()
                                      .IsDevelopment()
                          ? exception.Message

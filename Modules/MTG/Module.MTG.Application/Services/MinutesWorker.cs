@@ -2,9 +2,12 @@ using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
+using Microsoft.Extensions.Options;
+using SGS.Modules.MTG.Application.Options;
 using SGS.Modules.MTG.Application.Rules;
 using SGS.Modules.MTG.Infrastructure.Dbcontexts;
 using SGS.Modules.MTG.Infrastructure.Entities;
+using SGSFramework.Core.Ai;
 
 namespace SGS.Modules.MTG.Application.Services;
 
@@ -17,12 +20,17 @@ public sealed class MinutesWorker(
     IServiceScopeFactory scopeFactory,
     TimeProvider clock,
     ILogger<MinutesWorker> logger,
-    AiComputeGate? computeGate = null) : BackgroundService
+    AiComputeGate? computeGate = null,
+    IOptionsMonitor<MtgOptions>? options = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await RecoverInterruptedAsync(stoppingToken).ConfigureAwait(false);
+        await Task.WhenAll(Enumerable.Range(0, queue.WorkerCount).Select(_ => RunLoopAsync(stoppingToken))).ConfigureAwait(false);
+    }
 
+    private async Task RunLoopAsync(CancellationToken stoppingToken)
+    {
         while (!stoppingToken.IsCancellationRequested)
         {
             MinutesWorkItem item;
@@ -35,16 +43,13 @@ public sealed class MinutesWorker(
                 break;
             }
 
-            var entered = false;
             try
             {
-                // 與流程 AI 初審共用算力：紀要作業取得後才開始推論，AI 初審忙碌時會自行降級
-                if (computeGate is not null)
-                {
-                    await computeGate.EnterAsync(stoppingToken).ConfigureAwait(false);
-                    entered = true;
-                }
-
+                // 直連模型時與流程 AI 初審共用算力：紀要作業取得後才開始推論，AI 初審忙碌時會自行降級。
+                // 走閘道時由閘道對每次呼叫排隊，此處不得再占用
+                await using var lease = computeGate is null || options?.CurrentValue.UsesGateway == true
+                    ? null
+                    : await computeGate.EnterAsync(stoppingToken).ConfigureAwait(false);
                 await ProcessAsync(item, stoppingToken).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
@@ -55,10 +60,6 @@ public sealed class MinutesWorker(
             {
                 // 單一作業失敗不得讓整個工作者結束
                 logger.LogError(ex, "[MTG] 紀要作業（會議 {MeetingId}）發生未預期例外。", item.MeetingId);
-            }
-            finally
-            {
-                if (entered) computeGate?.Exit();
             }
         }
     }
@@ -95,11 +96,17 @@ public sealed class MinutesWorker(
     {
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<MTGDbContext>();
+        var aiScope = scope.ServiceProvider.GetRequiredService<MtgAiScope>();
+        aiScope.Workload = "mtg.minutes";
+        aiScope.Priority = AiTaskPriority.Low;
+        aiScope.LabId = item.LabId;
+        aiScope.UserId = item.UserId;
         var summarizer = scope.ServiceProvider.GetRequiredService<MapReduceSummarizer>();
         var generator = scope.ServiceProvider.GetRequiredService<ITextGenerator>();
 
         var meeting = await db.Meetings.FirstOrDefaultAsync(m => m.Id == item.MeetingId, ct).ConfigureAwait(false);
         if (meeting is null) return; // 排隊期間會議已被刪除
+        aiScope.ProjectId = meeting.ProjectId;
 
         try
         {

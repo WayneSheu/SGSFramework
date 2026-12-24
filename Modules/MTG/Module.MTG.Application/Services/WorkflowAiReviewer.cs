@@ -1,6 +1,7 @@
 using System.Text;
 using System.Text.Json;
 using Microsoft.Extensions.Logging;
+using SGSFramework.Core.Ai;
 using SGSFramework.Core.Workflows;
 
 namespace SGS.Modules.MTG.Application.Services;
@@ -10,7 +11,7 @@ namespace SGS.Modules.MTG.Application.Services;
 /// 只輸出風險分數、摘要與疑慮清單作輔助參考；算力忙碌、模型不可用或輸出無法解析時回報失敗，由流程降級人工。
 /// 日誌不記錄提示詞與模型輸出內容。
 /// </summary>
-public sealed class WorkflowAiReviewer(ITextGenerator generator, AiComputeGate gate, ILogger<WorkflowAiReviewer> logger) : IWorkflowAiReviewer
+public sealed class WorkflowAiReviewer(ITextGenerator generator, AiComputeGate gate, ILogger<WorkflowAiReviewer> logger, MtgAiScope? aiScope = null) : IWorkflowAiReviewer
 {
     private static readonly TimeSpan GateWait = TimeSpan.FromSeconds(3);
     private const int MaxPromptChars = 6000;
@@ -19,8 +20,15 @@ public sealed class WorkflowAiReviewer(ITextGenerator generator, AiComputeGate g
     {
         ArgumentNullException.ThrowIfNull(request);
 
-        if (!await gate.TryEnterAsync(GateWait, cancellationToken).ConfigureAwait(false))
-            return WorkflowAiReviewResult.Fail("本機模型算力忙碌（可能正在產生會議紀要）。");
+        if (aiScope is not null)
+        {
+            aiScope.Workload = "mtg.review";
+            aiScope.MaxQueueWait = GateWait;
+        }
+
+        // 走閘道時由閘道排隊（等待上限同為 GateWait），此處不得再占用算力
+        await using var lease = generator is GatewayTextGenerator ? null : await gate.TryEnterAsync(GateWait, cancellationToken).ConfigureAwait(false);
+        if (lease is null && generator is not GatewayTextGenerator) return Busy();
 
         try
         {
@@ -31,16 +39,18 @@ public sealed class WorkflowAiReviewer(ITextGenerator generator, AiComputeGate g
         {
             throw;
         }
+        catch (AiCapacityException)
+        {
+            return Busy();
+        }
         catch (Exception ex)
         {
             logger.LogWarning(ex, "[MTG] 流程 {ProcessId} AI 初審呼叫模型失敗。", request.ProcessId);
             return WorkflowAiReviewResult.Fail("模型服務無法使用。");
         }
-        finally
-        {
-            gate.Exit();
-        }
     }
+
+    private static WorkflowAiReviewResult Busy() => WorkflowAiReviewResult.Fail("本機模型算力忙碌（可能正在產生會議紀要）。");
 
     internal static string BuildPrompt(WorkflowAiReviewRequest request)
     {

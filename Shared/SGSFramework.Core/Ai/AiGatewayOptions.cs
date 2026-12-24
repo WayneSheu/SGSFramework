@@ -60,6 +60,26 @@ public sealed class AiGatewayOptions
     /// <summary>重試首次等待秒數（指數退避 + Jitter）。</summary>
     [Range(0.1, 60)]
     public double RetryBaseDelaySeconds { get; set; } = 2;
+
+    /// <summary>雲端外送總開關與主機白名單；最底層上游每次呼叫都會再檢查一次。</summary>
+    public AiCloudOptions Cloud { get; set; } = new();
+}
+
+/// <summary>雲端外送政策（區段 <c>AiGateway:Cloud</c>）。預設關閉，資料不離開內網。</summary>
+public sealed class AiCloudOptions
+{
+    public bool Enabled { get; set; }
+
+    /// <summary>允許的雲端主機（完整主機名，不支援萬用字元），例如 <c>api.example.com</c>。</summary>
+    public IList<string> AllowedHosts { get; set; } = [];
+
+    /// <summary>雲端位址必須啟用外送、為 HTTPS、不含帳密，且主機在白名單。</summary>
+    public bool IsAllowed(string? url) =>
+        Enabled
+        && Uri.TryCreate(url?.Trim(), UriKind.Absolute, out var uri)
+        && uri.Scheme == Uri.UriSchemeHttps
+        && string.IsNullOrEmpty(uri.UserInfo)
+        && AllowedHosts.Any(h => string.Equals(h.Trim(), uri.Host, StringComparison.OrdinalIgnoreCase));
 }
 
 /// <summary>DI 服務鍵值常數。</summary>
@@ -70,4 +90,16 @@ public static class AiServiceKeys
 }
 
 /// <summary>AI 閘道不可用或設定錯誤（未啟用、位址不在內網…），訊息可安全顯示給使用者。</summary>
-public sealed class AiGatewayException(string message, Exception? inner = null) : InvalidOperationException(message, inner);
+public class AiGatewayException(string message, Exception? inner = null) : InvalidOperationException(message, inner);
+
+/// <summary>在允許的等待時間內取不到算力；呼叫端應降級或稍後再試。</summary>
+public sealed class AiCapacityException(string message) : AiGatewayException(message);
+
+/// <summary>超過 Token 預算或速率上限（對應 HTTP 429）。</summary>
+public sealed class AiQuotaExceededException(string message, TimeSpan? retryAfter = null) : AiGatewayException(message)
+{
+    public TimeSpan? RetryAfter { get; } = retryAfter;
+}
+
+/// <summary>提示內容被安全政策攔截（疑似提示注入或含禁止外送的詞彙）；訊息不含原文。</summary>
+public sealed class AiPromptRejectedException(string message) : AiGatewayException(message);

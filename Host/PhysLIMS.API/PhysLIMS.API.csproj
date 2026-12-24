@@ -67,6 +67,7 @@
     <ProjectReference Include="..\..\Modules\LOG\Module.LOG\SGS.Modules.LOG.csproj" />
     <ProjectReference Include="..\..\Modules\RUL\Module.RUL\SGS.Modules.RUL.csproj" />
     <ProjectReference Include="..\..\Modules\REQ\Module.REQ\SGS.Modules.REQ.csproj" />
+    <ProjectReference Include="..\..\Modules\AGW\Module.AGW\SGS.Modules.AGW.csproj" />
     <ProjectReference Include="..\..\Modules\AIC\Module.AIC\SGS.Modules.AIC.csproj" />
     <ProjectReference Include="..\..\SGSFramework.ReportEngine\SGSFramework.ReportEngine.csproj" />
     <ProjectReference Include="..\..\Shared\SGSFramework.Core\SGSFramework.Core.csproj" />

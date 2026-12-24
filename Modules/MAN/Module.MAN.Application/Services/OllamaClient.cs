@@ -5,6 +5,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SGS.Modules.MAN.Application.Options;
 using SGS.Modules.MAN.Application.Rules;
+using SGSFramework.Core.Ai;
 
 namespace SGS.Modules.MAN.Application.Services;
 
@@ -21,7 +22,8 @@ public interface IOllamaClient
     Task<string> ChatWithImageAsync(string system, string prompt, byte[] image, CancellationToken cancellationToken);
 }
 
-public sealed class OllamaClient(IHttpClientFactory httpClientFactory, IOptionsMonitor<ManOptions> options, ILogger<OllamaClient> logger) : IOllamaClient
+public sealed class OllamaClient(IHttpClientFactory httpClientFactory, IOptionsMonitor<ManOptions> options, ILogger<OllamaClient> logger,
+    IAiTaskScheduler scheduler) : IOllamaClient
 {
     public const string HttpClientName = "man-ollama";
 
@@ -74,6 +76,8 @@ public sealed class OllamaClient(IHttpClientFactory httpClientFactory, IOptionsM
             ]
         };
 
+        // 直連模式也與其他模組共用算力；排隊時間不計入模型逾時
+        await using var lease = await scheduler.AcquireAsync(AiTaskPriority.Low, cancellationToken).ConfigureAwait(false);
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(TimeSpan.FromMinutes(Math.Max(1, opt.TimeoutMinutes)));
 

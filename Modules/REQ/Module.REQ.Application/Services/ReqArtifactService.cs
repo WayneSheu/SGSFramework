@@ -17,7 +17,6 @@ public sealed class ReqArtifactService(
     REQDbContext db,
     RequirementDocumentService documents,
     IAiChatClientProvider ai,
-    IAiTaskScheduler scheduler,
     ReqAuditWriter audit,
     TimeProvider clock,
     ILogger<ReqArtifactService> logger)
@@ -62,7 +61,7 @@ public sealed class ReqArtifactService(
             : (ReqArtifactPrompts.PrototypeSystem(), ReqArtifactPrompts.PrototypeUser(doc));
         var job = await StartJobAsync(caller, documentId, request.Kind == ArtifactKind.Mermaid ? AiJobKind.Diagram : AiJobKind.Prototype, jobId, ct).ConfigureAwait(false);
 
-        var reply = await CallAsync(job, system, user, ct).ConfigureAwait(false);
+        var reply = await CallAsync(caller, job, request.Kind == ArtifactKind.Mermaid ? "req.diagram" : "req.prototype", entity.ProjectId, system, user, ct).ConfigureAwait(false);
         if (reply.Error is { } err) return await FinishFailedAsync(job, err).ConfigureAwait(false);
 
         string content;
@@ -126,7 +125,7 @@ public sealed class ReqArtifactService(
             return ReqError.Conflict("REQ.SELF_CORRECT_LIMIT", $"已自我修正 {ArtifactRules.MaxSelfCorrections} 次，請改為手動編修。");
 
         var job = await StartJobAsync(caller, doc.Id, AiJobKind.SelfCorrect, jobId, ct).ConfigureAwait(false);
-        var reply = await CallAsync(job, ReqArtifactPrompts.DiagramSystem(), ReqArtifactPrompts.MermaidSelfCorrect(artifact.Content, request.ParseError.Trim()), ct).ConfigureAwait(false);
+        var reply = await CallAsync(caller, job, "req.diagram", doc.ProjectId, ReqArtifactPrompts.DiagramSystem(), ReqArtifactPrompts.MermaidSelfCorrect(artifact.Content, request.ParseError.Trim()), ct).ConfigureAwait(false);
         if (reply.Error is { } err) return await FinishFailedAsync(job, err).ConfigureAwait(false);
 
         var content = ArtifactRules.RepairMermaid(ArtifactRules.SanitizeMermaid(ArtifactRules.ExtractMermaid(reply.Text)));
@@ -221,17 +220,16 @@ public sealed class ReqArtifactService(
 
     private sealed record AiReply(string? Text, string? Model, ReqError? Error);
 
-    private async Task<AiReply> CallAsync(RequirementAiJob job, string system, string user, CancellationToken ct)
+    private async Task<AiReply> CallAsync(ReqCaller caller, RequirementAiJob job, string workload, Guid? projectId, string system, string user, CancellationToken ct)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(GenerateTimeout);
         try
         {
-            // 互動式操作走 High 通道：會議收音中仍可執行，但與即時轉錄共用單一 GPU 槽
-            await using var lease = await scheduler.AcquireAsync(AiTaskPriority.High, timeout.Token).ConfigureAwait(false);
+            // 互動式操作走 High 通道：會議收音中仍可執行，但與即時轉錄共用算力（由閘道排隊）
             var response = await ai.GetChatClient().GetResponseAsync(
                 [new ChatMessage(ChatRole.System, system), new ChatMessage(ChatRole.User, ReasoningRules.AppendNoThink(user))],
-                new ChatOptions { Temperature = 0.2f }, timeout.Token).ConfigureAwait(false);
+                ReqAiContext.Options(caller, workload, projectId, 0.2f), timeout.Token).ConfigureAwait(false);
             var text = ReasoningRules.StripReasoning(response.Text);
             return string.IsNullOrWhiteSpace(text)
                 ? new AiReply(null, response.ModelId, ReqError.Unprocessable("REQ.AI_INVALID_OUTPUT", "AI 沒有回應內容，請重試。"))

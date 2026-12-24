@@ -59,7 +59,7 @@ internal sealed class Fixture : IAsyncDisposable
         Files = new NullFileManagementService(NullLogger<NullFileManagementService>.Instance);
         Documents = new RequirementDocumentService(Db, Links, Audit, Clock);
         Jobs = new ReqAiJobService(Db, Audit, Queue, Ai, new NullMeetingTranscriptSource(), Files, new DocumentTextExtractor(), Options, Clock);
-        Extraction = new RequirementExtractionService(Db, Audit, Queue, Ai, Scheduler, new NullMeetingTranscriptSource(), Files,
+        Extraction = new RequirementExtractionService(Db, Audit, Queue, Ai, new NullMeetingTranscriptSource(), Files,
             new DocumentTextExtractor(), Options, Clock, NullLogger<RequirementExtractionService>.Instance);
     }
 
@@ -72,7 +72,6 @@ internal sealed class Fixture : IAsyncDisposable
     public IChatClient Chat { get; }
     public IAiChatClientProvider Ai { get; }
     public IFileManagementService Files { get; }
-    public BasicAiTaskScheduler Scheduler { get; } = new();
     public RequirementDocumentService Documents { get; }
     public ReqAiJobService Jobs { get; }
     public RequirementExtractionService Extraction { get; }

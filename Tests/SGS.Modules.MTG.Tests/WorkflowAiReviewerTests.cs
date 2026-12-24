@@ -1,6 +1,7 @@
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
 using SGS.Modules.MTG.Application.Services;
+using SGSFramework.Core.Ai;
 using SGSFramework.Core.Workflows;
 using Xunit;
 
@@ -55,12 +56,11 @@ public class WorkflowAiReviewerTests
     public async Task Busy_Compute_Gate_Reports_Failure_Without_Calling_Model()
     {
         var gate = new AiComputeGate(new SGSFramework.Core.Ai.BasicAiTaskScheduler());
-        await gate.EnterAsync(default);
+        await using var lease = await gate.EnterAsync(default);
         var g = new FakeGenerator(_ => Task.FromResult("{\"riskScore\":1}"));
         var r = await Make(g, gate).ReviewAsync(Req());
         r.Success.Should().BeFalse();
         g.LastPrompt.Should().BeNull();
-        gate.Exit();
     }
 
     [Fact]
@@ -68,7 +68,7 @@ public class WorkflowAiReviewerTests
     {
         var gate = new AiComputeGate(new SGSFramework.Core.Ai.BasicAiTaskScheduler());
         await Make(new FakeGenerator(_ => Task.FromResult("{\"riskScore\":5}")), gate).ReviewAsync(Req());
-        (await gate.TryEnterAsync(TimeSpan.Zero, default)).Should().BeTrue();
+        (await gate.TryEnterAsync(TimeSpan.Zero, default)).Should().NotBeNull();
     }
 
     [Fact]
@@ -91,11 +91,11 @@ public class AiComputeGateSharedSchedulerTests
         // 其他模組（例如 REQ）佔用唯一的 GPU 槽：MTG 的初審必須降級
         await using (await scheduler.AcquireAsync(SGSFramework.Core.Ai.AiTaskPriority.Low))
         {
-            (await gate.TryEnterAsync(TimeSpan.Zero, default)).Should().BeFalse();
+            (await gate.TryEnterAsync(TimeSpan.Zero, default)).Should().BeNull();
         }
 
-        (await gate.TryEnterAsync(TimeSpan.Zero, default)).Should().BeTrue();
-        gate.Exit();
-        (await scheduler.TryAcquireAsync(TimeSpan.Zero)).Should().NotBeNull("Exit 後槽位須歸還");
+        await using (var lease = await gate.TryEnterAsync(TimeSpan.Zero, default))
+            lease.Should().NotBeNull();
+        (await scheduler.TryAcquireAsync(TimeSpan.Zero)).Should().NotBeNull("歸還後槽位須歸還");
     }
 }

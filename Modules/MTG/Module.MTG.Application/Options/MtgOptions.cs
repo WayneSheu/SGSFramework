@@ -12,12 +12,17 @@ public sealed class MtgOptions
 
     /// <summary>
     /// 文字模型服務的種類：<c>Ollama</c>（預設，使用 <see cref="OllamaBaseUrl"/>）或 <c>OpenAI</c>（OpenAI 相容的
-    /// <c>/v1/chat/completions</c>：LM Studio、vLLM、llama.cpp server…，使用 <see cref="OpenAiBaseUrl"/>）。
+    /// <c>/v1/chat/completions</c>：LM Studio、vLLM、llama.cpp server…，使用 <see cref="OpenAiBaseUrl"/>）或 <c>Gateway</c>（共用 AI 閘道）。
     /// </summary>
     public string Provider { get; set; } = ProviderOllama;
 
     public const string ProviderOllama = "Ollama";
     public const string ProviderOpenAi = "OpenAI";
+
+    /// <summary>經共用 AI 閘道（區段 <c>AiGateway</c>）；位址、模型與逾時改用閘道設定。</summary>
+    public const string ProviderGateway = "Gateway";
+
+    public bool UsesGateway => string.Equals(Provider, ProviderGateway, StringComparison.OrdinalIgnoreCase);
 
     public bool UsesOpenAi => string.Equals(Provider, ProviderOpenAi, StringComparison.OrdinalIgnoreCase);
 
@@ -60,6 +65,12 @@ public sealed class MtgOptions
 
     /// <summary>紀要生成佇列容量；滿了拒絕新作業。</summary>
     public int QueueCapacity { get; set; } = 10;
+
+    /// <summary>
+    /// 同時處理的 AI 作業數（1–16，預設 1）。單機單槽請維持 1；AiCompute:Nodes 登記了多個節點或支援批次的 vLLM 後再調高，
+    /// 否則節點再多，本模組一次也只送出一筆。實際並行仍由算力排程控制。變更後須重新啟動。
+    /// </summary>
+    public int WorkerCount { get; set; } = 1;
 
     /// <summary>
     /// 會議錄音保存天數：已轉錄（或轉錄失敗）超過此天數的錄音由排程從檔案管理刪除，逐字稿與紀要保留。0 = 不自動刪除（預設）。

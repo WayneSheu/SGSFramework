@@ -15,7 +15,7 @@ namespace SGS.Modules.REQ.Application.Services;
 /// 互動式作業參數（存於 ParametersJson）。呼叫者身分一併保存，背景執行時還原；
 /// 貼上的原文不落地（<see cref="PastedText"/> 僅標記），與萃取作業一致。
 /// </summary>
-public sealed record InteractiveParameters(Guid UserId, string Name, bool ViewAll, string? TraceId, bool PastedText, string Payload);
+public sealed record InteractiveParameters(Guid UserId, string Name, bool ViewAll, string? TraceId, bool PastedText, string Payload, string? LabId = null);
 
 /// <summary>SelfCorrect 作業的內容（mermaid.parse 的錯誤訊息不含需求原文）。</summary>
 public sealed record SelfCorrectJobPayload(Guid ArtifactId, string ParseError);
@@ -109,7 +109,7 @@ public sealed class ReqInteractiveJobService(
         if (pending >= _options.MaxPendingJobsPerUser)
             return new ReqError("REQ.TOO_MANY_JOBS", 429, "Too Many Requests", $"您已有 {pending} 個 AI 作業排隊中，請稍候。");
 
-        var parameters = new InteractiveParameters(caller.UserId, caller.Name, caller.ViewAllProjects, caller.TraceId, pastedText is not null, payload);
+        var parameters = new InteractiveParameters(caller.UserId, caller.Name, caller.ViewAllProjects, caller.TraceId, pastedText is not null, payload, caller.LabId);
         var now = clock.GetUtcNow();
         var job = new RequirementAiJob
         {
@@ -166,7 +166,7 @@ public sealed class ReqInteractiveJobService(
         job.StartedAtUtc = clock.GetUtcNow();
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
 
-        var caller = new ReqCaller(parameters.UserId, parameters.Name, parameters.ViewAll, parameters.TraceId);
+        var caller = new ReqCaller(parameters.UserId, parameters.Name, parameters.ViewAll, parameters.TraceId, parameters.LabId);
         ReqError? error;
         try
         {

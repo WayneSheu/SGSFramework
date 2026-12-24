@@ -22,14 +22,19 @@ public static class ServiceCollectionExtensions
 
         // AI 生成：組態啟用時才強制檢查 Ollama 位址（預設關閉，不影響人工維護功能）
         services.AddValidatedOptions<ManOptions>(ManOptions.SectionName)
-            .Validate(o => !o.Enabled || GenerationRules.IsAllowedOllamaUrl(o.OllamaBaseUrl),
+            .Validate(o => o.UsesGateway || string.Equals(o.Provider, ManOptions.ProviderOllama, StringComparison.OrdinalIgnoreCase),
+                "Manual:Provider 只能是 Ollama 或 Gateway。")
+            .Validate(o => !o.Enabled || o.UsesGateway || GenerationRules.IsAllowedOllamaUrl(o.OllamaBaseUrl),
                 "Manual:OllamaBaseUrl 必須是本機或內網位址（loopback／私有網段／單一標籤主機名）。")
-            .Validate(o => !o.Enabled || !string.IsNullOrWhiteSpace(o.VisionModel), "Manual:VisionModel 不得為空。");
+            .Validate(o => !o.Enabled || o.UsesGateway || !string.IsNullOrWhiteSpace(o.VisionModel), "Manual:VisionModel 不得為空。");
 
         services.AddHttpClient(OllamaClient.HttpClientName, c => c.Timeout = Timeout.InfiniteTimeSpan); // 逾時改由每次呼叫的 CancellationToken 控制
         services.AddHttpClient(OpenApiContextProvider.HttpClientName);
-        services.AddSingleton<GenerationQueue>(sp => new GenerationQueue(sp.GetRequiredService<IOptions<ManOptions>>().Value.QueueCapacity));
-        services.AddScoped<IOllamaClient, OllamaClient>();
+        services.AddSingleton<GenerationQueue>(sp => new GenerationQueue(sp.GetRequiredService<IOptions<ManOptions>>().Value.QueueCapacity, sp.GetRequiredService<IOptions<ManOptions>>().Value.WorkerCount));
+        services.AddScoped<ManAiScope>();
+        services.AddScoped<IOllamaClient>(sp => sp.GetRequiredService<IOptionsMonitor<ManOptions>>().CurrentValue.UsesGateway
+            ? ActivatorUtilities.CreateInstance<GatewayVisionClient>(sp)
+            : ActivatorUtilities.CreateInstance<OllamaClient>(sp));
         services.AddScoped<IOpenApiContextProvider, OpenApiContextProvider>();
         services.AddScoped<ManualGenerationService>();
         services.AddHostedService<ManualGenerationWorker>();

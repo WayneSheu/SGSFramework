@@ -19,22 +19,23 @@ public sealed class ManualGenerationService(
     public async Task<GenerationStatusDto> GetStatusAsync(CancellationToken ct)
     {
         var opt = options.CurrentValue;
+        var model = ModelOf(opt);
         if (!opt.Enabled)
-            return new GenerationStatusDto(false, false, opt.VisionModel, false, queue.Length, "AI 生成尚未啟用（Manual:Enabled=false）。");
+            return new GenerationStatusDto(false, false, model, false, queue.Length, "AI 生成尚未啟用（Manual:Enabled=false）。");
 
         var health = await ollama.GetHealthAsync(ct).ConfigureAwait(false);
-        var installed = health.Models.Any(m => IsSameModel(m, opt.VisionModel));
+        var installed = health.Models.Any(m => IsSameModel(m, model));
         var message = !health.Reachable ? health.Error
             : installed ? null
             : $"Ollama 尚未安裝視覺模型 {opt.VisionModel}，請先執行 ollama pull。";
-        return new GenerationStatusDto(true, health.Reachable, opt.VisionModel, installed, queue.Length, message);
+        return new GenerationStatusDto(true, health.Reachable, model, installed, queue.Length, message);
     }
 
-    public async Task<ManResult<GenerationJobDto>> EnqueueAsync(string actor, GenerateTopicRequest request, byte[] image, CancellationToken ct)
+    public async Task<ManResult<GenerationJobDto>> EnqueueAsync(string actor, GenerateTopicRequest request, byte[] image, CancellationToken ct, string? labId = null)
     {
         var opt = options.CurrentValue;
         if (!opt.Enabled) return ManError.Conflict("MAN.GENERATION_DISABLED", "AI 生成尚未啟用，請聯絡系統管理員設定 Manual:Enabled。");
-        if (!GenerationRules.IsAllowedOllamaUrl(opt.OllamaBaseUrl))
+        if (!opt.UsesGateway && !GenerationRules.IsAllowedOllamaUrl(opt.OllamaBaseUrl))
             return ManError.Conflict("MAN.OLLAMA_URL_NOT_ALLOWED", "Ollama 位址必須是本機或內網位址，已拒絕送出截圖。");
 
         if (GenerationRules.ValidateRequest(request.FeatureKey, request.Title, request.ApiKeyword) is { } requestError)
@@ -55,7 +56,7 @@ public sealed class ManualGenerationService(
             Id = Guid.NewGuid(),
             FeatureKey = key,
             Title = request.Title.Trim(),
-            Model = opt.VisionModel,
+            Model = ModelOf(opt),
             Overwrite = request.Overwrite,
             Status = GenerationJobStatus.Pending,
             CreatedBy = actor,
@@ -64,7 +65,7 @@ public sealed class ManualGenerationService(
         db.GenerationJobs.Add(job);
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
 
-        var item = new GenerationWorkItem(job.Id, request with { FeatureKey = key, Title = job.Title }, image, actor);
+        var item = new GenerationWorkItem(job.Id, request with { FeatureKey = key, Title = job.Title }, image, actor, labId);
         if (!queue.TryEnqueue(item))
         {
             job.Status = GenerationJobStatus.Failed;
@@ -96,6 +97,8 @@ public sealed class ManualGenerationService(
         var job = await db.GenerationJobs.AsNoTracking().FirstOrDefaultAsync(j => j.Id == id, ct).ConfigureAwait(false);
         return job is null ? ManError.NotFound("找不到指定的生成作業。") : ManResult<GenerationJobDto>.Success(ToDto(job));
     }
+
+    private static string ModelOf(ManOptions opt) => opt.UsesGateway ? GatewayVisionClient.DisplayModel : opt.VisionModel;
 
     /// <summary>Ollama 模型名稱可省略 :latest；比對時忽略此差異。</summary>
     private static bool IsSameModel(string installed, string configured) =>

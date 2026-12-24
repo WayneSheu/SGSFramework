@@ -23,7 +23,6 @@ namespace SGS.Modules.REQ.Application.Services;
 public sealed class ReqDownstreamService(
     REQDbContext db,
     IAiChatClientProvider ai,
-    IAiTaskScheduler scheduler,
     IRequirementTaskWriteback taskWriteback,
     IRequirementQuoteDraft quoteDraft,
     ReqLinkService links,
@@ -74,11 +73,10 @@ public sealed class ReqDownstreamService(
             timeout.CancelAfter(GenerateTimeout);
             try
             {
-                await using var lease = await scheduler.AcquireAsync(AiTaskPriority.High, timeout.Token).ConfigureAwait(false);
                 result = await ai.GetChatClient().GetStructuredAsync<AiTicketPlanOutput>(
                     [new ChatMessage(ChatRole.System, ReqDownstreamPrompts.TicketSystem()),
                      new ChatMessage(ChatRole.User, ReasoningRules.AppendNoThink(ReqDownstreamPrompts.TicketUser(snapshot, comparison?.Diff)))],
-                    new ChatOptions { Temperature = 0.1f }, timeout.Token).ConfigureAwait(false);
+                    ReqAiContext.Options(caller, "req.tickets", projectId ?? doc.ProjectId, 0.1f), timeout.Token).ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (!ct.IsCancellationRequested)
             {
@@ -87,7 +85,7 @@ public sealed class ReqDownstreamService(
             catch (Exception ex) when (ex is AiGatewayException or HttpRequestException or ClientResultException or TimeoutRejectedException or TimeoutException)
             {
                 logger.LogWarning("REQ ticket breakdown failed: Job={JobId} Error={ErrorType}", job.Id, ex.GetType().Name);
-                return await FailJobAsync(job, ReqError.Unavailable("AI 服務暫時無法回應。", "REQ.AI_UNAVAILABLE")).ConfigureAwait(false);
+                return await FailJobAsync(job, ReqError.Unavailable(ex is AiGatewayException ? ex.Message : "AI 服務暫時無法回應。", "REQ.AI_UNAVAILABLE")).ConfigureAwait(false);
             }
         }
         if (result.Value is not { } output || output.Epics.Count == 0)

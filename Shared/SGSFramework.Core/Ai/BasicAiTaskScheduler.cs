@@ -14,12 +14,11 @@ public sealed class BasicAiTaskScheduler : IAiTaskScheduler
     // 0＝閒置，其餘為優先序 + 1
     private int _current;
 
-    public async ValueTask<IAsyncDisposable> AcquireAsync(AiTaskPriority priority, CancellationToken cancellationToken = default) =>
-        await AcquireCoreAsync(priority, Timeout.InfiniteTimeSpan, cancellationToken).ConfigureAwait(false)
-        ?? throw new InvalidOperationException("無逾時等待不應回傳空租約。");
-
-    public ValueTask<IAsyncDisposable?> TryAcquireAsync(TimeSpan wait, CancellationToken cancellationToken = default) =>
-        AcquireCoreAsync(AiTaskPriority.High, wait, cancellationToken);
+    public ValueTask<IAiComputeLease?> AcquireAsync(AiComputeRequest request, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return AcquireCoreAsync(request.Priority, request.MaxWait ?? Timeout.InfiniteTimeSpan, cancellationToken);
+    }
 
     /// <summary>基本版不支援會議互斥，不做任何事。</summary>
     public void MarkMeetingActive(string meetingKey, TimeSpan? ttl = null) => ArgumentException.ThrowIfNullOrWhiteSpace(meetingKey);
@@ -34,7 +33,7 @@ public sealed class BasicAiTaskScheduler : IAiTaskScheduler
             Volatile.Read(ref _highWaiting), Volatile.Read(ref _lowWaiting), false, null, null);
     }
 
-    private async ValueTask<IAsyncDisposable?> AcquireCoreAsync(AiTaskPriority priority, TimeSpan wait, CancellationToken cancellationToken)
+    private async ValueTask<IAiComputeLease?> AcquireCoreAsync(AiTaskPriority priority, TimeSpan wait, CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (!_slot.Wait(0, CancellationToken.None))
@@ -55,7 +54,7 @@ public sealed class BasicAiTaskScheduler : IAiTaskScheduler
 
     private void CountWaiting(AiTaskPriority priority, int delta)
     {
-        if (priority == AiTaskPriority.High) Interlocked.Add(ref _highWaiting, delta);
+        if (priority <= AiTaskPriority.High) Interlocked.Add(ref _highWaiting, delta);
         else Interlocked.Add(ref _lowWaiting, delta);
     }
 
@@ -65,8 +64,11 @@ public sealed class BasicAiTaskScheduler : IAiTaskScheduler
         _slot.Release();
     }
 
-    private sealed class Lease(BasicAiTaskScheduler owner) : IAsyncDisposable
+    private sealed class Lease(BasicAiTaskScheduler owner) : IAiComputeLease
     {
+        public string NodeName => "local";
+        public AiUpstreamEndpoint? Endpoint => null;
+
         private int _disposed;
 
         public ValueTask DisposeAsync()

@@ -190,6 +190,10 @@ public sealed class TranscriptionWorker(
     {
         try
         {
+            // 背景作業沒有 HttpContext：沿用上傳者當時的實驗室歸屬
+            var aiScope = sp.GetRequiredService<MtgAiScope>();
+            aiScope.LabId = item.LabId;
+            aiScope.UserId = item.UserId;
             var meetings = sp.GetRequiredService<MeetingService>();
             var result = await meetings.RequestMinutesAsync(item.Actor, item.MeetingId, new GenerateMinutesRequest(audio.SummarizeScenarioCode), ct).ConfigureAwait(false);
             if (!result.IsSuccess)

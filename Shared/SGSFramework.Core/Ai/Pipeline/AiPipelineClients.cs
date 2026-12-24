@@ -65,7 +65,8 @@ public sealed class PiiMaskingChatClient(IChatClient inner, IOptionsMonitor<AiGa
 /// 只重試 HTTP 429/502/503/504、連線中斷與單次逾時；400/401/403/404 快速失敗。串流只套總逾時（已輸出的內容無法重放）。
 /// 組態變更時自動重建管線。
 /// </summary>
-public sealed class ResilienceChatClient(IChatClient inner, IOptionsMonitor<AiGatewayOptions> options, ILogger<ResilienceChatClient> logger)
+public sealed class ResilienceChatClient(IChatClient inner, IOptionsMonitor<AiGatewayOptions> options, ILogger<ResilienceChatClient> logger,
+    AiTimeoutOverride? timeouts = null)
     : DelegatingChatClient(inner)
 {
     private readonly object _sync = new();
@@ -85,7 +86,7 @@ public sealed class ResilienceChatClient(IChatClient inner, IOptionsMonitor<AiGa
         [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        cts.CancelAfter(TimeSpan.FromSeconds(options.CurrentValue.TotalTimeoutSeconds));
+        cts.CancelAfter(TimeSpan.FromSeconds(timeouts?.TotalSeconds ?? options.CurrentValue.TotalTimeoutSeconds));
         await foreach (var update in base.GetStreamingResponseAsync(messages, chatOptions, cts.Token).ConfigureAwait(false))
             yield return update;
     }
@@ -106,8 +107,9 @@ public sealed class ResilienceChatClient(IChatClient inner, IOptionsMonitor<AiGa
     private ResiliencePipeline GetPipeline()
     {
         var o = options.CurrentValue;
-        var attempt = Math.Min(o.AttemptTimeoutSeconds, o.TotalTimeoutSeconds);
-        var key = (o.TotalTimeoutSeconds, attempt, o.MaxRetries, o.RetryBaseDelaySeconds);
+        var total = timeouts?.TotalSeconds ?? o.TotalTimeoutSeconds;
+        var attempt = Math.Min(timeouts?.AttemptSeconds ?? o.AttemptTimeoutSeconds, total);
+        var key = (TotalTimeoutSeconds: total, attempt, MaxRetries: timeouts?.MaxRetries ?? o.MaxRetries, o.RetryBaseDelaySeconds);
         lock (_sync)
         {
             if (_pipeline is not null && _key == key) return _pipeline;
@@ -138,11 +140,14 @@ public sealed class ResilienceChatClient(IChatClient inner, IOptionsMonitor<AiGa
     }
 }
 
+/// <summary>個別目標的逾時與重試覆寫；null 欄位沿用 <see cref="AiGatewayOptions"/>。</summary>
+public sealed record AiTimeoutOverride(int? TotalSeconds, int? AttemptSeconds, int? MaxRetries);
+
 /// <summary>
 /// 推理模型思考控制：關閉推理時在最後一則使用者訊息附 <c>/no_think</c>，並自回應移除 <c>&lt;think&gt;</c> 區塊
 /// （思考內容可能含輸入片段，不保存也不顯示）。
 /// </summary>
-public sealed class ReasoningControlChatClient(IChatClient inner, IOptionsMonitor<AiGatewayOptions> options) : DelegatingChatClient(inner)
+public sealed class ReasoningControlChatClient(IChatClient inner, IOptionsMonitor<AiGatewayOptions> options, bool? disableReasoning = null) : DelegatingChatClient(inner)
 {
     public override async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? chatOptions = null, CancellationToken cancellationToken = default)
     {
@@ -166,7 +171,7 @@ public sealed class ReasoningControlChatClient(IChatClient inner, IOptionsMonito
 
     private IEnumerable<ChatMessage> Prepare(IEnumerable<ChatMessage> messages)
     {
-        if (!options.CurrentValue.DisableReasoning) return messages;
+        if (!(disableReasoning ?? options.CurrentValue.DisableReasoning)) return messages;
         var list = messages.ToList();
         var lastUser = list.FindLastIndex(m => m.Role == ChatRole.User);
         if (lastUser < 0) return list;
@@ -182,15 +187,16 @@ public sealed class ReasoningControlChatClient(IChatClient inner, IOptionsMonito
 }
 
 /// <summary>
-/// 最底層上游：依 <see cref="AiGatewayOptions"/> 建立 OpenAI 相容用戶端；位址、模型或金鑰變更時自動重建（熱更新）。
-/// 每次呼叫前重新檢查啟用狀態與內網白名單；呼叫端未指定時套用預設模型、溫度與輸出上限。
-/// OpenAI SDK 內建重試關閉，統一由 <see cref="ResilienceChatClient"/> 處理。
+/// 最底層上游：依 <see cref="AiUpstreamEndpoint"/>（路由或排程指定）或 <see cref="AiGatewayOptions"/> 建立 OpenAI 相容用戶端；
+/// 組態變更時自動使用新的用戶端（熱更新）。每次呼叫前重新檢查啟用狀態與位址：地端只允許內網、雲端須符合 <see cref="AiCloudOptions"/>，
+/// 上層路由若有疏漏也無法外送。呼叫端未指定時套用預設溫度與輸出上限；OpenAI SDK 內建重試關閉。
 /// </summary>
 public sealed class ReloadingUpstreamChatClient(IOptionsMonitor<AiGatewayOptions> options) : IChatClient
 {
+    // 端點數量少且固定；上限只為避免組態反覆變更時無限累積
+    private const int MaxClients = 32;
     private readonly object _sync = new();
-    private (string Url, string Model, string? Key) _key;
-    private IChatClient? _client;
+    private readonly Dictionary<(string Url, string Model, string? Key), IChatClient> _clients = [];
 
     public async Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? chatOptions = null, CancellationToken cancellationToken = default)
     {
@@ -209,38 +215,56 @@ public sealed class ReloadingUpstreamChatClient(IOptionsMonitor<AiGatewayOptions
 
     public void Dispose()
     {
-        lock (_sync) { _client?.Dispose(); _client = null; }
+        lock (_sync)
+        {
+            foreach (var c in _clients.Values) c.Dispose();
+            _clients.Clear();
+        }
     }
 
     private (IChatClient Client, ChatOptions Options) Resolve(ChatOptions? chatOptions)
     {
         var o = options.CurrentValue;
         if (!o.Enabled) throw new AiGatewayException("AI 模型服務未啟用（AiGateway:Enabled=false）。");
-        if (!InternalUrlRules.IsAllowed(o.BaseUrl)) throw new AiGatewayException("AI 模型服務位址必須是本機或內網位址。");
+
+        var endpoint = chatOptions.GetAiEndpoint() ?? new AiUpstreamEndpoint("default", o.BaseUrl, o.Model, o.ApiKey);
+        if (endpoint.IsCloud)
+        {
+            if (!o.Cloud.IsAllowed(endpoint.BaseUrl)) throw new AiGatewayException("雲端 AI 服務未開放或不在允許清單。");
+            if (!o.MaskPii) throw new AiGatewayException("未啟用個資遮罩時不得使用雲端 AI 服務。");
+            if (chatOptions.GetAiContext().DataClass == AiDataClass.Confidential) throw new AiGatewayException("機密資料不得送往雲端 AI 服務。");
+        }
+        else if (!InternalUrlRules.IsAllowed(endpoint.BaseUrl))
+        {
+            throw new AiGatewayException("AI 模型服務位址必須是本機或內網位址。");
+        }
 
         var effective = chatOptions?.Clone() ?? new ChatOptions();
-        effective.ModelId ??= o.Model;
+        effective.RemoveAiInternals();
+        effective.ModelId = chatOptions.GetAiEndpoint() is null ? effective.ModelId ?? endpoint.Model : endpoint.Model;
         effective.Temperature ??= o.Temperature;
         effective.MaxOutputTokens ??= o.MaxOutputTokens;
 
-        var key = (o.BaseUrl.Trim(), o.Model, o.ApiKey);
+        var key = (endpoint.BaseUrl.Trim(), endpoint.Model, endpoint.ApiKey);
         lock (_sync)
         {
-            if (_client is null || _key != key)
+            if (!_clients.TryGetValue(key, out var client))
             {
-                _client?.Dispose();
+                // 不 Dispose 舊用戶端：可能仍有進行中的呼叫，交由 GC 回收
+                if (_clients.Count >= MaxClients) _clients.Clear();
                 var sdkOptions = new OpenAIClientOptions
                 {
-                    Endpoint = ReasoningRules.BuildOpenAiEndpoint(o.BaseUrl),
+                    Endpoint = ReasoningRules.BuildOpenAiEndpoint(endpoint.BaseUrl),
                     RetryPolicy = new ClientRetryPolicy(maxRetries: 0),
-                    NetworkTimeout = TimeSpan.FromSeconds(Math.Max(o.AttemptTimeoutSeconds, o.TotalTimeoutSeconds) + 30)
+                    // 實際逾時由韌性層的取消權杖控制，這裡只設寬鬆上限
+                    NetworkTimeout = TimeSpan.FromSeconds(7230)
                 };
                 // 本機服務通常不驗證金鑰，但 SDK 要求非空值
-                var credential = new ApiKeyCredential(string.IsNullOrWhiteSpace(o.ApiKey) ? "not-required" : o.ApiKey);
-                _client = new OpenAIClient(credential, sdkOptions).GetChatClient(o.Model).AsIChatClient();
-                _key = key;
+                var credential = new ApiKeyCredential(string.IsNullOrWhiteSpace(endpoint.ApiKey) ? "not-required" : endpoint.ApiKey);
+                client = new OpenAIClient(credential, sdkOptions).GetChatClient(endpoint.Model).AsIChatClient();
+                _clients[key] = client;
             }
-            return (_client, effective);
+            return (client, effective);
         }
     }
 }

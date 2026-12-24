@@ -35,7 +35,8 @@ public sealed class ReqResult<T>
 public sealed record PagedList<T>(IReadOnlyList<T> Items, int PageNumber, int PageSize, int TotalCount);
 
 /// <summary>呼叫者身分（由控制器自 Claims 建立）。</summary>
-public sealed record ReqCaller(Guid UserId, string Name, bool ViewAllProjects, string? TraceId);
+/// <param name="LabId">已驗證的目前實驗室，供 AI 用量歸屬。</param>
+public sealed record ReqCaller(Guid UserId, string Name, bool ViewAllProjects, string? TraceId, string? LabId = null);
 
 // ============================== 文件 ==============================
 

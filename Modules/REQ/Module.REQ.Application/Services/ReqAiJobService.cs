@@ -30,18 +30,22 @@ public sealed class ReqAiQueue
     public ReqAiQueue(IOptions<ReqOptions> options)
     {
         ArgumentNullException.ThrowIfNull(options);
+        WorkerCount = options.Value.WorkerCount;
         _channel = Channel.CreateBounded<Guid>(new BoundedChannelOptions(options.Value.QueueCapacity)
         {
             FullMode = BoundedChannelFullMode.Wait,
-            SingleReader = true
+            SingleReader = options.Value.WorkerCount == 1
         });
         // 互動式作業（圖表／原型／工單計畫／範疇偵測）獨立通道：不必排在長時間的萃取之後
         _interactive = Channel.CreateBounded<Guid>(new BoundedChannelOptions(options.Value.QueueCapacity)
         {
             FullMode = BoundedChannelFullMode.Wait,
-            SingleReader = true
+            SingleReader = options.Value.WorkerCount == 1
         });
     }
+
+    /// <summary>每條通道同時處理的作業數。</summary>
+    public int WorkerCount { get; }
 
     public ChannelReader<Guid> Reader => _channel.Reader;
 
@@ -65,7 +69,7 @@ public sealed class ReqAiQueue
 }
 
 /// <summary>萃取作業參數（存於 ParametersJson；不含原文）。</summary>
-public sealed record ExtractionParameters(Guid? MeetingId, Guid? FileId, bool PastedText, bool ReplaceAiItems, bool ViewAll, string? TraceId);
+public sealed record ExtractionParameters(Guid? MeetingId, Guid? FileId, bool PastedText, bool ReplaceAiItems, bool ViewAll, string? TraceId, string? LabId = null);
 
 /// <summary>AI 作業的建立與查詢（萃取來源上傳、會議清單、作業狀態）。</summary>
 public sealed class ReqAiJobService(
@@ -194,7 +198,7 @@ public sealed class ReqAiJobService(
             InputHash = Sha256(inputIdentity),
             IdempotencyKey = string.IsNullOrWhiteSpace(idempotencyKey) ? null : idempotencyKey,
             ParametersJson = JsonSerializer.Serialize(new ExtractionParameters(request.MeetingId, request.FileId,
-                !string.IsNullOrWhiteSpace(request.Text), request.ReplaceAiItems, caller.ViewAllProjects, caller.TraceId), ReqJson.Options),
+                !string.IsNullOrWhiteSpace(request.Text), request.ReplaceAiItems, caller.ViewAllProjects, caller.TraceId, caller.LabId), ReqJson.Options),
             RequestedByUserId = caller.UserId,
             RequestedBy = caller.Name,
             RequestedAtUtc = now,

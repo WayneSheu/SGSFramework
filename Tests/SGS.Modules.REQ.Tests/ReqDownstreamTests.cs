@@ -134,9 +134,9 @@ public sealed class ReqDownstreamTests
             F = new Fixture(new StubChatClient(Respond), projects: projects, opportunities: opportunities);
             Writeback = writeback ?? new FakeTaskWriteback();
             Vector = vector ?? new FakeVectorStore(enabled: false);
-            Downstream = new ReqDownstreamService(F.Db, F.Ai, F.Scheduler, Writeback, Quote, F.Links, new ReqBaselineChangeService(F.Db, Cr, F.Audit, F.Clock), F.Audit, F.Clock, NullLogger<ReqDownstreamService>.Instance);
-            Scope = new ReqScopeService(F.Db, Downstream, F.Ai, F.Scheduler, new NullMeetingTranscriptSource(), Cr, F.Audit, F.Options, F.Clock, NullLogger<ReqScopeService>.Instance);
-            Artifacts = new ReqArtifactService(F.Db, F.Documents, F.Ai, F.Scheduler, F.Audit, F.Clock, NullLogger<ReqArtifactService>.Instance);
+            Downstream = new ReqDownstreamService(F.Db, F.Ai, Writeback, Quote, F.Links, new ReqBaselineChangeService(F.Db, Cr, F.Audit, F.Clock), F.Audit, F.Clock, NullLogger<ReqDownstreamService>.Instance);
+            Scope = new ReqScopeService(F.Db, Downstream, F.Ai, new NullMeetingTranscriptSource(), Cr, F.Audit, F.Options, F.Clock, NullLogger<ReqScopeService>.Instance);
+            Artifacts = new ReqArtifactService(F.Db, F.Documents, F.Ai, F.Audit, F.Clock, NullLogger<ReqArtifactService>.Instance);
             Interactive = new ReqInteractiveJobService(F.Db, Artifacts, Downstream, Scope, F.Queue, F.Ai, F.Options, F.Clock, NullLogger<ReqInteractiveJobService>.Instance);
             Dispatcher = new ReqOutboxDispatcher(F.Db, Writeback, Quote, Vector,
                 new StaticOptionsMonitor<AnythingLlmOptions>(new AnythingLlmOptions { MaxRetries = 2 }), F.Clock, NullLogger<ReqOutboxDispatcher>.Instance);

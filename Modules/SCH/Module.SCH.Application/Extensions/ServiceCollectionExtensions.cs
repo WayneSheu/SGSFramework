@@ -140,6 +140,13 @@ public static class ServiceCollectionExtensions
             services.AddRecurringJob<HealthPurgeJob>(HealthPurgeJob.JobId, "健康歷史清理", "30 3 * * *");
         }
 
+        // AGW AI 用量清理（端點由 SGS.Modules.AGW 外掛提供）：僅於 AiGateway:Enabled 且 AiGateway:Governance:PurgeJobEnabled 時註冊。
+        // 排程帳號須在系統帳號管理授與 scope：agw.usage.purge
+        if (configuration.GetValue<bool>("AiGateway:Enabled") && configuration.GetValue<bool>("AiGateway:Governance:PurgeJobEnabled"))
+        {
+            services.AddRecurringJob<AiUsagePurgeJob>(AiUsagePurgeJob.JobId, "AI 用量清理", "55 3 * * *");
+        }
+
         // NTF 過期通知清理（端點由 SGS.Modules.NTF 外掛提供）：僅於 Notification:Enabled 時註冊，避免未部署通知模組時每日失敗告警。每日 03:40
         if (configuration.GetValue<bool>("Notification:Enabled"))
         {

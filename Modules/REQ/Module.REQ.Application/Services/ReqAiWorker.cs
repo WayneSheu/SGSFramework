@@ -8,7 +8,7 @@ using SGS.Modules.REQ.Infrastructure.Entities;
 namespace SGS.Modules.REQ.Application.Services;
 
 /// <summary>
-/// REQ AI 背景執行者：單一讀者依序處理佇列（GPU 只有一個槽，平行無益）。
+/// REQ AI 背景執行者：每條通道以 <see cref="ReqAiQueue.WorkerCount"/> 個讀者處理（預設 1；單槽 GPU 平行無益）。
 /// 啟動時復原：上次中斷的 Running 作業轉 Fallback；Queued 的會議／檔案作業重新排入，貼上文字作業因原文不落地而標失敗；
 /// 卡在 AiDrafting 且已無進行中作業的文件還原為 Draft。
 /// </summary>
@@ -36,10 +36,11 @@ public sealed class ReqAiWorker(IServiceScopeFactory scopes, ReqAiQueue queue, T
 
         // 萃取（可能長達數十分鐘）與互動式作業各自一條通道，互動式作業不必排在萃取之後；
         // GPU 槽的優先序仍由 IAiTaskScheduler 統一仲裁。
-        await Task.WhenAll(
+        await Task.WhenAll(Enumerable.Range(0, queue.WorkerCount).SelectMany(_ => new[]
+        {
             ProcessAsync(queue.Reader, static (sp, id, ct) => sp.GetRequiredService<RequirementExtractionService>().RunAsync(id, ct), stoppingToken),
-            ProcessAsync(queue.InteractiveReader, static (sp, id, ct) => sp.GetRequiredService<ReqInteractiveJobService>().RunAsync(id, ct), stoppingToken))
-            .ConfigureAwait(false);
+            ProcessAsync(queue.InteractiveReader, static (sp, id, ct) => sp.GetRequiredService<ReqInteractiveJobService>().RunAsync(id, ct), stoppingToken)
+        })).ConfigureAwait(false);
     }
 
     private async Task ProcessAsync(System.Threading.Channels.ChannelReader<Guid> reader, Func<IServiceProvider, Guid, CancellationToken, Task> run, CancellationToken stoppingToken)

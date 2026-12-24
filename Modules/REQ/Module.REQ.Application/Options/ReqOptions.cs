@@ -27,6 +27,13 @@ public sealed class ReqOptions
     [Range(1, 1000)]
     public int QueueCapacity { get; set; } = 50;
 
+    /// <summary>
+    /// 同時處理的 AI 作業數（1–16，預設 1）。單機單槽請維持 1；AiCompute:Nodes 登記了多個節點或支援批次的 vLLM 後再調高，
+    /// 否則節點再多，本模組一次也只送出一筆。實際並行仍由算力排程控制。變更後須重新啟動。
+    /// </summary>
+    [Range(1, 16)]
+    public int WorkerCount { get; set; } = 1;
+
     /// <summary>同一使用者同時排隊中的作業上限。</summary>
     [Range(1, 50)]
     public int MaxPendingJobsPerUser { get; set; } = 3;

@@ -24,7 +24,6 @@ public sealed class ReqScopeService(
     REQDbContext db,
     ReqDownstreamService downstream,
     IAiChatClientProvider ai,
-    IAiTaskScheduler scheduler,
     IMeetingTranscriptSource meetings,
     IChangeRequestIntake changeRequests,
     ReqAuditWriter audit,
@@ -100,13 +99,12 @@ public sealed class ReqScopeService(
             timeout.CancelAfter(CheckTimeout);
             try
             {
-                await using var lease = await scheduler.AcquireAsync(AiTaskPriority.High, timeout.Token).ConfigureAwait(false);
                 foreach (var chunk in used)
                 {
                     var result = await ai.GetChatClient().GetStructuredAsync<AiScopeOutput>(
                         [new ChatMessage(ChatRole.System, ReqDownstreamPrompts.ScopeSystem()),
                          new ChatMessage(ChatRole.User, ReasoningRules.AppendNoThink(ReqDownstreamPrompts.ScopeUser(snapshot, chunk)))],
-                        new ChatOptions { Temperature = 0.1f }, timeout.Token).ConfigureAwait(false);
+                        ReqAiContext.Options(caller, "req.scope", doc.ProjectId, 0.1f), timeout.Token).ConfigureAwait(false);
                     model ??= result.ModelId;
                     if (result.Value is not { } output) { failures++; continue; }
                     raw.AddRange(output.Findings.Select(f => new ScopeFindingDraft(f.SourceRef.Trim(), string.Empty, f.Verdict.Trim(),
@@ -120,7 +118,7 @@ public sealed class ReqScopeService(
             catch (Exception ex) when (ex is AiGatewayException or HttpRequestException or ClientResultException or TimeoutRejectedException or TimeoutException)
             {
                 logger.LogWarning("REQ scope check failed: Job={JobId} Error={ErrorType}", job.Id, ex.GetType().Name);
-                return await FailAsync(job, ReqError.Unavailable("AI 服務暫時無法回應。", "REQ.AI_UNAVAILABLE")).ConfigureAwait(false);
+                return await FailAsync(job, ReqError.Unavailable(ex is AiGatewayException ? ex.Message : "AI 服務暫時無法回應。", "REQ.AI_UNAVAILABLE")).ConfigureAwait(false);
             }
         }
         if (failures == used.Count)

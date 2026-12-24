@@ -20,7 +20,8 @@ public sealed class MeetingAudioService(
     TranscriptionQueue queue,
     IOptionsMonitor<MtgOptions> options,
     TimeProvider clock,
-    ILogger<MeetingAudioService> logger)
+    ILogger<MeetingAudioService> logger,
+    MtgAiScope? aiScope = null)
 {
     public const string FileCategory = "meeting-audio";
     public const string ReferenceType = "Meeting";
@@ -98,7 +99,7 @@ public sealed class MeetingAudioService(
             throw;
         }
 
-        if (!queue.TryEnqueue(new TranscriptionWorkItem(audio.Id, meetingId, actor)))
+        if (!queue.TryEnqueue(new TranscriptionWorkItem(audio.Id, meetingId, actor, aiScope?.LabId, aiScope?.UserId)))
         {
             // 佇列已滿：整個上傳復原（音檔、紀錄與會議狀態），避免會議卡在「轉錄中」
             db.MeetingAudios.Remove(audio);
@@ -141,7 +142,7 @@ public sealed class MeetingAudioService(
         meeting.UpdatedAtUtc = now;
         await db.SaveChangesAsync(ct).ConfigureAwait(false);
 
-        if (!queue.TryEnqueue(new TranscriptionWorkItem(audio.Id, meetingId, actor)))
+        if (!queue.TryEnqueue(new TranscriptionWorkItem(audio.Id, meetingId, actor, aiScope?.LabId, aiScope?.UserId)))
         {
             audio.Status = previousAudioStatus;
             audio.StatusMessage = previousAudioMessage;

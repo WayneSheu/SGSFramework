@@ -30,6 +30,7 @@ public static class AiServiceCollectionExtensions
         services.TryAddSingleton<IAiChatClientProvider, AiChatClientProvider>();
         // 基本版：安裝 SGS.Modules.AIC 後由模組以 Replace 換成完整版（優先序、會議互斥）
         services.TryAddSingleton<IAiTaskScheduler, BasicAiTaskScheduler>();
+        services.TryAddSingleton<IAiPlacementAdvisor, LocalOnlyPlacementAdvisor>();
         services.TryAddSingleton<IDocumentTextExtractor, DocumentTextExtractor>();
         return services;
     }

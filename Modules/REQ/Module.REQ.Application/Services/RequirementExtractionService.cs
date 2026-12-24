@@ -19,7 +19,7 @@ using SGSFramework.Core.ProjectContracts;
 namespace SGS.Modules.REQ.Application.Services;
 
 /// <summary>
-/// 執行一個萃取作業（由 <see cref="ReqAiWorker"/> 呼叫）：讀取來源 → 編號分段 → 逐段以 Low 優先序向 GPU 要算力並取得強型別輸出 →
+/// 執行一個萃取作業（由 <see cref="ReqAiWorker"/> 呼叫）：讀取來源 → 編號分段 → 逐段以 Low 優先序經 AI 閘道取得強型別輸出 →
 /// 符號層整併／防幻覺 → 寫回文件草稿。任何失敗都轉 Fallback：文件回到 Draft，使用者可人工填寫，不會卡在 AiDrafting。
 /// </summary>
 public sealed class RequirementExtractionService(
@@ -27,7 +27,6 @@ public sealed class RequirementExtractionService(
     ReqAuditWriter audit,
     ReqAiQueue queue,
     IAiChatClientProvider ai,
-    IAiTaskScheduler scheduler,
     IMeetingTranscriptSource meetings,
     IFileManagementService files,
     IDocumentTextExtractor extractor,
@@ -76,6 +75,7 @@ public sealed class RequirementExtractionService(
             string? lastError = null;
             string? modelId = null;
             var client = ai.GetChatClient();
+            var aiOptions = ReqAiContext.Options("req.extraction", AiTaskPriority.Low, doc.ProjectId, parameters.LabId, job.RequestedByUserId, parameters.TraceId);
             for (var i = 0; i < chunks.Count; i++)
             {
                 var messages = new List<ChatMessage>
@@ -83,11 +83,10 @@ public sealed class RequirementExtractionService(
                     new(ChatRole.System, ReqPrompts.ExtractionSystem()),
                     new(ChatRole.User, ReqPrompts.ExtractionUser(doc.Title, sourceKind, chunks[i], i + 1, chunks.Count))
                 };
-                // 每段各自排隊：會議收音中 Low 會被擋，讓即時轉錄優先
-                await using var lease = await scheduler.AcquireAsync(AiTaskPriority.Low, timeout.Token).ConfigureAwait(false);
+                // 閘道對每段各自排隊：會議收音中 Low 會被擋，讓即時轉錄優先
                 try
                 {
-                    var result = await client.GetStructuredAsync<AiExtractionOutput>(messages, null, timeout.Token).ConfigureAwait(false);
+                    var result = await client.GetStructuredAsync<AiExtractionOutput>(messages, aiOptions, timeout.Token).ConfigureAwait(false);
                     modelId ??= result.ModelId;
                     if (result.Value is { } value) outputs.Add(value);
                     else { failures++; lastError = result.Error; }
@@ -97,7 +96,7 @@ public sealed class RequirementExtractionService(
                     failures++;
                     lastError = ex is AiGatewayException ? ex.Message : "AI 服務暫時無法回應。";
                     logger.LogWarning("REQ extraction chunk failed: Job={JobId} Chunk={Chunk} Error={ErrorType}", jobId, i + 1, ex.GetType().Name);
-                    if (ex is AiGatewayException) break; // 組態問題，後續段落一樣會失敗
+                    if (ex is AiGatewayException and not AiPromptRejectedException) break; // 組態或額度問題，後續段落一樣會失敗
                 }
             }
 

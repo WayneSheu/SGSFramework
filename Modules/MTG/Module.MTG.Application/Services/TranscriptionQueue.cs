@@ -3,7 +3,7 @@ using System.Threading.Channels;
 namespace SGS.Modules.MTG.Application.Services;
 
 /// <summary>佇列中的轉錄作業：只帶識別碼，音檔由工作者從 FMS 讀取（不在記憶體堆積內容）。</summary>
-public sealed record TranscriptionWorkItem(Guid AudioId, Guid MeetingId, string Actor);
+public sealed record TranscriptionWorkItem(Guid AudioId, Guid MeetingId, string Actor, string? LabId = null, string? UserId = null);
 
 /// <summary>音檔轉錄的記憶體佇列（Singleton，有界；滿了拒絕新作業而非無限堆積）。</summary>
 public sealed class TranscriptionQueue
