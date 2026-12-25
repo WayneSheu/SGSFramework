@@ -110,6 +110,9 @@ public sealed class AiHostOptions
     /// <summary>DCGM exporter 的 metrics 位址。</summary>
     public string? DcgmMetricsUrl { get; set; }
 
+    /// <summary>windows_exporter 的 metrics 位址（須啟用 <c>gpu</c> collector），用於 Windows 上的 Intel 等 GPU；不可與 DCGM 併用。</summary>
+    public string? WindowsExporterMetricsUrl { get; set; }
+
     /// <summary>node_exporter 的 metrics 位址，用於 InfiniBand 流量。</summary>
     public string? NodeExporterMetricsUrl { get; set; }
 
@@ -236,8 +239,10 @@ public sealed class AiComputeOptionsValidator : IValidateOptions<AiComputeOption
         foreach (var (key, host) in options.Hosts)
         {
             Check(host, $"AiCompute:Hosts:{key}");
-            string?[] urls = [host.DcgmMetricsUrl, host.NodeExporterMetricsUrl];
-            if (urls.All(string.IsNullOrWhiteSpace)) errors.Add($"AiCompute:Hosts:{key} 至少要設定 DcgmMetricsUrl 或 NodeExporterMetricsUrl。");
+            string?[] urls = [host.DcgmMetricsUrl, host.WindowsExporterMetricsUrl, host.NodeExporterMetricsUrl];
+            if (urls.All(string.IsNullOrWhiteSpace)) errors.Add($"AiCompute:Hosts:{key} 至少要設定一個指標位址。");
+            if (!string.IsNullOrWhiteSpace(host.DcgmMetricsUrl) && !string.IsNullOrWhiteSpace(host.WindowsExporterMetricsUrl))
+                errors.Add($"AiCompute:Hosts:{key} 的 DcgmMetricsUrl 與 WindowsExporterMetricsUrl 只能擇一。");
             if (urls.Any(u => !string.IsNullOrWhiteSpace(u) && !InternalUrlRules.IsAllowed(u))) errors.Add($"AiCompute:Hosts:{key} 的指標位址必須是本機或內網位址。");
         }
 

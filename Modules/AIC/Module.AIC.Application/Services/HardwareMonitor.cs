@@ -10,7 +10,7 @@ namespace SGS.Modules.AIC.Application.Services;
 /// <param name="ThermalThrottledAtUtc">最近一次偵測到過熱降頻的時間。</param>
 public sealed record GpuStatus(string Id, string Gpu, string? Model, IReadOnlyList<string> Nodes, double? Utilization, double? MemoryUsedBytes, double? MemoryTotalBytes,
     double? TemperatureC, double? MemoryTemperatureC, double? SlowdownC, double? FanRatio, double? PowerWatts, double? PowerLimitWatts, double? NvlinkBytesPerSecond,
-    ThermalState Thermal, DateTimeOffset? ThermalThrottledAtUtc, IReadOnlyList<GpuSlice> Slices);
+    ThermalState Thermal, DateTimeOffset? ThermalThrottledAtUtc, IReadOnlyList<GpuSlice> Slices, bool MemoryShared);
 
 /// <summary>InfiniBand 流量；第一次取樣尚無法計算速率，為 null。</summary>
 public sealed record InfinibandStatus(int Ports, double? TransmitBytesPerSecond, double? ReceiveBytesPerSecond, double? CapacityBytesPerSecond);
@@ -40,13 +40,14 @@ public sealed class HardwareMonitor(NodeHttpReader http, MetricHistory history, 
         await Task.WhenAll(Sources(o).Select(async s =>
         {
             var gpuText = ReadAsync(s.Name, s.Options.DcgmMetricsUrl, o.Telemetry.TimeoutSeconds, cancellationToken);
+            var windowsText = ReadAsync(s.Name, s.Options.WindowsExporterMetricsUrl, o.Telemetry.TimeoutSeconds, cancellationToken);
             var hostText = ReadAsync(s.Name, s.Options.NodeExporterMetricsUrl, o.Telemetry.TimeoutSeconds, cancellationToken);
-            Report(s.Name, s.Options, await gpuText.ConfigureAwait(false), await hostText.ConfigureAwait(false));
+            Report(s.Name, s.Options, await gpuText.ConfigureAwait(false), await hostText.ConfigureAwait(false), await windowsText.ConfigureAwait(false));
         })).ConfigureAwait(false);
     }
 
     /// <summary>寫入一次取樣；文字為 null 表示該來源這次讀取失敗或未設定。</summary>
-    public void Report(string host, AiHostOptions hostOptions, string? dcgm, string? nodeExporter)
+    public void Report(string host, AiHostOptions hostOptions, string? dcgm, string? nodeExporter, string? windowsExporter = null)
     {
         ArgumentNullException.ThrowIfNull(hostOptions);
         var gpus = dcgm is null ? null : DcgmGpuParser.Parse(dcgm);
@@ -56,6 +57,7 @@ public sealed class HardwareMonitor(NodeHttpReader http, MetricHistory history, 
         {
             var now = time.GetUtcNow();
             if (!_hosts.TryGetValue(host, out var state)) _hosts[host] = state = new HostState();
+            if (windowsExporter is not null) gpus = state.Windows.Read(windowsExporter, now);
             if (gpus is not null)
             {
                 state.GpuAt = now;
@@ -106,7 +108,7 @@ public sealed class HardwareMonitor(NodeHttpReader http, MetricHistory history, 
                     return new GpuStatus($"{s.Name}/{g.Gpu}", g.Gpu, g.Model,
                         [.. nodes.Where(n => DcgmReader.MatchesGpu(n.Value.DcgmGpu, g.Gpu)).Select(n => n.Key).Order(StringComparer.Ordinal)],
                         g.Utilization, g.MemoryUsedBytes, g.MemoryTotalBytes, g.TemperatureC, g.MemoryTemperatureC, g.SlowdownC ?? s.Options.SlowdownTemperatureC, g.FanRatio,
-                        g.PowerWatts, g.PowerLimitWatts, g.NvlinkBytesPerSecond, Thermal(g, s.Options, o.Hardware.WarningMarginC, throttled, now), throttled, g.Slices);
+                        g.PowerWatts, g.PowerLimitWatts, g.NvlinkBytesPerSecond, Thermal(g, s.Options, o.Hardware.WarningMarginC, throttled, now), throttled, g.Slices, g.MemoryShared);
                 })];
                 var network = state?.NetworkAt is { } n && now - n <= stale ? state.Network : null;
                 return new HostHardware(s.Name, s.Options.Rack, online, state?.GpuAt, gpus, network);
@@ -183,6 +185,7 @@ public sealed class HardwareMonitor(NodeHttpReader http, MetricHistory history, 
 
     private sealed class HostState
     {
+        public WindowsGpuSampler Windows { get; } = new();
         public DateTimeOffset? GpuAt { get; set; }
         public IReadOnlyList<GpuReading> Gpus { get; set; } = [];
         public Dictionary<string, double> Throttle { get; } = new(StringComparer.Ordinal);

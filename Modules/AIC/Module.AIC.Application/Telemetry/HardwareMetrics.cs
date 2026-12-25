@@ -23,7 +23,11 @@ public sealed record GpuSlice(string Id, string? Profile, double? Utilization, d
 /// <param name="ThrottleCounter">過熱降頻累計值；單位依版本不同，只用來判斷是否增加。</param>
 public sealed record GpuReading(string Gpu, string? Model, double? Utilization, double? MemoryUsedBytes, double? MemoryTotalBytes, double? TemperatureC,
     double? MemoryTemperatureC, double? SlowdownC, double? FanRatio, double? PowerWatts, double? PowerLimitWatts, double? NvlinkBytesPerSecond,
-    double? ThrottleCounter, IReadOnlyList<GpuSlice> Slices);
+    double? ThrottleCounter, IReadOnlyList<GpuSlice> Slices)
+{
+    /// <summary>內建顯示晶片：記憶體與系統共用，不是專用 VRAM。</summary>
+    public bool MemoryShared { get; init; }
+}
 
 /// <summary>
 /// 解析 DCGM exporter 指標。新版名稱帶有單位（例如 <c>_RATIO</c>、<c>_BYTES</c>），舊版為百分比與 MB，一律換算成相同單位。

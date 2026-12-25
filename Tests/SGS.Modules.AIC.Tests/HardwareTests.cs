@@ -1,6 +1,7 @@
 using System.Net;
 using FluentAssertions;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Time.Testing;
 using SGS.Modules.AIC.Application.Options;
 using SGS.Modules.AIC.Application.Services;
@@ -298,5 +299,84 @@ public class HardwareTests
         Valid(new AiHostOptions()).Should().BeFalse();
         Valid(new AiHostOptions { DcgmMetricsUrl = "https://metrics.example.com/metrics" }).Should().BeFalse();
         Valid(new AiHostOptions { NodeExporterMetricsUrl = Url, SlowdownTemperatureC = 5 }).Should().BeFalse();
+    }
+
+    private const string Arc = "luid=\"0x00000000_0x00011385\",device_id=\"PCI\\\\VEN_8086&DEV_B080\\\\3&1\"";
+    private const string Npu = "luid=\"0x00000000_0x0001182F\",device_id=\"PCI\\\\VEN_8086&DEV_B03E\\\\3&1\"";
+    private const double Gb = 1024d * 1024 * 1024;
+
+    private static string Engine(string adapter, int pid, int eng, string type, double value) =>
+        $"windows_gpu_engine_time_seconds_total{{process_id=\"{pid}\",{adapter},phys=\"0\",eng=\"{eng}\",engtype=\"{type}\"}} {value}\n";
+
+    private static string ArcText(double dedicatedGb = 0.125) =>
+        $"windows_gpu_info{{{Arc},name=\"Intel(R) Arc(TM) B390 GPU\"}} 1\nwindows_gpu_dedicated_video_memory_size_bytes{{{Arc}}} {dedicatedGb * Gb}\n" +
+        $"windows_gpu_shared_system_memory_size_bytes{{{Arc}}} {18 * Gb}\nwindows_gpu_adapter_memory_dedicated_bytes{{{Arc},phys=\"0\"}} {0.5 * Gb}\n" +
+        $"windows_gpu_adapter_memory_shared_bytes{{{Arc},phys=\"0\"}} {10 * Gb}\n";
+
+    [Fact]
+    public void Windows_使用率取最忙碌引擎_第一次為null_新程序與重設不高估()
+    {
+        var s = new WindowsGpuSampler();
+        var t = _time.GetUtcNow();
+        s.Read(ArcText() + Engine(Arc, 1, 0, "3D", 100) + Engine(Arc, 1, 1, "Compute", 50) + Engine(Arc, 2, 1, "Compute", 20) + Engine(Arc, 9, 0, "3D", 500), t)
+            .Single().Utilization.Should().BeNull();
+
+        var g = s.Read(ArcText() + Engine(Arc, 1, 0, "3D", 101) + Engine(Arc, 1, 1, "Compute", 54) + Engine(Arc, 2, 1, "Compute", 22)
+            + Engine(Arc, 9, 0, "3D", 1) + Engine(Arc, 77, 0, "3D", 300), t.AddSeconds(10)).Single();
+        g.Utilization.Should().BeApproximately(0.6, 1e-9, "Compute 引擎兩個程序合計 6 秒／10 秒");
+        g.Model.Should().Be("Intel(R) Arc(TM) B390 GPU");
+        g.TemperatureC.Should().BeNull();
+        g.PowerWatts.Should().BeNull();
+
+        s.Read(ArcText() + Engine(Arc, 1, 1, "Compute", 54), t.AddSeconds(20)).Single().Utilization.Should().Be(0);
+        // 驅動程式偶爾回報不可能的忙碌時間：只捨棄該筆，其他引擎照常計算
+        s.Read(ArcText() + Engine(Arc, 1, 1, "Compute", 59) + Engine(Arc, 3, 2, "VideoDecode", 0), t.AddSeconds(30)).Single().Utilization.Should().BeApproximately(0.5, 1e-9);
+        s.Read(ArcText() + Engine(Arc, 1, 1, "Compute", 62) + Engine(Arc, 3, 2, "VideoDecode", 85), t.AddSeconds(40)).Single().Utilization.Should().BeApproximately(0.3, 1e-9);
+        s.Read(ArcText() + Engine(Arc, 1, 1, "Compute", 73), t.AddSeconds(50)).Single().Utilization.Should().Be(1, "取樣誤差內以 100% 為上限");
+    }
+
+    [Fact]
+    public void Windows_內建顯示晶片用共用記憶體_獨立顯示卡用專用記憶體()
+    {
+        var integrated = new WindowsGpuSampler().Read(ArcText(), _time.GetUtcNow()).Single();
+        integrated.MemoryShared.Should().BeTrue();
+        integrated.MemoryUsedBytes.Should().Be(10.5 * Gb);
+        integrated.MemoryTotalBytes.Should().Be(18.125 * Gb);
+
+        var discrete = new WindowsGpuSampler().Read(ArcText(dedicatedGb: 16), _time.GetUtcNow()).Single();
+        discrete.MemoryShared.Should().BeFalse();
+        discrete.MemoryUsedBytes.Should().Be(0.5 * Gb);
+        discrete.MemoryTotalBytes.Should().Be(16 * Gb);
+    }
+
+    [Fact]
+    public void Windows_排除NPU_並顯示於總覽且不判斷過熱()
+    {
+        var text = ArcText() + Engine(Arc, 1, 0, "3D", 1) + $"windows_gpu_info{{{Npu},name=\"Intel(R) AI Boost\"}} 1\n" + Engine(Npu, 0, 0, "Neural", 5);
+        var o = new AiComputeOptions { Hosts = { ["dev01"] = new AiHostOptions { WindowsExporterMetricsUrl = "http://localhost:9182/metrics" } } };
+        var (m, h) = Create(o);
+        m.Report("dev01", o.Hosts["dev01"], null, null, text);
+        _time.Advance(TimeSpan.FromSeconds(10));
+        m.Report("dev01", o.Hosts["dev01"], null, null, text);
+
+        var host = m.GetOverview().Hosts.Single();
+        host.Online.Should().BeTrue();
+        var gpu = host.Gpus.Single();
+        gpu.Id.Should().Be("dev01/0");
+        gpu.Thermal.Should().Be(ThermalState.Unknown);
+        gpu.MemoryShared.Should().BeTrue();
+        gpu.Utilization.Should().Be(0);
+        h.Should().NotBeNull();
+    }
+
+    [Fact]
+    public void 主機不可同時設定兩種GPU來源()
+    {
+        var v = new AiComputeOptionsValidator();
+        ValidateOptionsResult Check(string? dcgm, string? windows) =>
+            v.Validate(null, new AiComputeOptions { Hosts = { ["h"] = new AiHostOptions { DcgmMetricsUrl = dcgm, WindowsExporterMetricsUrl = windows } } });
+        Check(null, "http://localhost:9182/metrics").Succeeded.Should().BeTrue();
+        Check(Url, "http://localhost:9182/metrics").FailureMessage.Should().Contain("只能擇一");
+        Check(null, "https://example.com/metrics").FailureMessage.Should().Contain("內網");
     }
 }

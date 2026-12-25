@@ -176,6 +176,30 @@ AI 閘道頁分為「總覽、快取、錯誤與備援、護欄與追蹤、參�
 | 過熱降頻時間 | `DCGM_FI_DEV_GPU_THERMAL_THROTTLE_SECONDS_TOTAL` | `DCGM_FI_DEV_THERMAL_VIOLATION` |
 | NVLink | `DCGM_FI_DEV_NVLINK_THROUGHPUT_BYTES_PER_SECOND` | 不支援，顯示「未提供」（舊版欄位的單位沒有明確文件） |
 
+### Windows 主機（Intel Arc 等非 NVIDIA GPU）
+
+DCGM exporter 只支援 Linux 與 NVIDIA。Windows 主機改用 `windows_exporter`，GPU 收集器預設關閉，安裝時要指定。以系統管理員身分開啟 PowerShell：
+
+```powershell
+msiexec /i windows_exporter-<版本>-amd64.msi --% ENABLED_COLLECTORS=gpu LISTEN_ADDR=127.0.0.1 LISTEN_PORT=9182
+```
+
+安裝檔以專案自簽憑證簽署，Windows 會顯示「未知的發行者」。安裝前請核對發行頁 `sha256sums.txt` 的雜湊值，不需要把該憑證加入信任清單。
+
+`LISTEN_ADDR=127.0.0.1` 只允許本機讀取，適用於 API 與 GPU 在同一台主機。API 在另一台時改為內網位址，並以防火牆限制只有 API 伺服器能連入，因為它沒有身分驗證。
+
+```jsonc
+"Hosts": { "dev01": { "WindowsExporterMetricsUrl": "http://localhost:9182/metrics" } }
+```
+
+同一台主機的 `WindowsExporterMetricsUrl` 與 `DcgmMetricsUrl` 只能擇一。
+
+- **使用率**：取最忙碌的引擎（與工作管理員相同），由兩次取樣相減，所以 API 啟動後要等第二次取樣才有數字。單一程序的忙碌時間超過經過時間時視為驅動程式回報錯誤，捨棄該筆（實測 Intel 影像解碼引擎會出現約 800%）。
+- **記憶體**：內建顯示晶片使用系統記憶體，畫面標示「與系統共用」，上限由 Windows 決定。
+- **溫度、風扇**：驅動程式有回報才會顯示；**功耗**這個來源沒有。沒有溫度就不做過熱示警。
+- **NPU**：只有神經網路引擎的裝置不列入。
+- 推論節點（`Nodes`）不讀這個來源，閒置率仍只看任務。
+
 **判讀**
 
 - **溫度狀態**：距離降頻溫度 10°C 以內為「接近降頻」，達到或剛發生過熱降頻為「過熱」；兩者都會讓健康檢查 `ai-hardware` 變成 Degraded。沒有降頻溫度就不判斷，可在主機加 `SlowdownTemperatureC`。
@@ -188,4 +212,4 @@ AI 閘道頁分為「總覽、快取、錯誤與備援、護欄與追蹤、參�
 
 - vLLM：docs.vllm.ai（serve 參數、Docker 部署、Metrics）
 - NVIDIA：docs.nvidia.com（MIG User Guide、Container Toolkit CDI）
-- DCGM exporter：github.com/NVIDIA/dcgm-exporter；node_exporter：github.com/prometheus/node_exporter
+- DCGM exporter：github.com/NVIDIA/dcgm-exporter；node_exporter：github.com/prometheus/node_exporter；windows_exporter：github.com/prometheus-community/windows_exporter
