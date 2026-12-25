@@ -97,10 +97,14 @@ public sealed class DcgmReader(NodeHttpReader http)
         }
     }
 
+    /// <summary>組態可用逗號列出多張 GPU；空白＝主機上全部。</summary>
+    public static bool MatchesGpu(string? configured, string? gpu) =>
+        string.IsNullOrWhiteSpace(configured) || configured.Split(',', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries).Contains(gpu, StringComparer.Ordinal);
+
     public static double? Parse(string text, string? gpu, string? gpuInstance)
     {
         var samples = PrometheusText.Parse(text, Names)
-            .Where(s => gpu is null || s.Labels.GetValueOrDefault("gpu") == gpu)
+            .Where(s => MatchesGpu(gpu, s.Labels.GetValueOrDefault("gpu")))
             // 指定切片時只取該切片；未指定時排除切片，避免與整張 GPU 重複計算
             .Where(s => string.Equals(s.Labels.GetValueOrDefault("GPU_I_ID") ?? string.Empty, gpuInstance ?? string.Empty, StringComparison.Ordinal))
             .ToList();

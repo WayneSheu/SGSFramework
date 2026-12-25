@@ -8,6 +8,7 @@ using Microsoft.Extensions.Options;
 using SGS.Modules.AIC.Application.Options;
 using SGS.Modules.AIC.Application.Services;
 using SGS.Modules.AIC.Application.Strategies;
+using SGS.Modules.AIC.Application.Telemetry;
 using SGS.Modules.AIC.Application.Tidal;
 using SGSFramework.Core.Abstractions.Attributes;
 using SGSFramework.Core.Abstractions.Permissions.Enums;
@@ -22,6 +23,13 @@ namespace SGS.Modules.AIC.Controllers.V1;
 public sealed record ComputeOverviewDto(AiSchedulerStatus Scheduler, string PlacementStrategy, string NodeSelection, int ReservedCriticalSlots,
     bool Saturated, DateTimeOffset? OffPeakUntilUtc, IReadOnlyList<BatchLeaseInfo> BatchLeases);
 
+/// <summary>任務現況與節點閒置率。</summary>
+/// <param name="SinceUtc">開始累積統計的時間（服務啟動時間），統計最多涵蓋 24 小時。</param>
+public sealed record ComputeTasksDto(ComputeTasks Tasks, IReadOnlyList<NodeIdle> Idle, IReadOnlyList<BatchLeaseInfo> BatchLeases, DateTimeOffset SinceUtc);
+
+/// <param name="Points">數值依序為使用率、VRAM 比例、溫度、功耗、NVLink 流量。</param>
+public sealed record GpuHistoryDto(string GpuId, IReadOnlyList<HistoryPoint> Points);
+
 public sealed record NodeDispatchRequest(bool Drained);
 
 public sealed record BatchLeaseRequest
@@ -32,6 +40,13 @@ public sealed record BatchLeaseRequest
 
     [Required, StringLength(200, MinimumLength = 1)]
     public string Purpose { get; init; } = string.Empty;
+
+    /// <summary>作業類型：<c>Batch</c>（預設）或 <c>Training</c>。</summary>
+    [EnumDataType(typeof(BatchLeaseKind))]
+    public BatchLeaseKind Kind { get; init; }
+
+    /// <summary>沒有可用節點時是否排隊等候；false 則立即回覆 409。</summary>
+    public bool Wait { get; init; }
 }
 
 /// <summary>算力節點與外部批次租約（微調、離線批次）。</summary>
@@ -42,7 +57,7 @@ public sealed record BatchLeaseRequest
 [ControllerTitle("AI 算力節點", Icon = "fa-solid fa-server", Order = 2, Description = "AI 節點負載、離峰時段與外部批次租約")]
 [Produces(MediaTypeNames.Application.Json)]
 [RequestSizeLimit(16 * 1024)]
-public sealed class AiComputeOperationsController(AiTaskScheduler scheduler, SaturationGate gate, TidalSchedule tidal,
+public sealed class AiComputeOperationsController(AiTaskScheduler scheduler, HardwareMonitor hardware, MetricHistory history, SaturationGate gate, TidalSchedule tidal,
     IOptionsMonitor<AiComputeOptions> options, ILogger<AiComputeOperationsController> logger) : ApiControllerBase
 {
     /// <summary>算力總覽</summary>
@@ -56,6 +71,32 @@ public sealed class AiComputeOperationsController(AiTaskScheduler scheduler, Sat
         var o = options.CurrentValue;
         return Ok(new ComputeOverviewDto(scheduler.GetStatus(), o.Placement.Strategy, o.NodeSelection, o.ReservedCriticalSlots, gate.IsActive, tidal.OffPeakUntil(), scheduler.GetBatchLeases()));
     }
+
+    /// <summary>GPU 使用率、溫度、功耗與互連流量</summary>
+    [HttpGet("hardware")]
+    [Function("GetAiComputeHardware", "AI 算力硬體狀態", Icon = "fa-solid fa-temperature-half", Order = 6, Description = "GPU 使用率、溫度、功耗與互連流量")]
+    [RequiresPermission("AIC.NODE.READ", "檢視 AI 算力節點")]
+    [ProducesResponseType(typeof(HardwareOverview), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    public IActionResult GetHardware() => Ok(hardware.GetOverview());
+
+    /// <summary>各 GPU 最近 1～24 小時的趨勢</summary>
+    [HttpGet("hardware/history")]
+    [Function("GetAiComputeHardwareHistory", "AI 算力硬體趨勢", Icon = "fa-solid fa-chart-line", Order = 7, Description = "GPU 使用率、溫度與功耗趨勢")]
+    [RequiresPermission("AIC.NODE.READ", "檢視 AI 算力節點")]
+    [ProducesResponseType(typeof(IReadOnlyList<GpuHistoryDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    public IActionResult GetHardwareHistory([FromQuery, Range(1, 24)] int hours = 1) =>
+        Ok(hardware.GetOverview().Hosts.SelectMany(h => h.Gpus).Select(g => new GpuHistoryDto(g.Id, history.Get(HardwareMonitor.GpuKey(g.Id), TimeSpan.FromHours(hours)))).ToList());
+
+    /// <summary>執行中與排隊中的推論、外部作業與節點閒置率</summary>
+    [HttpGet("tasks")]
+    [Function("GetAiComputeTasks", "AI 算力任務", Icon = "fa-solid fa-list-check", Order = 8, Description = "推論與訓練任務的排隊、執行時間與閒置率")]
+    [RequiresPermission("AIC.NODE.READ", "檢視 AI 算力節點")]
+    [ProducesResponseType(typeof(ComputeTasksDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    public IActionResult GetTasks() => Ok(new ComputeTasksDto(scheduler.GetTasks(), scheduler.GetIdleRates(), scheduler.GetBatchLeases(), history.StartedAt));
 
     /// <summary>停止或恢復節點派工；進行中的推論不受影響，服務重新啟動後恢復派工</summary>
     [HttpPut("nodes/{name}/dispatch-state")]
@@ -72,7 +113,7 @@ public sealed class AiComputeOperationsController(AiTaskScheduler scheduler, Sat
     }
 
     /// <summary>申請外部批次租約</summary>
-    /// <remarks>回應的 phase 為 Draining 時請持續送出心跳，直到 Active 才可停止推論引擎。Yielding 表示應儲存進度並歸還。</remarks>
+    /// <remarks>回應的 phase 為 Draining 時請持續送出心跳，直到 Active 才可停止推論引擎。wait 為 true 時可能回覆 Queued，同樣須持續送出心跳。Yielding 表示應儲存進度並歸還。</remarks>
     [HttpPost("batch-leases")]
     [Function("CreateAiBatchLease", "申請 AI 批次租約", Icon = "fa-solid fa-key", Order = 3, Description = "離峰時段出租節點給微調或離線批次作業")]
     [RequiresSystemScope("aic.lease.manage", Description = "申請、延續與歸還 AI 節點租約", AllowUsers = true)]
@@ -83,9 +124,9 @@ public sealed class AiComputeOperationsController(AiTaskScheduler scheduler, Sat
     public IActionResult CreateLease([FromBody] BatchLeaseRequest request)
     {
         var node = string.IsNullOrWhiteSpace(request.NodeName) ? null : request.NodeName.Trim();
-        if (scheduler.CreateBatchLease(node, CurrentUsername, request.Purpose.Trim()) is not { } lease)
+        if (scheduler.CreateBatchLease(node, CurrentUsername, request.Purpose.Trim(), request.Kind, request.Wait) is not { } lease)
             return Problem(title: "沒有可出租的節點", detail: "目前不是離峰時段、節點已出租，或沒有 Flex／Batch 節點。", statusCode: StatusCodes.Status409Conflict);
-        logger.LogWarning("[AUDIT] {Actor} 取得 AI 節點 {Node} 的批次租約 {LeaseId}。", CurrentUsername, lease.NodeName, lease.Id);
+        logger.LogWarning("[AUDIT] {Actor} 申請 AI 批次租約 {LeaseId}：節點 {Node}，狀態 {Phase}。", CurrentUsername, lease.Id, lease.NodeName, lease.Phase);
         return StatusCode(StatusCodes.Status201Created, lease);
     }
 

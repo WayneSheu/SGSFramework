@@ -16,7 +16,7 @@ namespace SGS.Modules.AGW.Application.Services;
 /// 資料庫無法使用時保留批次重試，不影響 AI 呼叫。
 /// </summary>
 public sealed class UsageWorker(UsageQueue queue, BudgetLedger ledger, IServiceScopeFactory scopes, IOptionsMonitor<AgwOptions> options,
-    IOptionsMonitor<AiGatewayOptions> core, TimeProvider time, ILogger<UsageWorker> logger) : BackgroundService
+    IOptionsMonitor<AiGatewayOptions> core, TimeProvider time, ILogger<UsageWorker> logger, GatewaySettingsStore settings) : BackgroundService
 {
     private const int BatchSize = 200;
     private static readonly TimeSpan Tick = TimeSpan.FromSeconds(2);
@@ -31,7 +31,7 @@ public sealed class UsageWorker(UsageQueue queue, BudgetLedger ledger, IServiceS
             do
             {
                 await FlushAsync(stoppingToken).ConfigureAwait(false);
-                if (core.CurrentValue.Enabled && time.GetUtcNow() >= _nextRefresh) await RefreshAsync(stoppingToken).ConfigureAwait(false);
+                if (time.GetUtcNow() >= _nextRefresh) await RefreshAsync(stoppingToken).ConfigureAwait(false);
             }
             while (await timer.WaitForNextTickAsync(stoppingToken).ConfigureAwait(false));
         }
@@ -72,7 +72,11 @@ public sealed class UsageWorker(UsageQueue queue, BudgetLedger ledger, IServiceS
             }
             catch (Exception ex) when (ex is DbUpdateException or DbException or InvalidOperationException or TimeoutException)
             {
-                foreach (var r in _batch) r.Id = 0;
+                foreach (var r in _batch)
+                {
+                    r.Id = 0;
+                    foreach (var s in r.Steps) { s.Id = 0; s.UsageRecordId = 0; }
+                }
                 logger.LogWarning("[AGW] 用量紀錄寫入失敗（{ExceptionType}），保留 {Count} 筆稍後重試。", ex.GetType().Name, _batch.Count);
                 return;
             }
@@ -84,6 +88,8 @@ public sealed class UsageWorker(UsageQueue queue, BudgetLedger ledger, IServiceS
     public async Task RefreshAsync(CancellationToken ct)
     {
         _nextRefresh = time.GetUtcNow().AddSeconds(options.CurrentValue.Governance.RefreshSeconds);
+        await settings.ReloadAsync(scopes, logger, ct).ConfigureAwait(false);
+        if (!core.CurrentValue.Enabled) return;
         // 還有未寫入的批次時先不校正，否則這些用量會同時少算又多算
         if (_batch.Count > 0) return;
         try

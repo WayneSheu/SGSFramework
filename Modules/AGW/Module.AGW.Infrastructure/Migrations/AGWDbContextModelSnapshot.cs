@@ -110,6 +110,155 @@ namespace SGS.Modules.AGW.Infrastructure.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SGS.Modules.AGW.Infrastructure.Entities.AiGatewaySettings", b =>
+                {
+                    b.Property<int>("Id")
+                        .HasColumnType("int");
+
+                    b.Property<int?>("BreakerBreakSeconds")
+                        .HasColumnType("int")
+                        .HasComment("斷路後暫停秒數");
+
+                    b.Property<int?>("BreakerMinimumFailures")
+                        .HasColumnType("int")
+                        .HasComment("觸發斷路的最少呼叫數");
+
+                    b.Property<bool?>("CacheEnabled")
+                        .HasColumnType("bit")
+                        .HasComment("是否啟用語意快取");
+
+                    b.Property<double?>("CacheSimilarityThreshold")
+                        .HasColumnType("float")
+                        .HasComment("語意相似度門檻");
+
+                    b.Property<int?>("CacheTtlMinutes")
+                        .HasColumnType("int")
+                        .HasComment("快取保存分鐘數");
+
+                    b.Property<DateTimeOffset>("CreatedAtUtc")
+                        .HasColumnType("datetimeoffset")
+                        .HasComment("建立時間 (UTC)");
+
+                    b.Property<string>("CreatedBy")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasComment("建立者");
+
+                    b.Property<int?>("FallbackQueueWaitSeconds")
+                        .HasColumnType("int")
+                        .HasComment("有備援目標時，地端最多排隊秒數");
+
+                    b.Property<string>("GuardMode")
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasComment("提示防護模式：Off / Monitor / Block");
+
+                    b.Property<string>("RoutingStrategy")
+                        .HasMaxLength(32)
+                        .HasColumnType("nvarchar(32)")
+                        .HasComment("路由策略");
+
+                    b.Property<byte[]>("RowVersion")
+                        .IsConcurrencyToken()
+                        .IsRequired()
+                        .ValueGeneratedOnAddOrUpdate()
+                        .HasColumnType("rowversion");
+
+                    b.Property<string>("SensitiveTerms")
+                        .HasColumnType("nvarchar(max)")
+                        .HasComment("敏感詞（JSON 陣列，加密儲存）");
+
+                    b.Property<int?>("TraceRetentionDays")
+                        .HasColumnType("int")
+                        .HasComment("追蹤步驟保留天數");
+
+                    b.Property<DateTimeOffset?>("UpdatedAtUtc")
+                        .HasColumnType("datetimeoffset")
+                        .HasComment("最後修改時間 (UTC)");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasComment("最後修改者");
+
+                    b.Property<int?>("UsageRetentionDays")
+                        .HasColumnType("int")
+                        .HasComment("用量紀錄保留天數");
+
+                    b.HasKey("Id");
+
+                    b.ToTable("GatewaySettings", "agw", t =>
+                        {
+                            t.HasComment("管理者覆寫的 AI 閘道參數；空值代表沿用設定檔");
+                        });
+                });
+
+            modelBuilder.Entity("SGS.Modules.AGW.Infrastructure.Entities.AiTraceStep", b =>
+                {
+                    b.Property<long>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bigint");
+
+                    SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<int>("Count")
+                        .HasColumnType("int")
+                        .HasComment("遮罩筆數或第幾次嘗試");
+
+                    b.Property<int>("DurationMs")
+                        .HasColumnType("int")
+                        .HasComment("耗時（毫秒）");
+
+                    b.Property<string>("ErrorKind")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasComment("失敗原因分類");
+
+                    b.Property<string>("Kind")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasComment("步驟種類");
+
+                    b.Property<string>("Name")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("nvarchar(128)")
+                        .HasComment("節點、目標、工具名稱或類別代碼");
+
+                    b.Property<int>("Sequence")
+                        .HasColumnType("int")
+                        .HasComment("順序");
+
+                    b.Property<DateTimeOffset>("StartedAtUtc")
+                        .HasColumnType("datetimeoffset")
+                        .HasComment("開始時間 (UTC)");
+
+                    b.Property<string>("Status")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasComment("結果");
+
+                    b.Property<long>("UsageRecordId")
+                        .HasColumnType("bigint")
+                        .HasComment("所屬用量紀錄");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("StartedAtUtc");
+
+                    SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("StartedAtUtc"), new[] { "Kind", "Name", "Status", "Count" });
+
+                    b.HasIndex("UsageRecordId");
+
+                    b.ToTable("TraceSteps", "agw", t =>
+                        {
+                            t.HasComment("每次 AI 呼叫經過的處理步驟；只含名稱、類別、數量與耗時，不含任何內容");
+                        });
+                });
+
             modelBuilder.Entity("SGS.Modules.AGW.Infrastructure.Entities.AiUsageRecord", b =>
                 {
                     b.Property<long>("Id")
@@ -117,6 +266,11 @@ namespace SGS.Modules.AGW.Infrastructure.Migrations
                         .HasColumnType("bigint");
 
                     SqlServerPropertyBuilderExtensions.UseIdentityColumn(b.Property<long>("Id"));
+
+                    b.Property<string>("CacheResult")
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasComment("快取查詢結果：Miss / Exact / Semantic（空值＝未使用快取）");
 
                     b.Property<decimal>("Cost")
                         .HasPrecision(18, 6)
@@ -126,6 +280,23 @@ namespace SGS.Modules.AGW.Infrastructure.Migrations
                     b.Property<int>("DurationMs")
                         .HasColumnType("int")
                         .HasComment("耗時（毫秒，含排隊）");
+
+                    b.Property<string>("ErrorKind")
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasComment("最終失敗原因分類（空值＝成功）");
+
+                    b.Property<int>("Fallbacks")
+                        .HasColumnType("int")
+                        .HasComment("更換模型目標次數");
+
+                    b.Property<int>("GuardHits")
+                        .HasColumnType("int")
+                        .HasComment("提示防護命中的類別數");
+
+                    b.Property<bool>("HasDetail")
+                        .HasColumnType("bit")
+                        .HasComment("是否含處理步驟資訊；舊版寫入的紀錄為 0，不列入快取、備援與護欄統計");
 
                     b.Property<long>("InputTokens")
                         .HasColumnType("bigint")
@@ -139,6 +310,10 @@ namespace SGS.Modules.AGW.Infrastructure.Migrations
                         .HasColumnType("bit")
                         .HasComment("Token 是否為估算值（上游未回傳用量）");
 
+                    b.Property<bool>("IsTruncated")
+                        .HasColumnType("bit")
+                        .HasComment("回應是否因輸出上限而被截斷");
+
                     b.Property<string>("LabId")
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)")
@@ -149,11 +324,19 @@ namespace SGS.Modules.AGW.Infrastructure.Migrations
                         .HasColumnType("nvarchar(128)")
                         .HasComment("實際使用的模型");
 
+                    b.Property<int>("ModelErrorHits")
+                        .HasColumnType("int")
+                        .HasComment("連線失敗或模型服務 5xx 次數（含重試後成功者）");
+
                     b.Property<string>("Module")
                         .IsRequired()
                         .HasMaxLength(32)
                         .HasColumnType("nvarchar(32)")
                         .HasComment("來源模組代碼");
+
+                    b.Property<int>("NodeSwitches")
+                        .HasColumnType("int")
+                        .HasComment("更換算力節點次數");
 
                     b.Property<DateTimeOffset>("OccurredAtUtc")
                         .HasColumnType("datetimeoffset")
@@ -169,20 +352,53 @@ namespace SGS.Modules.AGW.Infrastructure.Migrations
                         .HasColumnType("bigint")
                         .HasComment("輸出 Token");
 
+                    b.Property<int>("PiiMasked")
+                        .HasColumnType("int")
+                        .HasComment("遮罩的個資與憑證筆數");
+
                     b.Property<string>("ProjectId")
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)")
                         .HasComment("歸屬專案");
+
+                    b.Property<int>("RateLimitHits")
+                        .HasColumnType("int")
+                        .HasComment("上游回應 429 的次數（含重試後成功者）");
+
+                    b.Property<int>("Retries")
+                        .HasColumnType("int")
+                        .HasComment("重試次數");
 
                     b.Property<string>("RouteReason")
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)")
                         .HasComment("路由原因代碼（例如溢出、備援）");
 
+                    b.Property<decimal>("SavedCost")
+                        .HasPrecision(18, 6)
+                        .HasColumnType("decimal(18,6)")
+                        .HasComment("命中快取省下的成本");
+
+                    b.Property<int>("SavedMs")
+                        .HasColumnType("int")
+                        .HasComment("命中快取省下的時間（毫秒）");
+
+                    b.Property<long>("SavedTokens")
+                        .HasColumnType("bigint")
+                        .HasComment("命中快取省下的 Token");
+
                     b.Property<string>("Target")
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)")
                         .HasComment("實際使用的目標名稱");
+
+                    b.Property<int>("TimeoutHits")
+                        .HasColumnType("int")
+                        .HasComment("逾時次數（含重試後成功者）");
+
+                    b.Property<int>("ToolCalls")
+                        .HasColumnType("int")
+                        .HasComment("工具呼叫次數");
 
                     b.Property<string>("TraceId")
                         .HasMaxLength(64)
@@ -205,6 +421,8 @@ namespace SGS.Modules.AGW.Infrastructure.Migrations
                     b.HasIndex("OccurredAtUtc");
 
                     SqlServerIndexBuilderExtensions.IncludeProperties(b.HasIndex("OccurredAtUtc"), new[] { "Module", "LabId", "ProjectId", "IsCloud", "InputTokens", "OutputTokens", "Cost" });
+
+                    b.HasIndex("TraceId");
 
                     b.ToTable("UsageRecords", "agw", t =>
                         {
@@ -284,6 +502,20 @@ namespace SGS.Modules.AGW.Infrastructure.Migrations
                         {
                             t.HasComment("Outbox 訊息實體，用於實作「發佈者確認」模式 (Publisher Confirmed)");
                         });
+                });
+
+            modelBuilder.Entity("SGS.Modules.AGW.Infrastructure.Entities.AiTraceStep", b =>
+                {
+                    b.HasOne("SGS.Modules.AGW.Infrastructure.Entities.AiUsageRecord", null)
+                        .WithMany("Steps")
+                        .HasForeignKey("UsageRecordId")
+                        .OnDelete(DeleteBehavior.Cascade)
+                        .IsRequired();
+                });
+
+            modelBuilder.Entity("SGS.Modules.AGW.Infrastructure.Entities.AiUsageRecord", b =>
+                {
+                    b.Navigation("Steps");
                 });
 #pragma warning restore 612, 618
         }

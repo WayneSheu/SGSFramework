@@ -28,6 +28,9 @@ internal sealed class ComputeNode(string name, AiNodeOptions options, AiUpstream
 
     public BatchLeaseState? Lease { get; set; }
 
+    /// <summary>上次活動取樣後是否派送過工作，避免漏記兩次取樣之間完成的短工作。</summary>
+    public bool Dispatched { get; set; }
+
     public bool Usable => !Unhealthy && !Drained && Lease is null;
     public int Used => Running + Foreign;
     public int FreeSlots => Usable ? Math.Max(0, Options.MaxConcurrency - Used) : 0;
@@ -39,8 +42,12 @@ internal sealed class ComputeNode(string name, AiNodeOptions options, AiUpstream
     public bool AcceptsPriority(AiTaskPriority priority) => Options.Role != AiNodeRole.Batch || priority >= AiTaskPriority.Low;
 }
 
-internal sealed class BatchLeaseState(Guid id, string owner, string purpose, DateTimeOffset createdAt)
+/// <summary>外部作業；排隊中與已取得節點使用同一份狀態，租約識別碼不變。</summary>
+internal sealed class BatchLeaseState(Guid id, string? requestedNode, string owner, string purpose, BatchLeaseKind kind, DateTimeOffset createdAt)
 {
+    public string? RequestedNode { get; } = requestedNode;
+    public BatchLeaseKind Kind { get; } = kind;
+    public DateTimeOffset? StartedAt { get; set; }
     public Guid Id { get; } = id;
     public string Owner { get; } = owner;
     public string Purpose { get; } = purpose;

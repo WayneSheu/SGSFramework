@@ -8,7 +8,7 @@ using SGSFramework.Core.Ai;
 namespace SGS.Modules.AGW.Application.Pipeline;
 
 /// <summary>入口：套用工作類型政策並決定模型等級，之後各層讀到的治理資訊即為最終值。</summary>
-public sealed class PolicyChatClient(IChatClient inner, IOptionsMonitor<AgwOptions> options) : DelegatingChatClient(inner)
+public sealed class PolicyChatClient(IChatClient inner, IOptionsMonitor<AgwOptions> options, TimeProvider time) : DelegatingChatClient(inner)
 {
     public override Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? chatOptions = null, CancellationToken cancellationToken = default)
     {
@@ -34,6 +34,6 @@ public sealed class PolicyChatClient(IChatClient inner, IOptionsMonitor<AgwOptio
             Tier = TierRules.Resolve(policy?.Tier ?? context.Tier, messages, chatOptions, o.Routing),
             TraceId = context.TraceId ?? Activity.Current?.TraceId.ToString()
         };
-        return AgwCallState.Attach(chatOptions.WithAiContext(context), new AgwCallState { GuardMode = policy?.GuardMode });
+        return AgwCallState.Attach(chatOptions.WithAiContext(context).WithAiTrace(new AiCallTrace(time)), new AgwCallState { GuardMode = policy?.GuardMode });
     }
 }

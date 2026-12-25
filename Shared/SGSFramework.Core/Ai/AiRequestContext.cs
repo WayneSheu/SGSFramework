@@ -1,5 +1,7 @@
 using Microsoft.AspNetCore.Http;
 using Microsoft.Extensions.AI;
+using System.Text.Encodings.Web;
+using System.Text.Json;
 
 namespace SGSFramework.Core.Ai;
 
@@ -91,6 +93,7 @@ public static class AiRequestContextExtensions
     private const string InternalPrefix = "sgs.ai.";
     private const string ContextKey = InternalPrefix + "context";
     private const string EndpointKey = InternalPrefix + "endpoint";
+    private const string TraceKey = InternalPrefix + "trace";
 
     /// <summary>回傳附加治理資訊的複本（不改動傳入的選項）。</summary>
     public static ChatOptions WithAiContext(this ChatOptions? options, AiRequestContext context)
@@ -110,6 +113,16 @@ public static class AiRequestContextExtensions
 
     public static AiUpstreamEndpoint? GetAiEndpoint(this ChatOptions? options) =>
         options?.AdditionalProperties?.TryGetValue(EndpointKey, out var v) == true ? v as AiUpstreamEndpoint : null;
+
+    public static ChatOptions WithAiTrace(this ChatOptions? options, AiCallTrace trace)
+    {
+        ArgumentNullException.ThrowIfNull(trace);
+        return With(options, TraceKey, trace);
+    }
+
+    /// <summary>步驟收集器；未安裝 AI 閘道模組時為 null，各層不記錄。</summary>
+    public static AiCallTrace? GetAiTrace(this ChatOptions? options) =>
+        options?.AdditionalProperties?.TryGetValue(TraceKey, out var v) == true ? v as AiCallTrace : null;
 
     /// <summary>移除行程內專用的附加資訊；送往模型前必須呼叫。</summary>
     internal static void RemoveAiInternals(this ChatOptions options)
@@ -160,8 +173,27 @@ public static class AiTokenEstimator
         {
             total += 4;
             foreach (var c in m.Contents)
-                total += c switch { TextContent t => Estimate(t.Text), DataContent or UriContent => ImageTokens, _ => 0 };
+                total += c switch { TextContent t => Estimate(t.Text), FunctionResultContent r => Estimate(AiToolResults.ToText(r)), DataContent or UriContent => ImageTokens, _ => 0 };
         }
         return total;
+    }
+}
+
+/// <summary>工具回傳內容的文字形式。工具（含 MCP）可能帶回外部資料，防護與遮罩須與使用者輸入一視同仁。</summary>
+public static class AiToolResults
+{
+    // 不跳脫中文，否則規則比對不到
+    private static readonly JsonSerializerOptions Json = new(JsonSerializerDefaults.Web) { Encoder = JavaScriptEncoder.UnsafeRelaxedJsonEscaping };
+
+    public static string ToText(FunctionResultContent content)
+    {
+        ArgumentNullException.ThrowIfNull(content);
+        return content.Result switch
+        {
+            null => string.Empty,
+            string s => s,
+            TextContent t => t.Text,
+            var other => JsonSerializer.Serialize(other, Json)
+        };
     }
 }

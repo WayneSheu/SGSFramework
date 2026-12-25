@@ -9,7 +9,7 @@ using SGSFramework.Core.Ai;
 namespace SGS.Modules.AGW.Application.Pipeline;
 
 /// <summary>
-/// 提示防護：檢查系統訊息以外的內容。Monitor 只記錄並禁止外送，Block 直接拒絕。
+/// 提示防護：檢查系統訊息以外的內容（含工具回傳）。Monitor 只記錄並禁止外送，Block 直接拒絕。
 /// 必須在個資遮罩之前執行，敏感詞才不會因遮罩而比對不到；日誌只含類別，不含原文。
 /// </summary>
 public sealed class PromptGuardChatClient(IChatClient inner, IOptionsMonitor<AgwOptions> options, ILogger<PromptGuardChatClient> logger) : DelegatingChatClient(inner)
@@ -35,17 +35,24 @@ public sealed class PromptGuardChatClient(IChatClient inner, IOptionsMonitor<Agw
     {
         var guard = options.CurrentValue.Guard;
         var state = AgwCallState.From(chatOptions);
+        var trace = chatOptions.GetAiTrace();
+        var started = trace?.Start();
         var mode = state?.GuardMode ?? guard.Mode;
         if (mode == AgwGuardMode.Off) return;
 
         var categories = messages.Where(m => m.Role != ChatRole.System)
-            .SelectMany(m => m.Contents.OfType<TextContent>())
-            .SelectMany(t => PromptGuardRules.Inspect(t.Text, guard.SensitiveTerms).Categories)
+            .SelectMany(m => m.Contents)
+            .Select(c => c switch { TextContent t => t.Text, FunctionResultContent r => AiToolResults.ToText(r), _ => null })
+            .SelectMany(t => PromptGuardRules.Inspect(t, guard.SensitiveTerms).Categories)
             .Distinct(StringComparer.Ordinal).ToList();
         if (categories.Count == 0) return;
 
         if (state is not null) state.GuardFlagged = true;
-        foreach (var c in categories) Hits.Add(1, new KeyValuePair<string, object?>("ai.guard.category", c));
+        foreach (var c in categories)
+        {
+            Hits.Add(1, new KeyValuePair<string, object?>("ai.guard.category", c));
+            trace?.Add(AiStepKind.Guard, c, mode == AgwGuardMode.Block ? AiStepStatus.Blocked : AiStepStatus.Flagged, started, 1);
+        }
 
         var context = chatOptions.GetAiContext();
         logger.LogWarning("[AGW] 提示防護命中：模組 {Module}、工作 {Workload}、類別 {Categories}、處置 {Mode}。",

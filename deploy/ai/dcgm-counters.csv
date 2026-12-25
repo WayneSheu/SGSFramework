@@ -1,0 +1,16 @@
+# DCGM exporter 指標清單（AI 算力儀表板用）。格式：欄位, 類型, 說明；每行必須剛好兩個逗號。
+# 名稱為新版 exporter；舊版不認得時，請依 README 第 10 節的對照表改用舊名稱。
+DCGM_FI_DEV_GPU_UTIL_RATIO, gauge, GPU utilization as a ratio.
+DCGM_FI_PROF_GR_ENGINE_UTIL_RATIO, gauge, Ratio of time the graphics engine is active.
+DCGM_FI_DEV_FB_CAPACITY_BYTES, gauge, Total framebuffer capacity in bytes.
+DCGM_FI_DEV_FB_USED_BYTES, gauge, Used framebuffer memory in bytes.
+DCGM_FI_DEV_FB_FREE_BYTES, gauge, Free framebuffer memory in bytes.
+DCGM_FI_DEV_FB_RESERVED_BYTES, gauge, Reserved framebuffer memory in bytes.
+DCGM_FI_DEV_GPU_TEMP_CELSIUS, gauge, GPU temperature (in C).
+DCGM_FI_DEV_MEMORY_TEMP_CELSIUS, gauge, Memory temperature (in C).
+DCGM_FI_DEV_GPU_TEMP_SLOWDOWN_CELSIUS, gauge, GPU temperature at which clocks slow down (in C).
+DCGM_FI_DEV_FAN_SPEED_RATIO, gauge, Fan speed as a ratio of its maximum speed.
+DCGM_FI_DEV_BOARD_POWER_WATTS, gauge, Power draw (in W).
+DCGM_FI_DEV_BOARD_POWER_LIMIT_ENFORCED_WATTS, gauge, Effective board power limit (in W).
+DCGM_FI_DEV_GPU_THERMAL_THROTTLE_SECONDS_TOTAL, counter, Throttling duration due to thermal constraints.
+DCGM_FI_DEV_NVLINK_THROUGHPUT_BYTES_PER_SECOND, gauge, Total NVLink throughput across all lanes in bytes per second.

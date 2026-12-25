@@ -13,7 +13,7 @@ using SGSFramework.Core.Helpers;
 namespace SGS.Modules.AIC.Application.Services;
 
 /// <summary>定期探測節點、更新假日與回收逾時租約。未設定節點與離峰時段時不做任何外部呼叫。</summary>
-public sealed class NodeMonitorWorker(AiTaskScheduler scheduler, TidalSchedule tidal, IServiceProvider providers, IServiceScopeFactory scopes,
+public sealed class NodeMonitorWorker(AiTaskScheduler scheduler, HardwareMonitor hardware, MetricHistory history, TidalSchedule tidal, IServiceProvider providers, IServiceScopeFactory scopes,
     IOptionsMonitor<AiComputeOptions> options, TimeProvider time, ILogger<NodeMonitorWorker> logger) : BackgroundService
 {
     private static readonly TimeSpan CalendarInterval = TimeSpan.FromHours(1);
@@ -38,8 +38,11 @@ public sealed class NodeMonitorWorker(AiTaskScheduler scheduler, TidalSchedule t
     public async Task TickAsync(CancellationToken cancellationToken)
     {
         if (options.CurrentValue.Tidal.OffPeak.Count > 0 && time.GetUtcNow() >= _nextCalendar) await RefreshCalendarAsync(cancellationToken).ConfigureAwait(false);
-        await Task.WhenAll(scheduler.GetProbeTargets().Select(t => ProbeAsync(t.Name, t.Options, t.Running, cancellationToken))).ConfigureAwait(false);
+        // 同時進行：GPU 主機沒有回應時不拖慢節點健康檢查
+        await Task.WhenAll(scheduler.GetProbeTargets().Select(t => ProbeAsync(t.Name, t.Options, t.Running, cancellationToken)).Append(hardware.SampleAsync(cancellationToken))).ConfigureAwait(false);
         scheduler.Sweep();
+        scheduler.SampleActivity(hardware.UtilizationOf);
+        history.Trim();
     }
 
     private async Task ProbeAsync(string name, AiNodeOptions node, int running, CancellationToken cancellationToken)
@@ -89,7 +92,7 @@ public sealed class ComputeHealthProbe(AiTaskScheduler scheduler) : IHealthProbe
 
     public Task<HealthProbeResult> CheckAsync(CancellationToken cancellationToken)
     {
-        var leased = scheduler.GetBatchLeases().Select(l => l.NodeName).ToHashSet(StringComparer.OrdinalIgnoreCase);
+        var leased = scheduler.GetBatchLeases().Select(l => l.NodeName).OfType<string>().ToHashSet(StringComparer.OrdinalIgnoreCase);
         // 出租中的節點屬正常狀態
         var nodes = scheduler.GetStatus().Nodes.Where(n => !leased.Contains(n.Name)).ToList();
         var down = nodes.Where(n => !n.Available).Select(n => n.Name).ToList();

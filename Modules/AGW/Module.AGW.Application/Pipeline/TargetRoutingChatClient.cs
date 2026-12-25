@@ -76,7 +76,7 @@ public sealed class TargetRoutingChatClient : IChatClient
             }
             catch (Exception ex) when (CanFallback(ex) && !cancellationToken.IsCancellationRequested)
             {
-                last = OnFailed(target, ex, attempts, i);
+                last = OnFailed(target, ex, attempts, i, options);
             }
         }
         throw Exhausted(last);
@@ -102,7 +102,7 @@ public sealed class TargetRoutingChatClient : IChatClient
                 }
                 catch (Exception ex) when (CanFallback(ex) && !cancellationToken.IsCancellationRequested)
                 {
-                    last = OnFailed(target, ex, attempts, i);
+                    last = OnFailed(target, ex, attempts, i, options);
                     continue;
                 }
 
@@ -190,10 +190,11 @@ public sealed class TargetRoutingChatClient : IChatClient
         return (target, options.WithAiContext(context).WithAiEndpoint(target.Endpoint));
     }
 
-    private Exception OnFailed(AgwTarget target, Exception ex, List<Attempt> attempts, int index)
+    private Exception OnFailed(AgwTarget target, Exception ex, List<Attempt> attempts, int index, ChatOptions? options)
     {
         if (index < attempts.Count - 1)
         {
+            options.GetAiTrace()?.Add(AiStepKind.Fallback, $"{target.Name} → {attempts[index + 1].Target.Name}", AiStepStatus.Failed, error: AiErrorRules.Classify(ex));
             Fallbacks.Add(1, new KeyValuePair<string, object?>("ai.target", target.Name));
             _logger.LogWarning("[AGW] 目標 {Target} 失敗（{ExceptionType}），改用 {Next}。", target.Name, ex.GetType().Name, attempts[index + 1].Target.Name);
         }

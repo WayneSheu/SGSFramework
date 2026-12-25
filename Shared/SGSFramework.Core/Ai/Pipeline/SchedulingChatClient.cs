@@ -29,6 +29,7 @@ public sealed class SchedulingChatClient(IChatClient inner, IAiTaskScheduler sch
             {
                 failure = ex;
                 failed.Add(lease.NodeName);
+                RecordSwitch(options, lease, ex);
             }
         }
     }
@@ -52,6 +53,7 @@ public sealed class SchedulingChatClient(IChatClient inner, IAiTaskScheduler sch
             {
                 failure = ex;
                 failed.Add(lease.NodeName);
+                RecordSwitch(options, lease, ex);
                 continue;
             }
 
@@ -60,6 +62,9 @@ public sealed class SchedulingChatClient(IChatClient inner, IAiTaskScheduler sch
             yield break;
         }
     }
+
+    private static void RecordSwitch(ChatOptions? options, IAiComputeLease lease, Exception ex) =>
+        options.GetAiTrace()?.Add(AiStepKind.NodeSwitch, lease.NodeName, AiStepStatus.Failed, error: AiErrorRules.Classify(ex));
 
     /// <summary>節點本身連不上才換；逾時不換（可能已執行很久），請求錯誤換了也一樣。</summary>
     private static bool CanSwitchNode(Exception ex, IAiComputeLease lease, CancellationToken cancellationToken) =>
@@ -75,8 +80,15 @@ public sealed class SchedulingChatClient(IChatClient inner, IAiTaskScheduler sch
     {
         var context = options.GetAiContext();
         var tokens = AiTokenEstimator.Estimate(messages) + (options?.MaxOutputTokens ?? 0);
-        var request = new AiComputeRequest(context.Priority, context.Tier, tokens, context.MaxQueueWait) { ExcludedNodes = failed };
-        if (await scheduler.AcquireAsync(request, cancellationToken).ConfigureAwait(false) is { } lease) return lease;
+        var request = new AiComputeRequest(context.Priority, context.Tier, tokens, context.MaxQueueWait) { ExcludedNodes = failed, Module = context.Module, Workload = context.Workload };
+        var trace = options.GetAiTrace();
+        var started = trace?.Start();
+        if (await scheduler.AcquireAsync(request, cancellationToken).ConfigureAwait(false) is { } lease)
+        {
+            trace?.Add(AiStepKind.Queue, lease.NodeName, AiStepStatus.Ok, started);
+            return lease;
+        }
+        trace?.Add(AiStepKind.Queue, "none", AiStepStatus.Failed, started, error: AiErrorKind.Capacity);
         // 沒有其他節點可換：保留原本的錯誤，讓路由層依錯誤類型備援
         if (failure is not null) ExceptionDispatchInfo.Throw(failure);
         throw new AiCapacityException("AI 算力忙碌中，請稍後再試。");

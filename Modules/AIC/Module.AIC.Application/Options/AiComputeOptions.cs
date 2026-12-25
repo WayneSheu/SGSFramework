@@ -13,6 +13,9 @@ public sealed class AiComputeOptions
 
     public Dictionary<string, AiNodeOptions> Nodes { get; set; } = new(StringComparer.OrdinalIgnoreCase);
 
+    /// <summary>GPU 主機的硬體監控來源；只影響儀表板與示警，不影響派工。</summary>
+    public Dictionary<string, AiHostOptions> Hosts { get; set; } = new(StringComparer.OrdinalIgnoreCase);
+
     /// <summary>節點選擇策略：<c>LeastLoaded</c>（預設）或 <c>VramBestFit</c>。</summary>
     [Required]
     public string NodeSelection { get; set; } = NodeSelectionKeys.LeastLoaded;
@@ -31,6 +34,7 @@ public sealed class AiComputeOptions
 
     public AiPlacementOptions Placement { get; set; } = new();
     public AiTelemetryOptions Telemetry { get; set; } = new();
+    public AiHardwareOptions Hardware { get; set; } = new();
     public AiTidalOptions Tidal { get; set; } = new();
     public AiBatchLeaseOptions BatchLease { get; set; } = new();
 }
@@ -93,11 +97,40 @@ public sealed class AiNodeOptions
     /// <summary>選用：DCGM exporter 的 metrics 位址。</summary>
     public string? DcgmMetricsUrl { get; set; }
 
-    /// <summary>DCGM 指標的 <c>gpu</c> 標籤值。</summary>
+    /// <summary>DCGM 指標的 <c>gpu</c> 標籤值；一個引擎使用多張 GPU 時以逗號分隔（例如 <c>0,1</c>）。</summary>
     public string? DcgmGpu { get; set; }
 
     /// <summary>DCGM 指標的 <c>GPU_I_ID</c> 標籤值（MIG 切片）。</summary>
     public string? DcgmGpuInstance { get; set; }
+}
+
+/// <summary>一台 GPU 主機。節點的 <see cref="AiNodeOptions.DcgmMetricsUrl"/> 相同者視為在這台主機上執行。</summary>
+public sealed class AiHostOptions
+{
+    /// <summary>DCGM exporter 的 metrics 位址。</summary>
+    public string? DcgmMetricsUrl { get; set; }
+
+    /// <summary>node_exporter 的 metrics 位址，用於 InfiniBand 流量。</summary>
+    public string? NodeExporterMetricsUrl { get; set; }
+
+    /// <summary>機櫃名稱，用於 GPU 功耗合計。</summary>
+    [StringLength(50)]
+    public string? Rack { get; set; }
+
+    /// <summary>DCGM 未提供降頻溫度時使用的數值；兩者皆無則不判斷過熱。</summary>
+    [Range(40, 150)]
+    public double? SlowdownTemperatureC { get; set; }
+}
+
+public sealed class AiHardwareOptions
+{
+    /// <summary>距離降頻溫度幾度以內顯示警告。</summary>
+    [Range(1, 50)]
+    public double WarningMarginC { get; set; } = 10;
+
+    /// <summary>GPU 使用率低於此值才算閒置。</summary>
+    [Range(0.0, 1.0)]
+    public double IdleUtilization { get; set; } = 0.05;
 }
 
 public sealed class AiPlacementOptions
@@ -190,6 +223,7 @@ public sealed class AiComputeOptionsValidator : IValidateOptions<AiComputeOption
 
         Check(options.Placement, "AiCompute:Placement");
         Check(options.Telemetry, "AiCompute:Telemetry");
+        Check(options.Hardware, "AiCompute:Hardware");
         Check(options.Tidal, "AiCompute:Tidal");
         Check(options.BatchLease, "AiCompute:BatchLease");
         if (!NodeSelectionKeys.All.Contains(options.NodeSelection, StringComparer.Ordinal))
@@ -198,6 +232,14 @@ public sealed class AiComputeOptionsValidator : IValidateOptions<AiComputeOption
             errors.Add($"AiCompute:Placement:Strategy 必須是 {string.Join("、", PlacementStrategyKeys.All)}。");
         if (options.Placement.ExitQueueLength >= options.Placement.EnterQueueLength || options.Placement.ExitWaitSeconds >= options.Placement.EnterWaitSeconds)
             errors.Add("AiCompute:Placement 的解除門檻必須小於進入門檻。");
+
+        foreach (var (key, host) in options.Hosts)
+        {
+            Check(host, $"AiCompute:Hosts:{key}");
+            string?[] urls = [host.DcgmMetricsUrl, host.NodeExporterMetricsUrl];
+            if (urls.All(string.IsNullOrWhiteSpace)) errors.Add($"AiCompute:Hosts:{key} 至少要設定 DcgmMetricsUrl 或 NodeExporterMetricsUrl。");
+            if (urls.Any(u => !string.IsNullOrWhiteSpace(u) && !InternalUrlRules.IsAllowed(u))) errors.Add($"AiCompute:Hosts:{key} 的指標位址必須是本機或內網位址。");
+        }
 
         var nodes = options.Nodes.Where(n => n.Value.Enabled).ToList();
         foreach (var (key, node) in nodes)

@@ -151,6 +151,10 @@ public sealed class AgwGovernanceOptions
     [Range(1, 3650)]
     public int UsageRetentionDays { get; set; } = 400;
 
+    /// <summary>單筆追蹤步驟的保留天數；用量統計不受影響。</summary>
+    [Range(1, 400)]
+    public int TraceRetentionDays { get; set; } = 30;
+
     /// <summary>是否由 SCH 模組註冊每日用量清理作業；排程帳號須有 scope <c>agw.usage.purge</c>。</summary>
     public bool PurgeJobEnabled { get; set; }
 

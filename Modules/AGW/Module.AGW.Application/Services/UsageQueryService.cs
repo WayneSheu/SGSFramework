@@ -21,10 +21,20 @@ public enum UsageGroupBy
     Target = 5
 }
 
-public sealed record UsageQuery
+/// <summary>查詢區間；未指定時為本月。不合法的區間在進入服務前就回報 400。</summary>
+public abstract record RangeQuery : IValidatableObject
 {
     public DateTimeOffset? FromUtc { get; init; }
     public DateTimeOffset? ToUtc { get; init; }
+
+    public IEnumerable<ValidationResult> Validate(ValidationContext validationContext)
+    {
+        if (UsageQueryService.RangeError(FromUtc, ToUtc, DateTimeOffset.UtcNow) is { } error) yield return new ValidationResult(error, [nameof(FromUtc)]);
+    }
+}
+
+public sealed record UsageQuery : RangeQuery
+{
 
     [EnumDataType(typeof(UsageGroupBy))]
     public UsageGroupBy GroupBy { get; init; } = UsageGroupBy.Module;
@@ -74,10 +84,7 @@ public sealed class UsageQueryService(AGWDbContext db, IOptionsMonitor<AgwOption
     public async Task<UsagePage> SearchAsync(UsageQuery query, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(query);
-        var to = query.ToUtc ?? time.GetUtcNow();
-        var from = query.FromUtc ?? BudgetLedger.MonthStart(to);
-        if (from >= to) throw new ArgumentException("起始時間必須早於結束時間。", nameof(query));
-        if (to - from > MaxRange) throw new ArgumentException($"查詢區間不得超過 {MaxRange.TotalDays:0} 天。", nameof(query));
+        var (from, to) = ResolveRange(query.FromUtc, query.ToUtc, time.GetUtcNow());
 
         var rows = db.UsageRecords.AsNoTracking().Where(r => r.OccurredAtUtc >= from && r.OccurredAtUtc < to);
         if (!string.IsNullOrWhiteSpace(query.Module)) rows = rows.Where(r => r.Module == query.Module);
@@ -100,12 +107,35 @@ public sealed class UsageQueryService(AGWDbContext db, IOptionsMonitor<AgwOption
         return new UsagePage(items, page, size, count, total, from, to);
     }
 
-    /// <summary>分批刪除超過保留天數的紀錄，避免長時間鎖表。</summary>
+    /// <summary>檢查並補上查詢區間；預設為本月。</summary>
+    internal static (DateTimeOffset From, DateTimeOffset To) ResolveRange(DateTimeOffset? fromUtc, DateTimeOffset? toUtc, DateTimeOffset now)
+    {
+        if (RangeError(fromUtc, toUtc, now) is { } error) throw new ArgumentException(error, nameof(fromUtc));
+        var to = toUtc ?? now;
+        return (fromUtc ?? BudgetLedger.MonthStart(to), to);
+    }
+
+    internal static string? RangeError(DateTimeOffset? fromUtc, DateTimeOffset? toUtc, DateTimeOffset now)
+    {
+        var to = toUtc ?? now;
+        var from = fromUtc ?? BudgetLedger.MonthStart(to);
+        if (from >= to) return "起始時間必須早於結束時間。";
+        return to - from > MaxRange ? $"查詢區間不得超過 {MaxRange.TotalDays:0} 天。" : null;
+    }
+
+    /// <summary>分批刪除超過保留天數的追蹤步驟與用量紀錄，避免長時間鎖表。回傳刪除的用量紀錄數。</summary>
     public async Task<int> PurgeAsync(CancellationToken ct = default)
     {
-        var cutoff = time.GetUtcNow().AddDays(-options.CurrentValue.Governance.UsageRetentionDays);
+        var governance = options.CurrentValue.Governance;
+        var stepCutoff = time.GetUtcNow().AddDays(-governance.TraceRetentionDays);
+        var cutoff = time.GetUtcNow().AddDays(-governance.UsageRetentionDays);
         var total = 0;
         int deleted;
+        do
+        {
+            deleted = await db.TraceSteps.Where(s => s.StartedAtUtc < stepCutoff).OrderBy(s => s.Id).Take(PurgeBatch).ExecuteDeleteAsync(ct).ConfigureAwait(false);
+        }
+        while (deleted == PurgeBatch);
         do
         {
             deleted = await db.UsageRecords.Where(r => r.OccurredAtUtc < cutoff).OrderBy(r => r.Id).Take(PurgeBatch).ExecuteDeleteAsync(ct).ConfigureAwait(false);

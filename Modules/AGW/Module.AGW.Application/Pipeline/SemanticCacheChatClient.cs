@@ -29,32 +29,43 @@ public sealed class SemanticCacheChatClient(IChatClient inner, SemanticCache cac
             return await base.GetResponseAsync(list, chatOptions, cancellationToken).ConfigureAwait(false);
 
         var started = time.GetTimestamp();
+        var trace = chatOptions.GetAiTrace();
         float[]? vector = null;
         if (!context.BypassCache)
         {
             var hit = cache.FindExact(slot.Partition, slot.Query);
-            var kind = "exact";
+            var kind = CacheLookup.Exact;
             if (hit is null)
             {
                 vector = await embedder.EmbedAsync(slot.Query, cancellationToken).ConfigureAwait(false);
                 hit = vector is null ? null : cache.FindSimilar(slot.Partition, slot.Query, vector);
-                kind = "semantic";
+                kind = CacheLookup.Semantic;
             }
-            Lookups.Add(1, new KeyValuePair<string, object?>("cache.hit", hit is null ? "miss" : kind));
+            Lookups.Add(1, new KeyValuePair<string, object?>("cache.hit", hit is null ? "miss" : kind == CacheLookup.Exact ? "exact" : "semantic"));
+            trace?.Add(AiStepKind.Cache, (hit is null ? CacheLookup.Miss : kind).ToString(), hit is null ? AiStepStatus.Miss : AiStepStatus.Hit, started);
             if (hit is not null)
             {
-                recorder.Record(UsageRecordFactory.Create(context, AgwCallState.From(chatOptions), UsageOutcome.CacheHit, time.GetUtcNow(),
-                    time.GetElapsedTime(started), model: hit.ModelId));
+                var elapsed = time.GetElapsedTime(started);
+                var record = UsageRecordFactory.Create(context, AgwCallState.From(chatOptions), UsageOutcome.CacheHit, time.GetUtcNow(), elapsed, model: hit.ModelId, trace: trace);
+                record.SavedTokens = hit.Tokens;
+                record.SavedCost = hit.Cost;
+                record.SavedMs = UsageRecordFactory.ToMs(hit.Duration - elapsed);
+                recorder.Record(record);
                 return new ChatResponse(new ChatMessage(ChatRole.Assistant, hit.Text)) { ModelId = hit.ModelId, FinishReason = ChatFinishReason.Stop };
             }
         }
 
+        var generation = time.GetTimestamp();
         var response = await base.GetResponseAsync(list, chatOptions, cancellationToken).ConfigureAwait(false);
+        var duration = time.GetElapsedTime(generation);
         // 被截斷或空白的回答不快取
         if (!string.IsNullOrWhiteSpace(response.Text) && (response.FinishReason is null || response.FinishReason == ChatFinishReason.Stop))
         {
             vector ??= await embedder.EmbedAsync(slot.Query, cancellationToken).ConfigureAwait(false);
-            cache.Store(slot.Partition, slot.Scope, slot.Query, vector, new CachedAnswer(response.Text, response.ModelId));
+            var input = response.Usage?.InputTokenCount ?? AiTokenEstimator.Estimate(list);
+            var output = response.Usage?.OutputTokenCount ?? AiTokenEstimator.Estimate(response.Text);
+            cache.Store(slot.Partition, slot.Scope, slot.Query, vector, new CachedAnswer(response.Text, response.ModelId, input + output,
+                AgwCallState.From(chatOptions)?.CostOf?.Invoke(input, output) ?? 0m, duration));
         }
         return response;
     }

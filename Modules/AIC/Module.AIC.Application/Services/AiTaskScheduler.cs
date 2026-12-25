@@ -21,12 +21,42 @@ public enum BatchLeasePhase
     Active = 1,
 
     /// <summary>已到交還時間，請儲存進度並歸還節點。</summary>
-    Yielding = 2
+    Yielding = 2,
+
+    /// <summary>排隊等候節點；請持續送出心跳。只有申請時要求等候才會出現。</summary>
+    Queued = 3
 }
 
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum BatchLeaseKind
+{
+    /// <summary>離線批次作業。</summary>
+    Batch = 0,
+
+    /// <summary>模型訓練或微調。</summary>
+    Training = 1
+}
+
+/// <param name="NodeName">排隊中為 null。</param>
+/// <param name="StartedAtUtc">取得節點的時間；排隊中為 null。</param>
 /// <param name="YieldBy">最晚交還時間；Batch 節點沒有期限時為 null。</param>
-public sealed record BatchLeaseInfo(Guid Id, string NodeName, string Owner, string Purpose, BatchLeasePhase Phase,
-    DateTimeOffset CreatedAtUtc, DateTimeOffset LastHeartbeatUtc, DateTimeOffset? YieldBy, int HeartbeatTimeoutSeconds);
+public sealed record BatchLeaseInfo(Guid Id, string? NodeName, string Owner, string Purpose, BatchLeaseKind Kind, BatchLeasePhase Phase,
+    DateTimeOffset CreatedAtUtc, DateTimeOffset? StartedAtUtc, DateTimeOffset LastHeartbeatUtc, DateTimeOffset? YieldBy, int HeartbeatTimeoutSeconds);
+
+/// <summary>執行中或排隊中的推論；不含提示詞與使用者。</summary>
+/// <param name="NodeName">排隊中為 null。</param>
+/// <param name="PausedByMeeting">因會議收音而暫停派送。</param>
+public sealed record ComputeTaskInfo(string? Module, string? Workload, [property: JsonConverter(typeof(JsonStringEnumConverter))] AiTaskPriority Priority, string? NodeName, DateTimeOffset QueuedAtUtc, DateTimeOffset? StartedAtUtc, bool PausedByMeeting);
+
+/// <summary>任務現況；清單各最多 <see cref="AiTaskScheduler.MaxListedTasks"/> 筆，總數另列。</summary>
+/// <param name="RunSeconds">最近 24 小時已完成推論的執行秒數。</param>
+/// <param name="WaitSeconds">最近 24 小時已完成推論的等待秒數。</param>
+public sealed record ComputeTasks(int RunningCount, int WaitingCount, IReadOnlyList<ComputeTaskInfo> Running, IReadOnlyList<ComputeTaskInfo> Waiting,
+    MetricSummary RunSeconds, MetricSummary WaitSeconds);
+
+/// <summary>節點閒置率；期間內沒有可用時間時為 null。</summary>
+/// <param name="UsesGpuMetrics">是否包含 GPU 使用率判斷；false 表示只看有沒有工作。</param>
+public sealed record NodeIdle(string NodeName, double? LastHour, double? LastDay, bool UsesGpuMetrics);
 
 /// <summary>目前負載，供溢出判斷使用。</summary>
 public sealed record ComputeLoad(int Waiting, TimeSpan Wait, bool LocalAvailable);
@@ -38,7 +68,10 @@ public sealed record ComputeLoad(int Waiting, TimeSpan Wait, bool LocalAvailable
 public sealed class AiTaskScheduler : IAiTaskScheduler, IDisposable
 {
     public static readonly TimeSpan DefaultMeetingTtl = TimeSpan.FromHours(4);
+    public const int MaxListedTasks = 50;
+    private const int MaxQueuedLeases = 100;
     private const string DefaultNodeName = "local";
+    private const string TaskSeries = "tasks";
 
     private static readonly Meter Meter = new(AiTelemetry.SourceName);
     private static readonly Counter<long> Acquired = Meter.CreateCounter<long>("ai.scheduler.acquired", description: "取得 AI 算力次數");
@@ -53,7 +86,9 @@ public sealed class AiTaskScheduler : IAiTaskScheduler, IDisposable
     private readonly IDisposable? _subscription;
     private readonly object _sync = new();
     private readonly LinkedList<Waiter> _waiters = new();
-    private readonly int[] _runningByPriority = new int[4];
+    private readonly HashSet<RunningTask> _running = [];
+    private readonly LinkedList<BatchLeaseState> _leaseQueue = new();
+    private readonly MetricHistory _history;
     private Dictionary<string, ComputeNode> _nodes = new(StringComparer.OrdinalIgnoreCase);
     private double _averageSeconds;
     private string? _meetingKey;
@@ -61,9 +96,10 @@ public sealed class AiTaskScheduler : IAiTaskScheduler, IDisposable
     private ITimer? _meetingTimer;
 
     public AiTaskScheduler(TimeProvider? timeProvider = null, IOptionsMonitor<AiComputeOptions>? options = null, TidalSchedule? tidal = null,
-        IEnumerable<INodeSelectionStrategy>? selection = null, ILogger<AiTaskScheduler>? logger = null)
+        IEnumerable<INodeSelectionStrategy>? selection = null, ILogger<AiTaskScheduler>? logger = null, MetricHistory? history = null)
     {
         _time = timeProvider ?? TimeProvider.System;
+        _history = history ?? new MetricHistory(_time);
         _options = options;
         _tidal = tidal;
         _logger = logger ?? NullLogger<AiTaskScheduler>.Instance;
@@ -96,12 +132,12 @@ public sealed class AiTaskScheduler : IAiTaskScheduler, IDisposable
             : CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutCts.Token);
         await using (linked.Token.Register(() => Abandon(waiter)).ConfigureAwait(false))
         {
-            if (await waiter.Completion.Task.ConfigureAwait(false) is { } node)
+            if (await waiter.Completion.Task.ConfigureAwait(false) is { } task)
             {
                 var tag = new KeyValuePair<string, object?>("ai.priority", request.Priority.ToString().ToLowerInvariant());
-                Acquired.Add(1, tag, new KeyValuePair<string, object?>("ai.node", node.Name));
+                Acquired.Add(1, tag, new KeyValuePair<string, object?>("ai.node", task.Node.Name));
                 WaitMs.Record(_time.GetElapsedTime(start).TotalMilliseconds, tag);
-                return new Lease(this, node, request.Priority, _time.GetTimestamp());
+                return new Lease(this, task);
             }
         }
 
@@ -141,10 +177,9 @@ public sealed class AiTaskScheduler : IAiTaskScheduler, IDisposable
         lock (_sync)
         {
             var active = IsMeetingActive();
-            var running = Array.FindIndex(_runningByPriority, c => c > 0);
             int Waiting(AiTaskPriority p) => _waiters.Count(w => w.Request.Priority == p);
             return new AiSchedulerStatus(_nodes.Values.Any(n => n.Running > 0) && _nodes.Values.All(n => n.FreeSlots == 0),
-                running < 0 ? null : (AiTaskPriority)running, Waiting(AiTaskPriority.High), Waiting(AiTaskPriority.Low), active,
+                _running.Count == 0 ? null : _running.Min(t => t.Request.Priority), Waiting(AiTaskPriority.High), Waiting(AiTaskPriority.Low), active,
                 active ? _meetingKey : null, active ? _meetingExpiresAt : null)
             {
                 CriticalWaiting = Waiting(AiTaskPriority.Critical),
@@ -153,6 +188,55 @@ public sealed class AiTaskScheduler : IAiTaskScheduler, IDisposable
             };
         }
     }
+
+    /// <summary>執行中與排隊中的推論，以及最近 24 小時的執行與等待時間。</summary>
+    public ComputeTasks GetTasks()
+    {
+        lock (_sync)
+        {
+            var now = _time.GetUtcNow();
+            var aging = TimeSpan.FromMinutes(Options.AgingMinutes);
+            var meeting = IsMeetingActive();
+            return new ComputeTasks(_running.Count, _waiters.Count,
+                [.. _running.OrderBy(t => t.StartedAt).Take(MaxListedTasks).Select(t => new ComputeTaskInfo(t.Request.Module, t.Request.Workload, t.Request.Priority, t.Node.Name, t.QueuedAt, t.StartedAt, false))],
+                [.. _waiters.OrderBy(w => EffectivePriority(w, now, aging)).Take(MaxListedTasks).Select(w => new ComputeTaskInfo(w.Request.Module, w.Request.Workload, w.Request.Priority, null, w.EnqueuedAt, null,
+                    meeting && w.Request.Priority >= AiTaskPriority.Low))],
+                _history.Summarize(TaskSeries, 0, MetricHistory.Retention), _history.Summarize(TaskSeries, 1, MetricHistory.Retention));
+        }
+    }
+
+    /// <summary>
+    /// 記錄節點這次取樣是否閒置：可用（或已出租）、沒有工作，且 GPU 使用率低於門檻。
+    /// 停止派工與無法連線的時間不列入分母。
+    /// </summary>
+    public void SampleActivity(Func<AiNodeOptions, double?> gpuUtilization)
+    {
+        ArgumentNullException.ThrowIfNull(gpuUtilization);
+        List<(ComputeNode Node, bool HasWork, bool Leased)> nodes;
+        lock (_sync)
+        {
+            nodes = [.. _nodes.Values.Where(n => !n.Drained && (n.Lease is not null || !n.Unhealthy)).Select(n => (n, n.Used > 0 || n.Dispatched, n.Lease is not null))];
+            foreach (var n in _nodes.Values) n.Dispatched = false;
+        }
+        var threshold = Options.Hardware.IdleUtilization;
+        foreach (var (node, hasWork, leased) in nodes)
+        {
+            var gpu = gpuUtilization(node.Options);
+            // 外部作業是否真的在運算只有 GPU 指標看得出來；沒有指標時視為使用中
+            var idle = !hasWork && (gpu is { } u ? u < threshold : !leased);
+            _history.Add(NodeKey(node.Name), idle ? 1 : 0, gpu is null ? 0 : 1);
+        }
+    }
+
+    public IReadOnlyList<NodeIdle> GetIdleRates()
+    {
+        List<string> names;
+        lock (_sync) names = [.. _nodes.Keys.Order(StringComparer.Ordinal)];
+        return [.. names.Select(n => new NodeIdle(n, _history.Summarize(NodeKey(n), 0, TimeSpan.FromHours(1)).Average,
+            _history.Summarize(NodeKey(n), 0, MetricHistory.Retention).Average, _history.Summarize(NodeKey(n), 1, TimeSpan.FromHours(1)).Average > 0))];
+    }
+
+    private static string NodeKey(string name) => "node:" + name;
 
     /// <summary>目前等待數與等待時間（取實際最久與預估的較大值）；會議互斥擋下的背景作業不計入。</summary>
     public ComputeLoad GetLoad(AiModelTier tier)
@@ -188,24 +272,21 @@ public sealed class AiTaskScheduler : IAiTaskScheduler, IDisposable
 
     // ── 外部批次租約 ────────────────────────────────────────────────
 
-    /// <summary>出租一個離峰節點給外部批次作業；沒有可出租的節點時回傳 null。</summary>
-    public BatchLeaseInfo? CreateBatchLease(string? nodeName, string owner, string purpose)
+    /// <summary>出租一個離峰節點給外部批次作業；沒有可出租的節點時回傳 null，或在 <paramref name="wait"/> 時排隊等候。</summary>
+    public BatchLeaseInfo? CreateBatchLease(string? nodeName, string owner, string purpose, BatchLeaseKind kind = BatchLeaseKind.Batch, bool wait = false)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(owner);
         ArgumentException.ThrowIfNullOrWhiteSpace(purpose);
         lock (_sync)
         {
-            var now = _time.GetUtcNow();
-            var node = _nodes.Values
-                .Where(n => n.Endpoint is not null && n.Lease is null && !n.Drained && (nodeName is null || string.Equals(n.Name, nodeName, StringComparison.OrdinalIgnoreCase)))
-                .Where(n => n.Options.Role == AiNodeRole.Batch || n.Options.Role == AiNodeRole.Flex && YieldBy(n) > now)
-                .OrderBy(n => n.Options.Role == AiNodeRole.Batch ? 0 : 1).ThenBy(n => n.Used).ThenBy(n => n.Name, StringComparer.Ordinal)
-                .FirstOrDefault();
-            if (node is null) return null;
-            node.Lease = new BatchLeaseState(Guid.NewGuid(), owner, purpose, now);
-            _logger.LogInformation("[AIC] 節點 {Node} 已出租給 {Owner}，租約 {LeaseId}。", node.Name, owner, node.Lease.Id);
-            Pump();
-            return Describe(node, node.Lease);
+            GrantQueued(); // 先到先得：新申請不得越過已在排隊的作業
+            var lease = new BatchLeaseState(Guid.NewGuid(), nodeName, owner, purpose, kind, _time.GetUtcNow());
+            if (TryGrant(lease) is { } node) return Describe(node, lease);
+            // 永遠不可能出租的節點不接受排隊
+            if (!wait || _leaseQueue.Count >= MaxQueuedLeases || !_nodes.Values.Any(n => Matches(n, nodeName)
+                && (n.Options.Role == AiNodeRole.Batch || n.Options.Role == AiNodeRole.Flex && Options.Tidal.OffPeak.Count > 0))) return null;
+            _leaseQueue.AddLast(lease);
+            return DescribeQueued(lease);
         }
     }
 
@@ -214,17 +295,24 @@ public sealed class AiTaskScheduler : IAiTaskScheduler, IDisposable
     {
         lock (_sync)
         {
+            if (_leaseQueue.FirstOrDefault(l => l.Id == id) is { } queued)
+            {
+                queued.LastHeartbeat = _time.GetUtcNow();
+                GrantQueued();
+                if (queued.StartedAt is null) return DescribeQueued(queued);
+            }
             if (FindLease(id) is not { Lease: { } lease } node) return null;
             lease.LastHeartbeat = _time.GetUtcNow();
             return Describe(node, lease);
         }
     }
 
-    /// <summary>歸還節點；推論引擎通過健康檢查後才恢復派工。</summary>
+    /// <summary>歸還節點或取消排隊；推論引擎通過健康檢查後才恢復派工。</summary>
     public bool ReleaseBatchLease(Guid id)
     {
         lock (_sync)
         {
+            if (_leaseQueue.FirstOrDefault(l => l.Id == id) is { } queued) return _leaseQueue.Remove(queued);
             if (FindLease(id) is not { } node) return false;
             EndLease(node);
             _logger.LogInformation("[AIC] 節點 {Node} 已歸還（租約 {LeaseId}），等待健康檢查。", node.Name, id);
@@ -232,10 +320,39 @@ public sealed class AiTaskScheduler : IAiTaskScheduler, IDisposable
         }
     }
 
+    /// <summary>使用中的租約，其後為依序排隊的申請。</summary>
     public IReadOnlyList<BatchLeaseInfo> GetBatchLeases()
     {
-        lock (_sync) return [.. _nodes.Values.Where(n => n.Lease is not null).Select(n => n.Lease is { } l ? Describe(n, l) : null).OfType<BatchLeaseInfo>()];
+        lock (_sync) return [.. _nodes.Values.Select(n => n.Lease is { } l ? Describe(n, l) : null).OfType<BatchLeaseInfo>(), .. _leaseQueue.Select(DescribeQueued)];
     }
+
+    private static bool Matches(ComputeNode n, string? nodeName) =>
+        n.Endpoint is not null && (nodeName is null || string.Equals(n.Name, nodeName, StringComparison.OrdinalIgnoreCase));
+
+    private ComputeNode? TryGrant(BatchLeaseState lease)
+    {
+        var now = _time.GetUtcNow();
+        var node = _nodes.Values
+            .Where(n => Matches(n, lease.RequestedNode) && n.Lease is null && !n.Drained)
+            .Where(n => n.Options.Role == AiNodeRole.Batch || n.Options.Role == AiNodeRole.Flex && YieldBy(n) > now)
+            .OrderBy(n => n.Options.Role == AiNodeRole.Batch ? 0 : 1).ThenBy(n => n.Used).ThenBy(n => n.Name, StringComparer.Ordinal)
+            .FirstOrDefault();
+        if (node is null) return null;
+        lease.StartedAt = now;
+        node.Lease = lease;
+        _logger.LogInformation("[AIC] 節點 {Node} 已出租給 {Owner}，租約 {LeaseId}。", node.Name, lease.Owner, lease.Id);
+        Pump();
+        return node;
+    }
+
+    private void GrantQueued()
+    {
+        foreach (var lease in _leaseQueue.ToList())
+            if (TryGrant(lease) is not null) _leaseQueue.Remove(lease);
+    }
+
+    private BatchLeaseInfo DescribeQueued(BatchLeaseState l) => new(l.Id, null, l.Owner, l.Purpose, l.Kind, BatchLeasePhase.Queued, l.CreatedAt, null, l.LastHeartbeat, null,
+        Options.BatchLease.HeartbeatTimeoutSeconds);
 
     // ── 背景服務回報 ────────────────────────────────────────────────
 
@@ -297,6 +414,12 @@ public sealed class AiTaskScheduler : IAiTaskScheduler, IDisposable
                     _logger.LogWarning("[AIC] 離峰時段已結束，節點 {Node} 仍由 {Owner} 占用（租約 {LeaseId}）。", node.Name, lease.Owner, lease.Id);
                 }
             }
+            foreach (var queued in _leaseQueue.Where(l => now - l.LastHeartbeat > TimeSpan.FromSeconds(options.BatchLease.HeartbeatTimeoutSeconds)).ToList())
+            {
+                _logger.LogWarning("[AIC] 排隊中的外部租約 {LeaseId}（{Owner}）心跳逾時，已移除。", queued.Id, queued.Owner);
+                _leaseQueue.Remove(queued);
+            }
+            GrantQueued();
             Pump();
         }
     }
@@ -355,8 +478,10 @@ public sealed class AiTaskScheduler : IAiTaskScheduler, IDisposable
             }
             if (Pick(w.Request.Priority, eligible, options, offPeak) is not { } node) continue;
             node.Running++;
-            _runningByPriority[(int)w.Request.Priority]++;
-            Complete(w, node);
+            node.Dispatched = true;
+            var task = new RunningTask(node, w.Request, w.EnqueuedAt, now);
+            _running.Add(task);
+            Complete(w, task);
         }
     }
 
@@ -395,14 +520,14 @@ public sealed class AiTaskScheduler : IAiTaskScheduler, IDisposable
         return _nodes[strategy.Select(candidates).Name];
     }
 
-    private void Complete(Waiter waiter, ComputeNode? node)
+    private void Complete(Waiter waiter, RunningTask? task)
     {
         if (waiter.Node is { } link)
         {
             link.List?.Remove(link);
             waiter.Node = null;
         }
-        waiter.Completion.TrySetResult(node);
+        waiter.Completion.TrySetResult(task);
     }
 
     private void Abandon(Waiter waiter)
@@ -410,13 +535,14 @@ public sealed class AiTaskScheduler : IAiTaskScheduler, IDisposable
         lock (_sync) Complete(waiter, null);
     }
 
-    private void Release(ComputeNode node, AiTaskPriority priority, long startedAt)
+    private void Release(RunningTask task)
     {
         lock (_sync)
         {
-            node.Running--;
-            _runningByPriority[(int)priority]--;
-            var seconds = _time.GetElapsedTime(startedAt).TotalSeconds;
+            task.Node.Running--;
+            _running.Remove(task);
+            var seconds = Math.Max(0, (_time.GetUtcNow() - task.StartedAt).TotalSeconds);
+            _history.Add(TaskSeries, seconds, Math.Max(0, (task.StartedAt - task.QueuedAt).TotalSeconds));
             _averageSeconds = _averageSeconds == 0 ? seconds : _averageSeconds * 0.8 + seconds * 0.2;
             Pump();
         }
@@ -442,7 +568,7 @@ public sealed class AiTaskScheduler : IAiTaskScheduler, IDisposable
         // 離峰已結束仍未歸還：交還期限視為現在
         var yieldBy = node.Options.Role == AiNodeRole.Flex ? YieldBy(node) ?? now : (DateTimeOffset?)null;
         var phase = yieldBy <= now || node.Drained ? BatchLeasePhase.Yielding : node.Running > 0 ? BatchLeasePhase.Draining : BatchLeasePhase.Active;
-        return new BatchLeaseInfo(lease.Id, node.Name, lease.Owner, lease.Purpose, phase, lease.CreatedAt, lease.LastHeartbeat, yieldBy, Options.BatchLease.HeartbeatTimeoutSeconds);
+        return new BatchLeaseInfo(lease.Id, node.Name, lease.Owner, lease.Purpose, lease.Kind, phase, lease.CreatedAt, lease.StartedAt, lease.LastHeartbeat, yieldBy, Options.BatchLease.HeartbeatTimeoutSeconds);
     }
 
     private static AiNodeStatus Describe(ComputeNode n) => new(n.Name, n.Options.Role.ToString(), n.Usable, n.Used, n.Options.MaxConcurrency,
@@ -472,19 +598,27 @@ public sealed class AiTaskScheduler : IAiTaskScheduler, IDisposable
     {
         public AiComputeRequest Request { get; } = request;
         public DateTimeOffset EnqueuedAt { get; } = enqueuedAt;
-        public TaskCompletionSource<ComputeNode?> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource<RunningTask?> Completion { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public LinkedListNode<Waiter>? Node { get; set; }
     }
 
-    private sealed class Lease(AiTaskScheduler owner, ComputeNode node, AiTaskPriority priority, long startedAt) : IAiComputeLease
+    private sealed class RunningTask(ComputeNode node, AiComputeRequest request, DateTimeOffset queuedAt, DateTimeOffset startedAt)
+    {
+        public ComputeNode Node { get; } = node;
+        public AiComputeRequest Request { get; } = request;
+        public DateTimeOffset QueuedAt { get; } = queuedAt;
+        public DateTimeOffset StartedAt { get; } = startedAt;
+    }
+
+    private sealed class Lease(AiTaskScheduler owner, RunningTask task) : IAiComputeLease
     {
         private int _disposed;
-        public string NodeName => node.Name;
-        public AiUpstreamEndpoint? Endpoint { get; } = node.Endpoint;
+        public string NodeName => task.Node.Name;
+        public AiUpstreamEndpoint? Endpoint { get; } = task.Node.Endpoint;
 
         public ValueTask DisposeAsync()
         {
-            if (Interlocked.Exchange(ref _disposed, 1) == 0) owner.Release(node, priority, startedAt);
+            if (Interlocked.Exchange(ref _disposed, 1) == 0) owner.Release(task);
             return ValueTask.CompletedTask;
         }
     }

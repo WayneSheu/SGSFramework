@@ -2,7 +2,9 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
+using SGSFramework.Core.Abstractions.Attributes;
 using SGSFramework.Core.Abstractions.Entities.AuditLogs;
+using SGSFramework.Core.Ai;
 
 namespace SGS.Modules.AGW.Infrastructure.Entities;
 
@@ -39,6 +41,19 @@ public enum UsageOutcome
     /// <summary>被提示防護攔截。</summary>
     Rejected = 4,
     Canceled = 5
+}
+
+/// <summary>快取查詢結果；未使用快取的呼叫為 null。</summary>
+[JsonConverter(typeof(JsonStringEnumConverter))]
+public enum CacheLookup
+{
+    Miss = 0,
+
+    /// <summary>問題完全相同。</summary>
+    Exact = 1,
+
+    /// <summary>語意相近。</summary>
+    Semantic = 2
 }
 
 /// <summary>
@@ -100,6 +115,153 @@ public class AiUsageRecord
 
     [Comment("追蹤識別碼")]
     public string? TraceId { get; set; }
+
+    [Comment("是否含處理步驟資訊；舊版寫入的紀錄為 0，不列入快取、備援與護欄統計")]
+    public bool HasDetail { get; set; }
+
+    [Comment("快取查詢結果：Miss / Exact / Semantic（空值＝未使用快取）")]
+    public CacheLookup? CacheResult { get; set; }
+
+    [Comment("命中快取省下的 Token")]
+    public long SavedTokens { get; set; }
+
+    [Comment("命中快取省下的成本")]
+    public decimal SavedCost { get; set; }
+
+    [Comment("命中快取省下的時間（毫秒）")]
+    public int SavedMs { get; set; }
+
+    [Comment("最終失敗原因分類（空值＝成功）")]
+    public AiErrorKind? ErrorKind { get; set; }
+
+    [Comment("重試次數")]
+    public int Retries { get; set; }
+
+    [Comment("更換算力節點次數")]
+    public int NodeSwitches { get; set; }
+
+    [Comment("更換模型目標次數")]
+    public int Fallbacks { get; set; }
+
+    [Comment("上游回應 429 的次數（含重試後成功者）")]
+    public int RateLimitHits { get; set; }
+
+    [Comment("逾時次數（含重試後成功者）")]
+    public int TimeoutHits { get; set; }
+
+    [Comment("連線失敗或模型服務 5xx 次數（含重試後成功者）")]
+    public int ModelErrorHits { get; set; }
+
+    [Comment("遮罩的個資與憑證筆數")]
+    public int PiiMasked { get; set; }
+
+    [Comment("提示防護命中的類別數")]
+    public int GuardHits { get; set; }
+
+    [Comment("工具呼叫次數")]
+    public int ToolCalls { get; set; }
+
+    [Comment("回應是否因輸出上限而被截斷")]
+    public bool IsTruncated { get; set; }
+
+    public ICollection<AiTraceStep> Steps { get; } = [];
+}
+
+/// <summary>AI 呼叫的處理步驟，供單筆追蹤。<b>不含提示詞、回應或工具參數</b>；保留天數短於用量紀錄。</summary>
+[DisplayName("AI 追蹤步驟")]
+[Comment("每次 AI 呼叫經過的處理步驟；只含名稱、類別、數量與耗時，不含任何內容")]
+public class AiTraceStep
+{
+    public long Id { get; set; }
+
+    [Comment("所屬用量紀錄")]
+    public long UsageRecordId { get; set; }
+
+    [Comment("順序")]
+    public int Sequence { get; set; }
+
+    [Comment("步驟種類")]
+    public AiStepKind Kind { get; set; }
+
+    [Comment("節點、目標、工具名稱或類別代碼")]
+    public string Name { get; set; } = string.Empty;
+
+    [Comment("結果")]
+    public AiStepStatus Status { get; set; }
+
+    [Comment("開始時間 (UTC)")]
+    public DateTimeOffset StartedAtUtc { get; set; }
+
+    [Comment("耗時（毫秒）")]
+    public int DurationMs { get; set; }
+
+    [Comment("遮罩筆數或第幾次嘗試")]
+    public int Count { get; set; }
+
+    [Comment("失敗原因分類")]
+    public AiErrorKind? ErrorKind { get; set; }
+}
+
+/// <summary>
+/// 管理者於畫面覆寫的閘道參數（單列）。空值＝沿用設定檔。異動由資料異動稽核自動記錄。
+/// 會影響資料能否外送的參數（雲端開關、白名單、成本上限、位址、遮罩、金鑰）不在此表，只能由設定檔或環境變數管理。
+/// </summary>
+[DisplayName("AI 閘道參數")]
+[Comment("管理者覆寫的 AI 閘道參數；空值代表沿用設定檔")]
+public class AiGatewaySettings : IAuditable
+{
+    public const int SingletonId = 1;
+
+    public int Id { get; set; } = SingletonId;
+
+    [Comment("路由策略")]
+    public string? RoutingStrategy { get; set; }
+
+    [Comment("有備援目標時，地端最多排隊秒數")]
+    public int? FallbackQueueWaitSeconds { get; set; }
+
+    [Comment("觸發斷路的最少呼叫數")]
+    public int? BreakerMinimumFailures { get; set; }
+
+    [Comment("斷路後暫停秒數")]
+    public int? BreakerBreakSeconds { get; set; }
+
+    [Comment("提示防護模式：Off / Monitor / Block")]
+    public string? GuardMode { get; set; }
+
+    [Encrypted]
+    [Comment("敏感詞（JSON 陣列，加密儲存）")]
+    public string? SensitiveTerms { get; set; }
+
+    [Comment("是否啟用語意快取")]
+    public bool? CacheEnabled { get; set; }
+
+    [Comment("語意相似度門檻")]
+    public double? CacheSimilarityThreshold { get; set; }
+
+    [Comment("快取保存分鐘數")]
+    public int? CacheTtlMinutes { get; set; }
+
+    [Comment("用量紀錄保留天數")]
+    public int? UsageRetentionDays { get; set; }
+
+    [Comment("追蹤步驟保留天數")]
+    public int? TraceRetentionDays { get; set; }
+
+    [Comment("建立者")]
+    public string CreatedBy { get; set; } = string.Empty;
+
+    [Comment("建立時間 (UTC)")]
+    public DateTimeOffset CreatedAtUtc { get; set; }
+
+    [Comment("最後修改者")]
+    public string? UpdatedBy { get; set; }
+
+    [Comment("最後修改時間 (UTC)")]
+    public DateTimeOffset? UpdatedAtUtc { get; set; }
+
+    [Timestamp]
+    public byte[] RowVersion { get; set; } = [];
 }
 
 /// <summary>AI 預算與速率上限。異動由資料異動稽核自動記錄。</summary>

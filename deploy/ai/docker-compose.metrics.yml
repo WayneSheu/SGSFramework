@@ -1,0 +1,27 @@
+# 每台 GPU 主機各執行一份，提供 AI 算力儀表板的硬體指標。
+#   docker compose --env-file metrics.env -f docker-compose.metrics.yml up -d
+# metrics.env 需填：DCGM_IMAGE、NODE_EXPORTER_IMAGE（固定版本）、BIND_IP（內網介面 IP）
+# 兩個服務都沒有驗證，防火牆只允許 API 伺服器與監控主機連入。
+services:
+  dcgm-exporter:
+    image: ${DCGM_IMAGE:?請指定固定版本的映像，不要用 latest}
+    runtime: nvidia
+    restart: unless-stopped
+    cap_add: [SYS_ADMIN] # 讀取效能分析類指標（DCGM_FI_PROF_*）需要
+    environment:
+      NVIDIA_VISIBLE_DEVICES: all
+    volumes:
+      - ./dcgm-counters.csv:/etc/dcgm-exporter/lims-counters.csv:ro
+    command: ["-f", "/etc/dcgm-exporter/lims-counters.csv"]
+    ports: ["${BIND_IP:?請填內網介面 IP}:9400:9400"]
+
+  node-exporter: # 沒有 InfiniBand 的主機可省略
+    image: ${NODE_EXPORTER_IMAGE:?請指定固定版本的映像，不要用 latest}
+    restart: unless-stopped
+    network_mode: host
+    pid: host
+    volumes:
+      - /:/host:ro,rslave
+    command:
+      - --path.rootfs=/host
+      - --web.listen-address=${BIND_IP:?}:9100

@@ -24,6 +24,8 @@
    | :--- | :--- |
    | `AGW.GATEWAY.READ`、`AGW.USAGE.READ` | 看閘道狀態、用量與預算 |
    | `AGW.BUDGET.MANAGE` | 維護預算、清除快取 |
+   | `AGW.TRACE.READ` | 查詢單筆 AI 呼叫與處理步驟 |
+   | `AGW.SETTINGS.MANAGE` | 檢視與修改閘道參數 |
    | `AIC.NODE.READ`、`AIC.NODE.MANAGE` | 看節點、停止或恢復派工 |
    | `AIC.COMPUTE.MANAGE` | 解除會議互斥（既有權限） |
 
@@ -94,8 +96,9 @@ nvidia-smi -L                   # 取得 MIG-<UUID>
 
 Runner 以系統帳號（scope `aic.lease.manage`）依序執行：
 
-1. `POST /api/v1/ai-compute/batch-leases`，內容 `{"nodeName":"gpu0-b","purpose":"夜間微調"}`。回 409 表示目前沒有可出租的節點，稍後再試。
+1. `POST /api/v1/ai-compute/batch-leases`，內容 `{"nodeName":"gpu0-b","purpose":"夜間微調","kind":"Training","wait":true}`。`kind` 為 `Training` 或 `Batch`（預設），只影響儀表板分類。`wait` 省略或為 `false` 時，沒有可出租的節點會回 409；為 `true` 則改為排隊，先到先得，最多 100 筆。
 2. 每 60 秒 `PUT /api/v1/ai-compute/batch-leases/{id}/heartbeat`，看回覆的 `phase`：
+   - `Queued`：仍在排隊，尚未取得節點，**不要動 GPU**，繼續送心跳。
    - `Draining`：還有推論在執行，**先不要動 GPU**。
    - `Active`：停止該 vLLM 容器，開始批次作業。
    - `Yielding`：存檔並結束作業。
@@ -132,7 +135,57 @@ Runner 以系統帳號（scope `aic.lease.manage`）依序執行：
 
 **限制**：多個 API 執行個體各自排隊、各自計算額度，因此額度是近似值，每分鐘以資料庫校正一次。同一 GPU 請避免由多個 API 站台各自占滿 `MaxConcurrency`。
 
-## 9. 參考
+## 9. 成效統計、追蹤與參數配置
+
+AI 閘道頁分為「總覽、快取、錯誤與備援、護欄與追蹤、參數配置」。
+
+- **統計起始日**：升級前的紀錄沒有處理步驟，不列入快取、錯誤與護欄統計，畫面會標示起始日。
+- **快取命中率**：分母只含可快取的請求。REQ、MTG、MAN 刻意不用快取，因此目前會顯示沒有可快取的請求。
+- **追蹤步驟**（`agw.TraceSteps`）：只存名稱、類別、數量與耗時，不存提示詞、回應或工具參數。預設保留 30 天，與用量紀錄由同一個每日作業清除。
+- **工具呼叫**：呼叫端在 `ChatOptions.Tools` 放入工具（MCP C# SDK 的工具也適用），閘道會執行並自動追蹤；工具回傳的內容同樣經過提示防護與個資遮罩。單一請求最多來回 10 次。目前尚無模組使用。
+- **參數配置**：路由、斷路、提示防護、快取與保留天數可在畫面修改，存於 `agw.GatewaySettings`，優先於設定檔；與設定檔相同的值不會寫入覆寫。資料不合法時整組忽略並沿用設定檔，日誌會記錄錯誤。異動寫入資料異動稽核，敏感詞加密儲存。
+- **只能由設定檔或環境變數修改**：雲端開關、白名單、雲端成本上限、模型位址、個資遮罩與 API Key。
+
+## 10. 硬體監控（算力頁「硬體」分頁）
+
+應用程式只讀 exporter 的指標，不執行 `nvidia-smi`，也不會因為過熱自動停止派工。
+
+1. 在每台 GPU 主機以 `docker-compose.metrics.yml` 啟動 DCGM exporter 與 node_exporter，並掛載 `dcgm-counters.csv`。**風扇、功耗上限、降頻溫度與過熱降頻時間在 exporter 預設清單中是關閉的**，沒有掛載就會顯示「未提供」。
+2. exporter 沒有身分驗證，防火牆只允許 API 伺服器連入。
+3. 在 `AiCompute:Hosts` 登記主機：
+
+```jsonc
+"Hosts": {
+  "gpu01": { "DcgmMetricsUrl": "http://gpu01:9400/metrics", "NodeExporterMetricsUrl": "http://gpu01:9100/metrics", "Rack": "A1" }
+}
+```
+
+節點的 `DcgmMetricsUrl` 與主機相同時，會標示在該主機的 GPU 上；一個節點使用多張 GPU 時，`DcgmGpu` 以逗號分隔。
+
+**指標名稱**：新版 exporter 的名稱帶單位，程式新舊都認得，但清單檔只能寫該版本認得的名稱。使用舊版時請改寫 `dcgm-counters.csv`：
+
+| 項目 | 新版 | 舊版 |
+| :--- | :--- | :--- |
+| 使用率 | `DCGM_FI_DEV_GPU_UTIL_RATIO` | `DCGM_FI_DEV_GPU_UTIL` |
+| MIG 切片使用率 | `DCGM_FI_PROF_GR_ENGINE_UTIL_RATIO` | `DCGM_FI_PROF_GR_ENGINE_ACTIVE` |
+| VRAM | `DCGM_FI_DEV_FB_USED_BYTES`、`_FREE_BYTES`、`_RESERVED_BYTES`、`_CAPACITY_BYTES` | `DCGM_FI_DEV_FB_USED`、`_FREE`、`_RESERVED`（容量由三者加總） |
+| 溫度 | `DCGM_FI_DEV_GPU_TEMP_CELSIUS`、`DCGM_FI_DEV_MEMORY_TEMP_CELSIUS` | `DCGM_FI_DEV_GPU_TEMP`、`DCGM_FI_DEV_MEMORY_TEMP` |
+| 降頻溫度 | `DCGM_FI_DEV_GPU_TEMP_SLOWDOWN_CELSIUS` | `DCGM_FI_DEV_SLOWDOWN_TEMP` |
+| 風扇 | `DCGM_FI_DEV_FAN_SPEED_RATIO` | `DCGM_FI_DEV_FAN_SPEED` |
+| 功耗、上限 | `DCGM_FI_DEV_BOARD_POWER_WATTS`、`DCGM_FI_DEV_BOARD_POWER_LIMIT_ENFORCED_WATTS` | `DCGM_FI_DEV_POWER_USAGE`、`DCGM_FI_DEV_ENFORCED_POWER_LIMIT` |
+| 過熱降頻時間 | `DCGM_FI_DEV_GPU_THERMAL_THROTTLE_SECONDS_TOTAL` | `DCGM_FI_DEV_THERMAL_VIOLATION` |
+| NVLink | `DCGM_FI_DEV_NVLINK_THROUGHPUT_BYTES_PER_SECOND` | 不支援，顯示「未提供」（舊版欄位的單位沒有明確文件） |
+
+**判讀**
+
+- **溫度狀態**：距離降頻溫度 10°C 以內為「接近降頻」，達到或剛發生過熱降頻為「過熱」；兩者都會讓健康檢查 `ai-hardware` 變成 Degraded。沒有降頻溫度就不判斷，可在主機加 `SlowdownTemperatureC`。
+- **風扇**：水冷或由機箱散熱的 GPU 沒有風扇讀數，顯示「未提供」屬正常。
+- **機櫃功耗**：只是 GPU 功耗合計，不含 CPU、風扇與電源損耗，整櫃用電請看 PDU。指標中斷的主機不計入，畫面會註明。
+- **閒置率**：節點可用、沒有任務，且 GPU 使用率低於 5%。沒有 GPU 指標時只看任務，畫面會標示。
+- **趨勢**：保留 24 小時，只存在記憶體，API 重新啟動後重新累積；多個 API 執行個體各自統計。需要長期保存請另以 Prometheus 收集。
+
+## 11. 參考
 
 - vLLM：docs.vllm.ai（serve 參數、Docker 部署、Metrics）
 - NVIDIA：docs.nvidia.com（MIG User Guide、Container Toolkit CDI）
+- DCGM exporter：github.com/NVIDIA/dcgm-exporter；node_exporter：github.com/prometheus/node_exporter

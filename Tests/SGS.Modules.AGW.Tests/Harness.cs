@@ -65,7 +65,7 @@ internal sealed class Harness : IDisposable
 {
     private readonly ServiceProvider _sp;
 
-    public Harness(Dictionary<string, string?>? settings = null, bool agw = true, bool aic = false, bool validate = true)
+    public Harness(Dictionary<string, string?>? settings = null, bool agw = true, bool aic = false, bool validate = true, IChatClient? upstream = null)
     {
         var values = new Dictionary<string, string?>
         {
@@ -79,7 +79,7 @@ internal sealed class Harness : IDisposable
         var services = new ServiceCollection();
         services.AddSingleton<IConfiguration>(configuration);
         services.AddLogging();
-        services.AddKeyedSingleton<IChatClient>(AiServiceKeys.UpstreamRawChatClient, Upstream);
+        services.AddKeyedSingleton<IChatClient>(AiServiceKeys.UpstreamRawChatClient, upstream ?? Upstream);
         services.AddSGSFrameworkAi();
         if (agw)
         {

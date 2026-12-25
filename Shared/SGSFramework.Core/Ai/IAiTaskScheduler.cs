@@ -58,6 +58,11 @@ public sealed record AiComputeRequest(
 {
     /// <summary>不可再分派的節點（剛才已連線失敗）；排除後沒有可用節點時立即回傳 null，不等待。</summary>
     public IReadOnlyCollection<string> ExcludedNodes { get; init; } = Array.Empty<string>();
+
+    /// <summary>來源模組與工作類型，僅供任務清單顯示。</summary>
+    public string? Module { get; init; }
+
+    public string? Workload { get; init; }
 }
 
 /// <summary>

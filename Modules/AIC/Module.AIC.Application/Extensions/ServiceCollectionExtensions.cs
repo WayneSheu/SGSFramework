@@ -37,15 +37,19 @@ public static class ServiceCollectionExtensions
         services.AddKeyedSingleton<INodeTelemetryProvider, OpenAiCompatibleTelemetryProvider>(AiNodeEngine.OpenAiCompatible);
         services.AddKeyedSingleton<INodeTelemetryProvider, VllmTelemetryProvider>(AiNodeEngine.Vllm);
 
+        services.AddSingleton<MetricHistory>();
+        services.AddSingleton<HardwareMonitor>();
         services.AddSingleton<TidalSchedule>();
         services.AddSingleton<SaturationGate>();
         services.AddSingleton(sp => new AiTaskScheduler(sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<IOptionsMonitor<AiComputeOptions>>(),
-            sp.GetRequiredService<TidalSchedule>(), sp.GetServices<INodeSelectionStrategy>(), sp.GetRequiredService<ILogger<AiTaskScheduler>>()));
+            sp.GetRequiredService<TidalSchedule>(), sp.GetServices<INodeSelectionStrategy>(), sp.GetRequiredService<ILogger<AiTaskScheduler>>(),
+            sp.GetRequiredService<MetricHistory>()));
         services.Replace(ServiceDescriptor.Singleton<IAiTaskScheduler>(sp => sp.GetRequiredService<AiTaskScheduler>()));
         services.Replace(ServiceDescriptor.Singleton<IAiPlacementAdvisor, ComputePlacementAdvisor>());
 
         services.AddHostedService<NodeMonitorWorker>();
         services.AddSingleton<IHealthProbe, ComputeHealthProbe>();
+        services.AddSingleton<IHealthProbe, HardwareHealthProbe>();
         return services;
     }
 }

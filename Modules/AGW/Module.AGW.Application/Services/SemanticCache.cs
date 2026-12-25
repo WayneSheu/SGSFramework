@@ -4,7 +4,8 @@ using SGS.Modules.AGW.Application.Rules;
 
 namespace SGS.Modules.AGW.Application.Services;
 
-public sealed record CachedAnswer(string Text, string? ModelId);
+/// <param name="Tokens">產生此回答時實際使用的 Token；命中時即為省下的用量。</param>
+public sealed record CachedAnswer(string Text, string? ModelId, long Tokens = 0, decimal Cost = 0, TimeSpan Duration = default);
 
 /// <summary>
 /// 語意快取儲存：只存在記憶體（內容可能含機密，不落地）。分區鍵已包含使用範圍、工作類型與系統提示，

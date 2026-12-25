@@ -135,7 +135,7 @@ public class GovernanceTests
         }
         await h.Client.GetResponseAsync("hi", AGW.Tests.Ctx.Of());
         var worker = new UsageWorker(h.Get<UsageQueue>(), h.Get<BudgetLedger>(), sp.GetRequiredService<IServiceScopeFactory>(),
-            new Monitor<AgwOptions>(new AgwOptions()), new Monitor<AiGatewayOptions>(new AiGatewayOptions { Enabled = true }), TimeProvider.System, NullLogger<UsageWorker>.Instance);
+            new Monitor<AgwOptions>(new AgwOptions()), new Monitor<AiGatewayOptions>(new AiGatewayOptions { Enabled = true }), TimeProvider.System, NullLogger<UsageWorker>.Instance, new GatewaySettingsStore());
         await worker.FlushAsync(default);
         await worker.RefreshAsync(default);
 

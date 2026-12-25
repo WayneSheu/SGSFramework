@@ -23,6 +23,10 @@ public static class ServiceCollectionExtensions
         services.AddValidatedOptions<AgwOptions>(AiGatewayOptions.SectionName);
         services.AddSingleton<IValidateOptions<AgwOptions>, AgwOptionsValidator>();
 
+        services.AddSingleton<GatewaySettingsStore>();
+        services.AddSingleton<IPostConfigureOptions<AgwOptions>>(sp => sp.GetRequiredService<GatewaySettingsStore>());
+        services.AddSingleton<IOptionsChangeTokenSource<AgwOptions>>(sp => sp.GetRequiredService<GatewaySettingsStore>());
+
         services.TryAddSingleton(TimeProvider.System);
         services.AddSingleton<TargetCatalog>();
         services.AddKeyedSingleton<IAiRoutingStrategy, LocalOnlyRoutingStrategy>(RoutingStrategyKeys.LocalOnly);
@@ -41,6 +45,8 @@ public static class ServiceCollectionExtensions
         services.AddHostedService<UsageWorker>();
         services.AddScoped<BudgetService>();
         services.AddScoped<UsageQueryService>();
+        services.AddScoped<InsightService>();
+        services.AddScoped<GatewaySettingsService>();
         services.AddSingleton<IHealthProbe, GatewayHealthProbe>();
         return services;
     }

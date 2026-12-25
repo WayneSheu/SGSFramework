@@ -14,7 +14,7 @@ using Polly.Timeout;
 namespace SGSFramework.Core.Ai.Pipeline;
 
 /// <summary>
-/// 第四層：送出前遮罩個資與憑證（<see cref="PiiMaskingRules"/>）。只改寫文字內容；圖片等其他內容原樣傳遞。
+/// 第四層：送出前遮罩個資與憑證（<see cref="PiiMaskingRules"/>）。只改寫文字與工具回傳內容；圖片等其他內容原樣傳遞。
 /// 命中數只記錄類別計數，不記錄原值或 Prompt。
 /// </summary>
 public sealed class PiiMaskingChatClient(IChatClient inner, IOptionsMonitor<AiGatewayOptions> options, ILogger<PiiMaskingChatClient> logger)
@@ -24,17 +24,18 @@ public sealed class PiiMaskingChatClient(IChatClient inner, IOptionsMonitor<AiGa
     private static readonly byte[] HmacKey = RandomNumberGenerator.GetBytes(32);
 
     public override Task<ChatResponse> GetResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? chatOptions = null, CancellationToken cancellationToken = default) =>
-        base.GetResponseAsync(Mask(messages), chatOptions, cancellationToken);
+        base.GetResponseAsync(Mask(messages, chatOptions.GetAiTrace()), chatOptions, cancellationToken);
 
     public override IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(IEnumerable<ChatMessage> messages, ChatOptions? chatOptions = null, CancellationToken cancellationToken = default) =>
-        base.GetStreamingResponseAsync(Mask(messages), chatOptions, cancellationToken);
+        base.GetStreamingResponseAsync(Mask(messages, chatOptions.GetAiTrace()), chatOptions, cancellationToken);
 
-    private IEnumerable<ChatMessage> Mask(IEnumerable<ChatMessage> messages)
+    private IEnumerable<ChatMessage> Mask(IEnumerable<ChatMessage> messages, AiCallTrace? trace)
     {
         ArgumentNullException.ThrowIfNull(messages);
         if (!options.CurrentValue.MaskPii) return messages;
 
-        var total = 0;
+        var started = trace?.Start();
+        var counts = new SortedDictionary<string, int>(StringComparer.Ordinal);
         var result = new List<ChatMessage>();
         foreach (var m in messages)
         {
@@ -44,8 +45,14 @@ public sealed class PiiMaskingChatClient(IChatClient inner, IOptionsMonitor<AiGa
                 if (c is TextContent t)
                 {
                     var masked = PiiMaskingRules.Mask(t.Text, HmacKey);
-                    total += masked.Total;
+                    foreach (var (kind, n) in masked.Counts) counts[kind] = counts.GetValueOrDefault(kind) + n;
                     contents.Add(new TextContent(masked.Text));
+                }
+                else if (c is FunctionResultContent r)
+                {
+                    var masked = PiiMaskingRules.Mask(AiToolResults.ToText(r), HmacKey);
+                    foreach (var (kind, n) in masked.Counts) counts[kind] = counts.GetValueOrDefault(kind) + n;
+                    contents.Add(new FunctionResultContent(r.CallId, masked.Text));
                 }
                 else
                 {
@@ -55,7 +62,8 @@ public sealed class PiiMaskingChatClient(IChatClient inner, IOptionsMonitor<AiGa
             result.Add(new ChatMessage(m.Role, contents) { AuthorName = m.AuthorName, MessageId = m.MessageId });
         }
 
-        if (total > 0) logger.LogInformation("[AI] 送出前遮罩 {Count} 筆個資或憑證。", total);
+        foreach (var (kind, n) in counts) trace?.Add(AiStepKind.Masking, kind, AiStepStatus.Ok, started, n);
+        if (counts.Count > 0) logger.LogInformation("[AI] 送出前遮罩 {Count} 筆個資或憑證。", counts.Values.Sum());
         return result;
     }
 }
@@ -77,8 +85,8 @@ public sealed class ResilienceChatClient(IChatClient inner, IOptionsMonitor<AiGa
     {
         var list = messages as IReadOnlyList<ChatMessage> ?? messages.ToList();
         return GetPipeline().ExecuteAsync(
-            static async (state, ct) => await state.Self.InnerGetAsync(state.List, state.Options, ct).ConfigureAwait(false),
-            (Self: this, List: list, Options: chatOptions),
+            static async (state, ct) => await state.Self.InnerGetAsync(state.List, state.Options, state.Log, ct).ConfigureAwait(false),
+            (Self: this, List: list, Options: chatOptions, Log: new AttemptLog(chatOptions, cancellationToken)),
             cancellationToken).AsTask();
     }
 
@@ -87,12 +95,61 @@ public sealed class ResilienceChatClient(IChatClient inner, IOptionsMonitor<AiGa
     {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         cts.CancelAfter(TimeSpan.FromSeconds(timeouts?.TotalSeconds ?? options.CurrentValue.TotalTimeoutSeconds));
-        await foreach (var update in base.GetStreamingResponseAsync(messages, chatOptions, cts.Token).ConfigureAwait(false))
-            yield return update;
+        var log = new AttemptLog(chatOptions, cancellationToken);
+        log.Begin();
+        var updates = base.GetStreamingResponseAsync(messages, chatOptions, cts.Token).GetAsyncEnumerator(cts.Token);
+        await using (updates.ConfigureAwait(false))
+        {
+            while (true)
+            {
+                try
+                {
+                    if (!await updates.MoveNextAsync().ConfigureAwait(false)) break;
+                }
+                catch (Exception ex)
+                {
+                    log.End(ex);
+                    throw;
+                }
+                yield return updates.Current;
+            }
+        }
+        log.End(null);
     }
 
-    private Task<ChatResponse> InnerGetAsync(IReadOnlyList<ChatMessage> messages, ChatOptions? chatOptions, CancellationToken ct) =>
-        base.GetResponseAsync(messages, chatOptions, ct);
+    private async Task<ChatResponse> InnerGetAsync(IReadOnlyList<ChatMessage> messages, ChatOptions? chatOptions, AttemptLog log, CancellationToken ct)
+    {
+        log.Begin();
+        try
+        {
+            var response = await base.GetResponseAsync(messages, chatOptions, ct).ConfigureAwait(false);
+            log.End(null);
+            return response;
+        }
+        catch (Exception ex)
+        {
+            log.End(ex);
+            throw;
+        }
+    }
+
+    /// <summary>記錄每次實際送往模型的嘗試；單次呼叫內依序執行，不需同步。</summary>
+    private sealed class AttemptLog(ChatOptions? options, CancellationToken caller)
+    {
+        private readonly AiCallTrace? _trace = options.GetAiTrace();
+        private readonly string? _name = options.GetAiEndpoint()?.Name;
+        private int _count;
+        private long _started;
+
+        public void Begin()
+        {
+            _count++;
+            _started = _trace?.Start() ?? 0;
+        }
+
+        public void End(Exception? ex) => _trace?.Add(AiStepKind.Attempt, _name, ex is null ? AiStepStatus.Ok : AiStepStatus.Failed, _started, _count,
+            AiErrorRules.Classify(ex, caller.IsCancellationRequested));
+    }
 
     /// <summary>是否為可重試的暫時性錯誤（公開供單元測試）。</summary>
     public static bool IsTransient(Exception ex) => ex switch
