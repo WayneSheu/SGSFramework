@@ -2,31 +2,50 @@ using System.ComponentModel;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using SGSFramework.Core.Abstractions.Entities.AuditLogs;
+using SGSFramework.Core.Abstractions.Statuses;
 
 namespace SGS.Modules.PMS.Infrastructure.Entities;
 
 /// <summary>非服務時間支援申請的狀態。</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("pms.support", "支援申請狀態")]
 public enum SupportStatus
 {
+    [System.ComponentModel.DataAnnotations.Display(Name = "待審核")]
+    [StatusTone(StatusTones.Warning)]
     Pending = 0,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已核准")]
+    [StatusTone(StatusTones.Success)]
     Approved = 1,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已駁回")]
+    [StatusTone(StatusTones.Danger)]
     Rejected = 2,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已完成")]
+    [StatusTone(StatusTones.Success)]
     Completed = 3,
+    [System.ComponentModel.DataAnnotations.Display(Name = "已取消")]
+    [StatusTone(StatusTones.Neutral)]
     Cancelled = 4
 }
 
 /// <summary>產業合規項目的處理狀態。</summary>
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("pms.compliance", "合規項目狀態")]
 public enum ComplianceStatus
 {
     /// <summary>尚未處理。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "待處理", Description = "尚未處理。")]
+    [StatusTone(StatusTones.Warning)]
     Pending = 0,
 
     /// <summary>已納入合約（條款已寫入或附約已約定）。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "已納入合約", Description = "已納入合約（條款已寫入或附約已約定）。")]
+    [StatusTone(StatusTones.Success)]
     Included = 1,
 
     /// <summary>不適用本專案（須填原因）。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "不適用", Description = "不適用本專案（須填原因）。")]
+    [StatusTone(StatusTones.Neutral)]
     NotApplicable = 2
 }
 

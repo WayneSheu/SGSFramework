@@ -25,6 +25,9 @@ using System.ComponentModel;
 using System.Reflection;
 using System.Runtime.Loader;
 
+// 刻意保留對已廢棄 [Menu] 屬性的相容讀取（舊模組尚未遷移至 [ControllerTitle]/[Function]），故於本檔抑制 CS0618。
+#pragma warning disable CS0618
+
 namespace SGSFramework.ModulePlugin.Systems.Module.Loaders;
 
 public static class ModuleLoaderExtensions
@@ -167,10 +170,11 @@ public static class ModuleLoaderExtensions
                         string fullDllPath = Path.GetFullPath(mainDllPath);
                         services.AddHostedService(sp => new ModuleDatabaseInitializerHostedService(sp, assembly, initializer.ModuleName, fullDllPath, isHostBuiltin: false));
 
-                        Log.Information("模組 {Name} 依賴註冊設定完成。實體路徑: {Path}", initializer.ModuleName, fullDllPath);
+                        Log.Information("模組 {ModuleName} 依賴註冊設定完成。實體路徑: {Path}", initializer.ModuleName, fullDllPath);
                     }
 
                     services.AddSingleton(currentContext);
+                    ClearUninstallMarker(directory, baseModuleName);
                 }
                 catch (Exception ex)
                 {
@@ -196,7 +200,41 @@ public static class ModuleLoaderExtensions
             Log.Fatal(ex, "初始化模組載入路徑時發生未預期的系統錯誤。");
             throw;
         }
+
+        PruneUnloadedModuleParts(services.GetApplicationPartManager());
         return services;
+    }
+
+    /// <summary>
+    /// 移除「Host 專案直接參考、因而被 MVC 預設掃描加入」但實際未從 plugins 目錄載入的外掛模組組件。
+    /// 否則其 Controller 會出現在 Scalar / OpenAPI 與路由中（卻沒有執行 DI 註冊、Migration 與功能目錄），
+    /// 造成「plugins 只放 ORG，文件卻顯示全部模組」。已由外掛 ALC 載入者（含取代後的版本）一律保留。
+    /// </summary>
+    private static void PruneUnloadedModuleParts(ApplicationPartManager partManager)
+    {
+        var loaded = LoadedModulesRegistry.Values
+            .Select(v => v.Assembly)
+            .ToList();
+
+        var stale = partManager.ApplicationParts
+            .OfType<AssemblyPart>()
+            .Where(p =>
+            {
+                string? name = p.Assembly.GetName().Name;
+                return name is not null
+                    && name.StartsWith("SGS.Modules.", StringComparison.OrdinalIgnoreCase)
+                    && !loaded.Any(a => ReferenceEquals(a, p.Assembly))
+                    && AssemblyLoadContext.GetLoadContext(p.Assembly) is { } ctx
+                    && ctx == AssemblyLoadContext.Default;
+            })
+            .ToList();
+
+        foreach (var part in stale)
+        {
+            partManager.ApplicationParts.Remove(part);
+            Log.Information(">>> [MVC 註冊] 模組 {AssemblyName} 未存在於 plugins 目錄，已自 ApplicationParts 移除（不產生路由與 API 文件）。",
+                part.Assembly.GetName().Name);
+        }
     }
 
     public static async Task UseModularModulesAsync(this IApplicationBuilder app)
@@ -303,6 +341,9 @@ public static class ModuleLoaderExtensions
         ArgumentException.ThrowIfNullOrEmpty(moduleName);
         ArgumentNullException.ThrowIfNull(serviceProvider);
 
+        // 模組（重新）註冊即視為已部署：解除「模組管理 > 卸載」的記憶體標記
+        SGSFramework.Core.Abstractions.Entities.Controller.FunctionStatusRules.UnmarkModuleRemoved(moduleName);
+
         var assemblyList = assemblies.Where(a => a != null).ToList();
         if (assemblyList.Count == 0)
         {
@@ -355,16 +396,31 @@ public static class ModuleLoaderExtensions
             Log.Information(">>> 模組 [{ModuleName}] 已由管理者停用，維持停用狀態 (其 API 與選單將被攔截)。", moduleName);
         }
 
+        // 外掛以記憶體串流載入時 Assembly.Location 為空：無法取得實體路徑 / 計算 Hash 時，
+        // 沿用資料庫既有值，避免啟動流程把部署時寫入的 Checksum 與路徑覆寫為空字串
+        if (string.IsNullOrEmpty(checksum) && existingModule is not null && !string.IsNullOrEmpty(existingModule.Checksum))
+        {
+            checksum = existingModule.Checksum;
+        }
+
+        string assemblyPath = string.IsNullOrEmpty(targetPath) ? primaryAssembly.Location : targetPath;
+        if (string.IsNullOrEmpty(assemblyPath) && existingModule is not null)
+        {
+            assemblyPath = existingModule.AssemblyPath ?? string.Empty;
+        }
+
         // 寫入/更新當前模組的中繼資料 (包含 ModuleTitle)
         var moduleMeta = new ModuleMetadata
         {
             ModuleName = moduleName,
             ModuleTitle = moduleTitle,
             Version = primaryAssembly.GetName().Version?.ToString() ?? "1.0.0",
-            AssemblyPath = string.IsNullOrEmpty(targetPath) ? primaryAssembly.Location : targetPath,
+            AssemblyPath = assemblyPath,
             IsActive = isActive,
             LastLoadedAt = DateTime.UtcNow,
-            Checksum = checksum
+            Checksum = checksum,
+            Domain = string.IsNullOrWhiteSpace(moduleAttr?.Domain) ? null : moduleAttr.Domain.Trim(),
+            Description = string.IsNullOrWhiteSpace(moduleAttr?.Description) ? null : moduleAttr.Description.Trim()
         };
         await moduleRepo.UpsertAsync(moduleMeta);
 
@@ -458,6 +514,19 @@ public static class ModuleLoaderExtensions
         catch
         {
             return false;
+        }
+    }
+
+    /// <summary>模組已重新部署並載入：清除「已卸載」標記，讓後續建置恢復更新此模組</summary>
+    private static void ClearUninstallMarker(string pluginsDirectory, string assemblyName)
+    {
+        try
+        {
+            ModuleUninstallMarker.Clear(pluginsDirectory, assemblyName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            Log.Warning(ex, ">>> 無法清除模組 {Module} 的已卸載標記", assemblyName);
         }
     }
 

@@ -25,6 +25,9 @@ namespace SGSFramework.AuthTokenBucket.RuleEngine.Rules.Laboratory
         {
             ArgumentNullException.ThrowIfNull(context);
 
+            // 指定 RuleKey 時，類別條件改由 ReportCategoryAccessRule（動態規則）決定
+            if (!string.IsNullOrWhiteSpace(context.RuleKey)) return (true, string.Empty);
+
             if (context.Kind != LabAuthRuleKind.ReportCategory ||
                 context.AllowedCategories is null || context.AllowedCategories.Length == 0)
             {

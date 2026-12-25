@@ -14,7 +14,7 @@ namespace SGSFramework.AuditLog.Configurations
         // 指定需要審計的實體名稱清單
         public List<string> AuditableEntityNames { get; set; } = new();
         // 排除特定敏感欄位
-        public List<string> IgnoredTables { get; set; }
+        public List<string> IgnoredTables { get; set; } = new();
         // 敏感欄位：仍記錄「該欄位被變更」，但新 / 舊值以 [已遮蔽] 取代，不落地實際內容
         public List<string> ExcludedProperties { get; set; } = new();
         // 高頻 / 雜訊欄位（每次登入或每次存檔都會變動）：完全不記錄，避免資料日誌被洗版

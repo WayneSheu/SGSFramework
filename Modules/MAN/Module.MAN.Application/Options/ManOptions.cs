@@ -10,6 +10,14 @@ public sealed class ManOptions
     /// <summary>是否啟用 AI 生成（關閉時仍可人工維護手冊主題）。預設關閉，僅於開發或內網環境啟用。</summary>
     public bool Enabled { get; set; }
 
+    /// <summary><c>Ollama</c>（預設，直連 <see cref="OllamaBaseUrl"/>）或 <c>Gateway</c>（共用 AI 閘道，模型與位址改用 <c>AiGateway</c> 設定）。</summary>
+    public string Provider { get; set; } = ProviderOllama;
+
+    public const string ProviderOllama = "Ollama";
+    public const string ProviderGateway = "Gateway";
+
+    public bool UsesGateway => string.Equals(Provider, ProviderGateway, StringComparison.OrdinalIgnoreCase);
+
     /// <summary>Ollama 服務位址；僅允許本機或內網位址（loopback／私有網段／單一標籤主機名）。</summary>
     public string OllamaBaseUrl { get; set; } = "http://localhost:11434";
 
@@ -42,6 +50,12 @@ public sealed class ManOptions
 
     /// <summary>生成佇列容量；佇列滿時拒絕新作業，避免無限堆積。</summary>
     public int QueueCapacity { get; set; } = 20;
+
+    /// <summary>
+    /// 同時處理的 AI 作業數（1–16，預設 1）。單機單槽請維持 1；AiCompute:Nodes 登記了多個節點或支援批次的 vLLM 後再調高，
+    /// 否則節點再多，本模組一次也只送出一筆。實際並行仍由算力排程控制。變更後須重新啟動。
+    /// </summary>
+    public int WorkerCount { get; set; } = 1;
 
     /// <summary>
     /// 提供後端規格上下文的 OpenAPI 文件位址（建議使用 user-manual 文件，例如 https://localhost:7253/openapi/user-manual.json）。

@@ -13,6 +13,9 @@ using System.ComponentModel.DataAnnotations;
 using System.Reflection;
 using System.Text.Json;
 
+// 刻意保留對已廢棄 [Menu] 屬性的相容讀取（舊模組尚未遷移至 [ControllerTitle]/[Function]），故於本檔抑制 CS0618。
+#pragma warning disable CS0618
+
 namespace SGSFramework.ModulePlugin.Systems.Controller.Services
 {
     /// <summary>

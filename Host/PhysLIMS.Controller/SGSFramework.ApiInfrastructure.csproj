@@ -31,8 +31,10 @@
 	</ItemGroup>
 	<ItemGroup>
 	  <PackageReference Include="Azure.Core" Version="1.62.0" />
-	  <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.12" />
-	  <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.12" />
+	  <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
+	  <!-- 明確升級 JwtBearer 的傳遞相依，避開 OpenIdConnect 8.19.2 的已知弱點 -->
+	  <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.25.0" />
+	  <PackageReference Include="Microsoft.AspNetCore.OpenApi" Version="10.0.16" />
 	  <PackageReference Include="Microsoft.Web.Administration" Version="11.1.0" />
 	</ItemGroup>
 	<ItemGroup>
@@ -44,7 +46,7 @@
 	  <ProjectReference Include="..\..\Infrastructure\SGSFramework.Identity\SGSFramework.Identity.csproj" />
 	  <ProjectReference Include="..\..\Infrastructure\SGSFramework.ModulePlugin\SGSFramework.ModulePlugin.csproj" />
 	  <ProjectReference Include="..\..\Infrastructure\SGSFramework.Persistent\SGSFramework.Persistent.csproj" />
-	  <ProjectReference Include="..\..\Infrastructure\SGSFramework.SPAModulePlugin\SGSFramework.SPAModulePlugin.csproj" />
+	  <ProjectReference Include="..\..\Infrastructure\SGSFramework.RuleEngine\SGSFramework.RuleEngine.csproj" />
 	  <ProjectReference Include="..\..\Infrastructure\SGSFramework.SystemLog\SGSFramework.SystemLog.csproj" />
 	  <ProjectReference Include="..\..\Infrastructure\SGSFramework.VerifyLedger\SGSFramework.VerifyLedger.csproj" />
 	  <ProjectReference Include="..\..\Shared\SGSFramework.Core\SGSFramework.Core.csproj" />

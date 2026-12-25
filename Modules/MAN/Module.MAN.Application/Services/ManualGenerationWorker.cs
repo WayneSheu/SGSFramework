@@ -12,7 +12,7 @@ using SGS.Modules.MAN.Infrastructure.Entities;
 namespace SGS.Modules.MAN.Application.Services;
 
 /// <summary>
-/// 背景工作者：依序（一次一個，避免同時載入多個模型耗盡記憶體）處理生成佇列。
+/// 背景工作者：處理生成佇列；預設一次一個，避免同時載入多個模型耗盡記憶體（<see cref="GenerationQueue.WorkerCount"/>）。
 /// 流程：讀取規格上下文 → 呼叫本機視覺模型 → 解析 → 以「草稿」寫入手冊主題（AI 內容須人工審核後才可發布）。
 /// </summary>
 public sealed class ManualGenerationWorker(
@@ -24,7 +24,11 @@ public sealed class ManualGenerationWorker(
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         await RecoverInterruptedJobsAsync(stoppingToken).ConfigureAwait(false);
+        await Task.WhenAll(Enumerable.Range(0, queue.WorkerCount).Select(_ => RunLoopAsync(stoppingToken))).ConfigureAwait(false);
+    }
 
+    private async Task RunLoopAsync(CancellationToken stoppingToken)
+    {
         while (!stoppingToken.IsCancellationRequested)
         {
             GenerationWorkItem item;
@@ -99,6 +103,7 @@ public sealed class ManualGenerationWorker(
                 .GetContextAsync(item.Request.ApiKeyword, ct).ConfigureAwait(false);
 
             var prompt = ManualPromptBuilder.BuildUserPrompt(item.Request.Title, item.Request.FeatureKey, item.Request.ModuleName, apiContext);
+            sp.GetRequiredService<ManAiScope>().LabId = item.LabId;
             var ollama = sp.GetRequiredService<IOllamaClient>();
             var maxAttempts = Math.Clamp(sp.GetRequiredService<IOptionsMonitor<ManOptions>>().CurrentValue.MaxAttempts, 1, 5);
 

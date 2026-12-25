@@ -28,6 +28,13 @@ namespace SGSFramework.Identity.Abstractions
         Task<ControllerMetadataDto> UpdateFunctionStatusAsync(Guid id, FunctionStatusChange change, CancellationToken cancellationToken = default);
 
         /// <summary>
+        /// 批次更新指定 Controller 下所有功能的啟用狀態（規則同 <see cref="UpdateFunctionStatusAsync"/>：
+        /// 停用必填原因、每筆功能各寫一筆稽核紀錄、廣播一次通知）。已是目標狀態的功能不變動。
+        /// </summary>
+        /// <returns>實際變更狀態的功能數量</returns>
+        Task<int> UpdateControllerStatusAsync(string moduleName, string controllerName, FunctionStatusChange change, CancellationToken cancellationToken = default);
+
+        /// <summary>
         /// 編輯指定功能的顯示欄位（名稱 / 說明 / 排序 / 圖示），並標記為已自訂，使啟動同步不再覆蓋
         /// </summary>
         Task<ControllerMetadataDto> UpdateFunctionMetadataAsync(Guid id, FunctionMetadataChange change, CancellationToken cancellationToken = default);

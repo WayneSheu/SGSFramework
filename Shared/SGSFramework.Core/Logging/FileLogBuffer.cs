@@ -100,7 +100,7 @@ namespace SGSFramework.Core.Logging
                 Exception = e.Exception?.ToString(),
                 Properties = e.Properties.ToDictionary(
                     p => p.Key,
-                    p => p.Value is ScalarValue { Value: string s } ? s : p.Value.ToString())
+                    p => p.Value is ScalarValue { Value: string s } ? s : (string?)p.Value.ToString())
             };
 
             public LogEvent ToLogEvent()

@@ -24,7 +24,10 @@ namespace SES.CodeSecurity.Helpers
             // 2. 額外比對憑證發行者資訊 (檢查 Subject 是否包含預期的發行者名稱)
             try
             {
+                // 取出 Authenticode 簽章者憑證：X509CertificateLoader 不支援簽署檔案，目前無替代 API，故刻意抑制 SYSLIB0057
+#pragma warning disable SYSLIB0057
                 using var signer = X509Certificate.CreateFromSignedFile(filePath);
+#pragma warning restore SYSLIB0057
                 using var cert = new X509Certificate2(signer);
 
                 return cert.Subject.Contains(expectedPublisher, StringComparison.OrdinalIgnoreCase);

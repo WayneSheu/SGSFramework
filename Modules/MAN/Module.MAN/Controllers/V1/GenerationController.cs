@@ -4,6 +4,7 @@ using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using SGS.Modules.MAN.Application.Contracts;
 using SGS.Modules.MAN.Application.Services;
+using SGSFramework.Core.Ai;
 using SGSFramework.Core.Abstractions.Attributes;
 using SGSFramework.Core.Abstractions.Permissions.Enums;
 
@@ -72,7 +73,7 @@ public sealed class GenerationController(ManualGenerationService generation) : M
         await stream.CopyToAsync(ms, ct).ConfigureAwait(false);
 
         var result = await generation.EnqueueAsync(
-            Actor, new GenerateTopicRequest(form.FeatureKey, form.Title, form.ModuleName, form.ApiKeyword, form.Overwrite), ms.ToArray(), ct)
+            Actor, new GenerateTopicRequest(form.FeatureKey, form.Title, form.ModuleName, form.ApiKeyword, form.Overwrite), ms.ToArray(), ct, HttpContext.GetVerifiedLabId())
             .ConfigureAwait(false);
 
         return result.IsSuccess ? Accepted(result.Value) : ProblemFrom(result.Error!);

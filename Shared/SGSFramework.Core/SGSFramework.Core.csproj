@@ -7,7 +7,7 @@
   
 	  <!-- 設定套件的資訊 -->
 	  <PackageId>SGSFramework.Core</PackageId>
-	  <Version>1.0.0.17</Version>
+	  <Version>1.0.0.0</Version>
 	  <Authors>Wayne</Authors>
 	  <Company>SHANDA</Company>
 	  <Description>企業內部共用類別庫</Description>
@@ -32,26 +32,35 @@
 		<None Include="README.md" Pack="true" PackagePath="\" />
 	</ItemGroup>
 	<Target Name="PushToBaGet" AfterTargets="Pack" Condition="'$(Configuration)' == 'Release' And '$(BaGetApiKey)' != ''">
-		<Exec Command="dotnet nuget push &quot;$(ProjectDir)bin\$(Configuration)\*.nupkg&quot; --source http://59.125.142.81:5000/v3/index.json --api-key $(BaGetApiKey) --allow-insecure-connections --skip-duplicate" />
+		<Exec Command="dotnet nuget push &quot;$(ProjectDir)bin\$(Configuration)\*.nupkg&quot; --source http://localhost:5000/v3/index.json --api-key $(BaGetApiKey) --allow-insecure-connections --skip-duplicate" />
 	</Target>
 	
   <ItemGroup>
     <PackageReference Include="Bogus" Version="35.6.5" />
     <PackageReference Include="FluentValidation" Version="12.1.1" />
     <PackageReference Include="MediatR" Version="12.0.1" />
-    <PackageReference Include="Microsoft.AspNetCore.Authentication.Negotiate" Version="10.0.13" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.12" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Abstractions" Version="10.0.12" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.12">
+    <PackageReference Include="Microsoft.AspNetCore.Authentication.Negotiate" Version="10.0.16" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore" Version="10.0.16" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Abstractions" Version="10.0.16" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Design" Version="10.0.16">
       <PrivateAssets>all</PrivateAssets>
       <IncludeAssets>runtime; build; native; contentfiles; analyzers; buildtransitive</IncludeAssets>
     </PackageReference>
-    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.12" />
-    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.12" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.Relational" Version="10.0.16" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.SqlServer" Version="10.0.16" />
     <PackageReference Include="MiniExcel" Version="1.46.0" />
+    <!-- DFM 報告版型：填入 .xlsx 範本並保留合併儲存格、欄寬、列印設定等版面（第三方套件須由 Host 提供，不可放入 plugins） -->
+    <PackageReference Include="ClosedXML" Version="0.105.0" />
     <PackageReference Include="Newtonsoft.Json" Version="13.0.4" />
-    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="9.0.21" />
+    <PackageReference Include="System.Security.Cryptography.Pkcs" Version="10.0.16" />
+    <!-- 明確升級傳遞相依，避開 Microsoft.Bcl.Cryptography 10.0.2 的已知弱點 (GHSA-jhxf-6qff-p2jg) -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
     <PackageReference Include="Polly" Version="8.8.0" />
+    <!-- 共用 AI 抽象層（IChatClient 管線、結構化輸出）；OpenAI 相容端點串接本機 LM Studio／Ollama（第三方套件須由 Host 提供，不可放入 plugins） -->
+    <PackageReference Include="Microsoft.Extensions.AI" Version="11.1.0" />
+    <PackageReference Include="Microsoft.Extensions.AI.OpenAI" Version="11.1.0" />
+    <!-- 需求文件文字萃取（RFP PDF）；DOCX 沿用 ClosedXML 已帶入的 DocumentFormat.OpenXml -->
+    <PackageReference Include="PdfPig" Version="0.1.16" />
     <PackageReference Include="QuestPDF" Version="2022.12.15" />
     <PackageReference Include="Serilog" Version="4.4.0" />
     <PackageReference Include="Serilog.AspNetCore" Version="10.0.0" />

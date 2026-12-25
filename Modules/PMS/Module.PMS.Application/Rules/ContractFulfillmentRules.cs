@@ -360,6 +360,21 @@ public static class ContractFulfillmentRules
         return null;
     }
 
+    /// <summary>協力事項負責人與甲方窗口（皆選填）的驗證。</summary>
+    public static string? ValidateCoopContacts(string? ownerName, string? clientName, string? clientEmail)
+    {
+        if (ownerName is { Length: > 100 }) return "乙方負責人不得超過 100 字。";
+        if (clientName is { Length: > 100 }) return "甲方窗口姓名不得超過 100 字。";
+        if (string.IsNullOrWhiteSpace(clientEmail)) return null;
+
+        var email = clientEmail.Trim();
+        if (email.Length > 200 || email.Contains(' ') || email.Count(ch => ch == '@') != 1 || email.StartsWith('@') || email.EndsWith('@') || !email.Split('@')[1].Contains('.'))
+            return "甲方窗口 Email 格式不正確。";
+        return null;
+    }
+
+    public static string? NullIfBlank(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
+
     /// <summary>通知書主旨與內文（可編輯）的驗證：主旨必填、不得換行；內文必填。</summary>
     public static string? ValidateNoticeText(string? subject, string? body)
     {

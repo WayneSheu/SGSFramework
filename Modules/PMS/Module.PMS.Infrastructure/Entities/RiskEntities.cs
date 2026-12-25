@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using SGSFramework.Core.Abstractions.Entities.AuditLogs;
+using SGSFramework.Core.Abstractions.Statuses;
 
 namespace SGS.Modules.PMS.Infrastructure.Entities;
 
@@ -15,15 +16,22 @@ public enum RiskLevel
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("pms.risk", "風險狀態")]
 public enum RiskStatus
 {
     /// <summary>已識別，尚未開始因應。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "已識別", Description = "已識別，尚未開始因應。")]
+    [StatusTone(StatusTones.Warning)]
     Open = 0,
 
     /// <summary>因應中。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "因應中", Description = "因應中。")]
+    [StatusTone(StatusTones.Info)]
     Mitigating = 1,
 
     /// <summary>已解除或已接受。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "已結案", Description = "已解除或已接受。")]
+    [StatusTone(StatusTones.Neutral)]
     Closed = 2
 }
 

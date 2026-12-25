@@ -15,6 +15,12 @@ public static class FileAccessActions
     public const string Purge = "Purge";
     public const string Encrypt = "Encrypt";
 
+    /// <summary>檔案目錄維護（建立 / 改名 / 刪除 / 搬移檔案）</summary>
+    public const string Folder = "Folder";
+
+    /// <summary>儲存體一致性維護（掃描 / 清除孤兒物件）</summary>
+    public const string StorageMaintenance = "StorageMaintenance";
+
     /// <summary>上傳 / 存取被拒絕（格式不符、超過上限、僅供檢視、權限不足等）</summary>
     public const string Denied = "Denied";
 

@@ -45,6 +45,12 @@ namespace SGSFramework.Core.DTOs
                         Path = lab.Path,
                         HierarchyLevel = lab.HierarchyLevel,
                         IsPrimary = lab.IsPrimary,
+                        AssignmentType = lab.AssignmentType,
+                        EffectiveDate = lab.EffectiveDate,
+                        ExpiryDate = lab.ExpiryDate,
+                        IsAuditAssignment = lab.IsAuditAssignment,
+                        AccessFrom = lab.AccessFrom,
+                        AccessUntil = lab.AccessUntil,
                         // 將子階層 Parent 屬性設為 null，觸發 JsonIgnoreCondition.WhenWritingNull 隱藏欄位
                         ParentLabId = null,
                         ParentTenantLabId = null,

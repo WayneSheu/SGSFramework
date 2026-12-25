@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <IsPackable>false</IsPackable>
+    <IsTestProject>true</IsTestProject>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" Version="17.12.0" />
+    <PackageReference Include="xunit" Version="2.9.2" />
+    <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
+    <!-- 7.x 為 Apache-2.0 授權；8.x 起改為商業授權 -->
+    <PackageReference Include="FluentAssertions" Version="7.0.0" />
+    <!-- Application 以 PrivateAssets="All" 引用 MediatR，測試專案需自行引用才能載入指令型別 -->
+    <PackageReference Include="MediatR" Version="12.0.1" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\Module.MODCODE.Application\SGS.Modules.MODCODE.Application.csproj" />
+  </ItemGroup>
+
+</Project>

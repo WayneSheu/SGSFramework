@@ -48,7 +48,7 @@ internal sealed class JobRunRecorderFilter(
                 Attempt = context.GetJobParameter<int>("RetryCount") + 1,
                 Trigger = triggeredBy is null ? ScheduledJobTriggers.Schedule : ScheduledJobTriggers.Manual,
                 TriggeredBy = triggeredBy,
-                Status = ScheduledJobRunStatuses.Running,
+                Status = ScheduledJobRunStatus.Running,
                 StartedAt = timeProvider.GetUtcNow(),
                 ServerName = context.ServerId
             };
@@ -76,13 +76,13 @@ internal sealed class JobRunRecorderFilter(
 
         var (status, message) = context.NewState switch
         {
-            SucceededState succeeded => (ScheduledJobRunStatuses.Succeeded, ReadResult(succeeded.Result)),
-            FailedState failed => (ScheduledJobRunStatuses.Failed, failed.Exception?.Message ?? failed.Reason),
-            ScheduledState scheduled => (ScheduledJobRunStatuses.Retrying, scheduled.Reason),
-            DeletedState deleted => (ScheduledJobRunStatuses.Failed, deleted.Reason ?? "作業已被取消或刪除。"),
-            _ => (null, null)
+            SucceededState succeeded => ((ScheduledJobRunStatus?)ScheduledJobRunStatus.Succeeded, ReadResult(succeeded.Result)),
+            FailedState failed => (ScheduledJobRunStatus.Failed, failed.Exception?.Message ?? failed.Reason),
+            ScheduledState scheduled => (ScheduledJobRunStatus.Retrying, scheduled.Reason),
+            DeletedState deleted => (ScheduledJobRunStatus.Failed, deleted.Reason ?? "作業已被取消或刪除。"),
+            _ => ((ScheduledJobRunStatus?)null, (string?)null)
         };
-        if (status is null) return;
+        if (status is not { } runStatus) return;
 
         var hangfireJobId = context.BackgroundJob.Id;
         try
@@ -92,7 +92,7 @@ internal sealed class JobRunRecorderFilter(
             var now = timeProvider.GetUtcNow();
 
             var run = db.Set<ScheduledJobRun>()
-                .Where(r => r.HangfireJobId == hangfireJobId && r.Status == ScheduledJobRunStatuses.Running)
+                .Where(r => r.HangfireJobId == hangfireJobId && r.Status == ScheduledJobRunStatus.Running)
                 .OrderByDescending(r => r.Attempt)
                 .FirstOrDefault();
 
@@ -114,7 +114,7 @@ internal sealed class JobRunRecorderFilter(
                 db.Set<ScheduledJobRun>().Add(run);
             }
 
-            run.Status = status;
+            run.Status = runStatus;
             run.FinishedAt = now;
             run.DurationMs = (long)(now - run.StartedAt).TotalMilliseconds;
             run.Message = Truncate(message, 2000);
@@ -142,15 +142,15 @@ internal sealed class JobRunRecorderFilter(
 
         switch (run.Status)
         {
-            case ScheduledJobRunStatuses.Failed:
+            case ScheduledJobRunStatus.Failed:
                 logger.LogError("[Scheduler] 排程作業「{JobName}」({JobId}) 執行失敗（第 {Attempt} 次，{Trigger}）：{Reason}",
                     descriptor.DisplayName, run.JobId, run.Attempt, TriggerText(run), run.Message);
                 break;
-            case ScheduledJobRunStatuses.Retrying:
+            case ScheduledJobRunStatus.Retrying:
                 logger.LogWarning("[Scheduler] 排程作業「{JobName}」({JobId}) 第 {Attempt} 次執行失敗，已排定重試：{Reason}",
                     descriptor.DisplayName, run.JobId, run.Attempt, run.Message);
                 break;
-            case ScheduledJobRunStatuses.Succeeded:
+            case ScheduledJobRunStatus.Succeeded:
                 logger.LogInformation("[Scheduler] 排程作業「{JobName}」({JobId}) 執行成功，耗時 {DurationMs} 毫秒（{Trigger}）。",
                     descriptor.DisplayName, run.JobId, run.DurationMs, TriggerText(run));
                 break;

@@ -7,6 +7,7 @@ using SGS.Modules.PMS.Infrastructure.Dbcontexts;
 using SGS.Modules.PMS.Infrastructure.Entities;
 using SGSFramework.Core.Abstractions.Notifications;
 using SGSFramework.Core.FileManagement;
+using SGSFramework.Core.Paginations;
 
 namespace SGS.Modules.PMS.Application.Services;
 
@@ -60,7 +61,8 @@ public sealed class ContractFulfillmentService(
             return new CoopItemDto(
                 i.Id, i.Title, i.Kind, i.Description, i.DueDate, i.CompletedDate, i.Status,
                 ContractFulfillmentRules.State(i, i.Notices.Count > 0, today, calendar, noticeDays), delay, ContractFulfillmentRules.NoticeDeadline(i.DueDate, calendar, noticeDays),
-                i.Notices.Count, latestExt, ContractFulfillmentRules.NeedsNotice(i, delay, latestExt), Convert.ToBase64String(i.RowVersion), noticeDays, i.NoticeWorkdays);
+                i.Notices.Count, latestExt, ContractFulfillmentRules.NeedsNotice(i, delay, latestExt), Convert.ToBase64String(i.RowVersion), noticeDays, i.NoticeWorkdays,
+                i.OwnerName, i.ClientContactName, i.ClientContactEmail);
         }).ToList();
 
         var coopTitles = coopItems.ToDictionary(i => i.Id, i => i.Title);
@@ -137,7 +139,8 @@ public sealed class ContractFulfillmentService(
         if (ctx.Error is { } error) return error;
         var c = ctx.Value!.Contract;
 
-        var invalid = ContractFulfillmentRules.ValidateCoopItem(request.Title, request.Description, request.DueDate, request.NoticeWorkdays);
+        var invalid = ContractFulfillmentRules.ValidateCoopItem(request.Title, request.Description, request.DueDate, request.NoticeWorkdays)
+                      ?? ContractFulfillmentRules.ValidateCoopContacts(request.OwnerName, request.ClientContactName, request.ClientContactEmail);
         if (invalid is not null) return PmsError.Validation(invalid);
         if (!Enum.IsDefined(request.Kind)) return PmsError.Validation("協力事項類型不正確。");
         if (await db.ContractCoopItems.CountAsync(i => i.ContractId == contractId && !i.IsDeleted, ct).ConfigureAwait(false) >= ContractFulfillmentRules.MaxCoopItems)
@@ -148,7 +151,9 @@ public sealed class ContractFulfillmentService(
         {
             Id = Guid.NewGuid(), ContractId = contractId, Title = request.Title.Trim(), Kind = request.Kind,
             Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim(), DueDate = request.DueDate,
-            NoticeWorkdays = request.NoticeWorkdays, CreatedBy = actor, CreatedAtUtc = now
+            NoticeWorkdays = request.NoticeWorkdays, CreatedBy = actor, CreatedAtUtc = now,
+            OwnerName = ContractFulfillmentRules.NullIfBlank(request.OwnerName), ClientContactName = ContractFulfillmentRules.NullIfBlank(request.ClientContactName),
+            ClientContactEmail = ContractFulfillmentRules.NullIfBlank(request.ClientContactEmail)
         };
         db.ContractCoopItems.Add(item);
         AddEvent(c, ContractEventType.CoopItemAdded, $"新增甲方協力事項「{item.Title}」（甲方應完成日 {item.DueDate:yyyy-MM-dd}）", userId, actor, now);
@@ -161,8 +166,10 @@ public sealed class ContractFulfillmentService(
 
         var ctx = await LoadManageAsync(userId, contractId, requirePerformance: true, ct).ConfigureAwait(false);
         if (ctx.Error is { } error) return error;
+        var c = ctx.Value!.Contract;
 
-        var invalid = ContractFulfillmentRules.ValidateCoopItem(request.Title, request.Description, request.DueDate, request.NoticeWorkdays);
+        var invalid = ContractFulfillmentRules.ValidateCoopItem(request.Title, request.Description, request.DueDate, request.NoticeWorkdays)
+                      ?? ContractFulfillmentRules.ValidateCoopContacts(request.OwnerName, request.ClientContactName, request.ClientContactEmail);
         if (invalid is not null) return PmsError.Validation(invalid);
         if (!Enum.IsDefined(request.Kind)) return PmsError.Validation("協力事項類型不正確。");
 
@@ -179,8 +186,12 @@ public sealed class ContractFulfillmentService(
         item.Description = string.IsNullOrWhiteSpace(request.Description) ? null : request.Description.Trim();
         item.DueDate = request.DueDate;
         item.NoticeWorkdays = request.NoticeWorkdays;
+        item.OwnerName = ContractFulfillmentRules.NullIfBlank(request.OwnerName);
+        item.ClientContactName = ContractFulfillmentRules.NullIfBlank(request.ClientContactName);
+        item.ClientContactEmail = ContractFulfillmentRules.NullIfBlank(request.ClientContactEmail);
         item.UpdatedBy = actor;
         item.UpdatedAtUtc = now;
+        AddEvent(c, ContractEventType.CoopItemAdded, $"修改甲方協力事項「{item.Title}」（應完成日 {item.DueDate:yyyy-MM-dd}）", userId, actor, now);
         return await SaveAsync(userId, contractId, ct).ConfigureAwait(false);
     }
 
@@ -238,10 +249,128 @@ public sealed class ContractFulfillmentService(
         if (item is null) return PmsError.NotFound("協力事項不存在。");
         if (item.Notices.Count > 0) return PmsError.Conflict("PMS.CONTENT_LOCKED", "已寄出遲延通知書的協力事項不可刪除（保留書面證據）。");
 
+        var now = clock.GetUtcNow();
         item.IsDeleted = true;
         item.UpdatedBy = actor;
-        item.UpdatedAtUtc = clock.GetUtcNow();
+        item.UpdatedAtUtc = now;
+        AddEvent(ctx.Value!.Contract, ContractEventType.CoopItemAdded, $"刪除甲方協力事項「{item.Title}」", userId, actor, now);
         return await SaveAsync(userId, contractId, ct).ConfigureAwait(false);
+    }
+
+    // ---------- 跨合約協力事項 ----------
+
+    private const int MaxCoopSearchPageSize = 200;
+    private const int MaxCoopBatch = 50;
+
+    /// <summary>
+    /// 跨合約查詢甲方協力事項：只列我是成員的合約（非成員不外洩）；燈號依台灣今日與工作日曆即時計算，
+    /// 因此燈號篩選與排序在記憶體進行（逾期優先、再依應完成日）。
+    /// </summary>
+    public async Task<PagedResult<CoopItemRowDto>> SearchCoopItemsAsync(Guid userId, CoopSearchRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var pageIndex = Math.Max(1, request.PageIndex);
+        var pageSize = Math.Clamp(request.PageSize, 1, MaxCoopSearchPageSize);
+        var ordered = await QueryCoopRowsAsync(userId, request, ct).ConfigureAwait(false);
+        return new PagedResult<CoopItemRowDto>(ordered.Skip((pageIndex - 1) * pageSize).Take(pageSize).ToList(), ordered.Count, pageIndex, pageSize);
+    }
+
+    /// <summary>依目前篩選條件匯出 Excel（不分頁，最多 5000 筆）。</summary>
+    public async Task<PmsResult<GanttExportFile>> ExportCoopItemsAsync(Guid userId, string actor, CoopSearchRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var rows = await QueryCoopRowsAsync(userId, request, ct).ConfigureAwait(false);
+        var now = clock.GetUtcNow();
+        var bytes = await CoopItemsExcelExporter.BuildAsync(rows.Take(5000).ToList(), now, actor, ct).ConfigureAwait(false);
+        return PmsResult<GanttExportFile>.Success(new GanttExportFile(
+            bytes, $"{now.ToOffset(SlaCalculator.Offset):yyyy-MM-dd}_甲方協力事項.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"));
+    }
+
+    private async Task<List<CoopItemRowDto>> QueryCoopRowsAsync(Guid userId, CoopSearchRequest request, CancellationToken ct)
+    {
+        var filter = request.Filter ?? new CoopSearchFilter();
+
+        var query = db.ContractCoopItems.AsNoTracking().Include(i => i.Notices)
+            .Where(i => !i.IsDeleted && i.Contract!.Members.Any(m => m.UserId == userId));
+        if (filter.ContractId is { } contractId) query = query.Where(i => i.ContractId == contractId);
+        if (filter.Status is { Count: > 0 } statuses) query = query.Where(i => statuses.Contains(i.Status));
+        if (filter.Kind is { Count: > 0 } kinds) query = query.Where(i => kinds.Contains(i.Kind));
+        if (filter.DueFrom is { } from) query = query.Where(i => i.DueDate >= from);
+        if (filter.DueTo is { } to) query = query.Where(i => i.DueDate <= to);
+        if (!string.IsNullOrWhiteSpace(request.SearchTerm))
+        {
+            var term = request.SearchTerm.Trim();
+            query = query.Where(i => i.Title.Contains(term) || (i.OwnerName != null && i.OwnerName.Contains(term)) ||
+                                     (i.ClientContactName != null && i.ClientContactName.Contains(term)) ||
+                                     i.Contract!.ContractNo.Contains(term) || i.Contract.Title.Contains(term) || i.Contract.CustomerName.Contains(term));
+        }
+
+        var items = await query.ToListAsync(ct).ConfigureAwait(false);
+        if (items.Count == 0) return [];
+
+        var contractIds = items.Select(i => i.ContractId).Distinct().ToList();
+        var contracts = await db.Contracts.AsNoTracking().Where(c => contractIds.Contains(c.Id))
+            .Select(c => new { c.Id, c.ContractNo, c.Title, c.CustomerName, c.CoopNoticeWorkdays, Members = c.Members.Select(m => new { m.UserId, m.Role }).ToList() })
+            .ToListAsync(ct).ConfigureAwait(false);
+        var byId = contracts.ToDictionary(c => c.Id);
+
+        var today = Today();
+        var calendar = await CalendarAsync(today, ct).ConfigureAwait(false);
+
+        var rows = new List<CoopItemRowDto>(items.Count);
+        foreach (var i in items)
+        {
+            var c = byId[i.ContractId];
+            var canManage = ContractRules.CanManage(userId, c.Members.Select(m => (m.UserId, m.Role)).ToList());
+            if (filter.ManageableOnly && !canManage) continue;
+
+            var days = ContractFulfillmentRules.EffectiveNoticeWorkdays(i.NoticeWorkdays, c.CoopNoticeWorkdays);
+            var state = ContractFulfillmentRules.State(i, i.Notices.Count > 0, today, calendar, days);
+            if (filter.State is { Count: > 0 } states && !states.Contains(state)) continue;
+
+            var latestExt = i.Notices.Count == 0 ? 0 : i.Notices.Max(n => n.ExtensionWorkdays);
+            var delay = ContractFulfillmentRules.DelayWorkdays(i.DueDate, i.CompletedDate, today, calendar);
+            rows.Add(new CoopItemRowDto(
+                i.Id, i.ContractId, c.ContractNo, c.Title, c.CustomerName, i.Title, i.Kind, i.Description, i.DueDate, i.CompletedDate, i.Status, state, delay,
+                ContractFulfillmentRules.NoticeDeadline(i.DueDate, calendar, days), i.Notices.Count, ContractFulfillmentRules.NeedsNotice(i, delay, latestExt),
+                i.OwnerName, i.ClientContactName, i.ClientContactEmail, canManage, Convert.ToBase64String(i.RowVersion)));
+        }
+
+        // 待處理且逾期者在前（通知期限已過 > 通知期限內 > 已通知），其後依應完成日；已結束者排最後
+        var ordered = rows
+            .OrderBy(r => r.Status != CoopStatus.Pending ? 9 : r.State switch
+            {
+                CoopState.LateNoticeOverdue => 0,
+                CoopState.LateNoticeDue => 1,
+                CoopState.LateNotified => 2,
+                _ => 3
+            })
+            .ThenBy(r => r.DueDate).ThenBy(r => r.ContractNo, StringComparer.Ordinal).ThenBy(r => r.Id)
+            .ToList();
+
+        return ordered;
+    }
+
+    /// <summary>批次標記完成：逐筆沿用單筆規則（權限、狀態、並行版本），單筆失敗不影響其他筆。</summary>
+    public async Task<CoopBatchResult> BatchCompleteCoopItemsAsync(Guid userId, string actor, CoopBatchCompleteRequest request, CancellationToken ct)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        var batch = (request.Items ?? []).Take(MaxCoopBatch).ToList();
+        var failures = new List<CoopBatchFailure>();
+        var ok = 0;
+        foreach (var entry in batch)
+        {
+            var title = await db.ContractCoopItems.AsNoTracking().Where(i => i.Id == entry.ItemId && i.ContractId == entry.ContractId)
+                .Select(i => i.Title).FirstOrDefaultAsync(ct).ConfigureAwait(false) ?? "（不存在）";
+            var result = await CompleteCoopItemAsync(userId, actor, entry.ContractId, entry.ItemId, new CompleteCoopRequest(request.CompletedDate, entry.RowVersion), ct).ConfigureAwait(false);
+            if (result.IsSuccess) ok++;
+            else failures.Add(new CoopBatchFailure(entry.ItemId, title, result.Error!.Detail ?? result.Error.Title));
+        }
+
+        return new CoopBatchResult(ok, failures);
     }
 
     // ---------- 遲延通知書 ----------

@@ -89,7 +89,7 @@ public class LogManagerController : ControllerBase
     /// 分頁條件查詢系統日誌 (core.SystemLogs)
     /// </summary>
     [HttpPost("system-logs/search")]
-    [Function("QuerySystemLogs", "查詢系統日誌", Icon = "fa-solid fa-database", Order = 3,Description = "檢索儲存於 core.SystemLogs 表之系統營運日誌", IsMenu = true, Path = "/sgsframework.system/logmanager")]
+    [Function("QuerySystemLogs", "系統日誌管理", Icon = "fa-solid fa-database", Order = 3,Description = "檢索儲存於 core.SystemLogs 表之系統營運日誌", IsMenu = true, Path = "/sgsframework.system/logmanager")]
     [RequiresPermission("LOG.LOGMANAGER.READ")]
     [ProducesResponseType(typeof(PagedResult<SystemLogDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]

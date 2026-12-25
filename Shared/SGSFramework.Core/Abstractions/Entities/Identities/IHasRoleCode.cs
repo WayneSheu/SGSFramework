@@ -8,6 +8,6 @@ namespace SGSFramework.Core.Abstractions.Entities.Identities
     {
         //string Code { get; set; }
 
-        string Description { get; set; }
+        string? Description { get; set; }
     }
 }

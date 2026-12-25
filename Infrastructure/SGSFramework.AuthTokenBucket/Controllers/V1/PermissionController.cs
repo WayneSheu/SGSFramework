@@ -1,4 +1,6 @@
-﻿// ==========================================
+using SGSFramework.Core.Abstractions.Identities;
+using SGSFramework.AuthTokenBucket.Filters;
+// ==========================================
 // 檔案路徑: Presentation/SGSFramework.AuthTokenBucket/Controllers/v1/PermissionController.cs
 // 架構層級: Presentation Layer (Controller Implementation)
 // ==========================================
@@ -143,22 +145,34 @@ public sealed class PermissionController : ApiControllerBase
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
     [RequiresPermission("SYSTEM.PERMISSION.READ")]
     [EndpointSummary("系統權限清單")]
-    [EndpointDescription("取得完整系統與動態模組權限清單 (階層式：Module -> Function -> Actions)")]
-    public async Task<IActionResult> GetPermissionTree(CancellationToken cancellationToken = default)
+    [EndpointDescription("取得完整系統與動態模組權限清單 (階層式：Section(領域類) -> Module(選單群組) -> Function(選單頁面，附子群組 GroupTitle) -> Actions；排序與標題與側邊選單一致)")]
+    public async Task<IActionResult> GetPermissionTree([FromQuery] string? view = null, CancellationToken cancellationToken = default)
     {
         var stopwatch = Stopwatch.StartNew();
 
         try
         {
-            var tree = await _memoryCache.GetOrCreateAsync(PermissionTreeCacheKey, async entry =>
+            // 兩種分組檢視共用同一個快取項目：控制器 / 選單異動時只需清除一個 Key
+            var treeSet = await _memoryCache.GetOrCreateAsync(PermissionTreeCacheKey, async entry =>
             {
                 entry.AbsoluteExpirationRelativeToNow = TimeSpan.FromMinutes(10);
                 entry.Priority = CacheItemPriority.High;
 
                 _logger.LogInformation("[PermissionController] 重新載入系統權限樹狀結構至記憶體快取。");
-                var data = await _permissionService.GetPermissionTreeAsync(cancellationToken).ConfigureAwait(false);
-                return data ?? new List<PermissionModuleDto>();
+                return await _permissionService.GetPermissionTreeSetAsync(cancellationToken).ConfigureAwait(false);
             }).ConfigureAwait(false);
+
+            // view=menu：依選單群組分組（與側邊選單同結構）；預設依程式模組分組
+            var isMenuView = string.Equals(view, "menu", StringComparison.OrdinalIgnoreCase);
+            var tree = isMenuView ? treeSet?.Menu : treeSet?.Legacy;
+
+            // 兩種檢視都隱藏「從未安裝或已卸載」模組殘留的歷史權限資料列。資料列與既有授權皆不刪除：
+            // 位元位置需保持穩定，且模組重新部署後原授權可延續（各指派畫面儲存時會保留未顯示的既有授權）。
+            if (tree is not null)
+            {
+                var installed = await _moduleStatusReader.GetInstalledModuleNamesAsync(cancellationToken).ConfigureAwait(false);
+                tree = PermissionTreeFilter.KeepInstalled(tree, installed);
+            }
 
             // 模組 / 功能停用狀態於讀取時套用 (快取內容不含此狀態)，停用 / 啟用後立即反映；以複製避免改動共用快取物件
             var inactiveModules = await _moduleStatusReader.GetInactiveModuleNamesAsync(cancellationToken).ConfigureAwait(false);
@@ -166,20 +180,30 @@ public sealed class PermissionController : ApiControllerBase
             var response = (tree ?? new List<PermissionModuleDto>())
                 .Select(m =>
                 {
-                    var moduleActive = !inactiveModules.Contains(m.ModuleName);
+                    // 選單檢視的節點可含多個模組的功能：停用狀態逐功能以其實際模組判斷；節點僅在全部功能的模組都停用時視為停用
+                    bool FunctionActive(PermissionFunctionDto f) =>
+                        !inactiveModules.Contains(string.IsNullOrEmpty(f.ModuleName) ? m.ModuleName : f.ModuleName);
+                    var moduleActive = m.Functions.Count == 0
+                        ? !inactiveModules.Contains(m.ModuleName)
+                        : m.Functions.Any(FunctionActive);
                     return new PermissionModuleDto
                     {
                         ModuleName = m.ModuleName,
                         ModuleTitle = m.ModuleTitle,
+                        SectionTitle = m.SectionTitle,
+                        MenuItemCount = m.MenuItemCount,
                         Description = m.Description,
                         IsModuleActive = moduleActive,
                         Functions = m.Functions.Select(f => new PermissionFunctionDto
                         {
+                            ModuleName = f.ModuleName,
                             FunctionName = f.FunctionName,
                             FunctionTitle = f.FunctionTitle,
+                            GroupTitle = f.GroupTitle,
+                            GroupItemCount = f.GroupItemCount,
                             Description = f.Description,
-                            ReadPermission = f.ReadPermission is null ? null : WithStatus(f.ReadPermission, moduleActive, disabledKeys),
-                            ActionPermissions = f.ActionPermissions.Select(a => WithStatus(a, moduleActive, disabledKeys)).ToList()
+                            ReadPermission = f.ReadPermission is null ? null : WithStatus(f.ReadPermission, FunctionActive(f), disabledKeys),
+                            ActionPermissions = f.ActionPermissions.Select(a => WithStatus(a, FunctionActive(f), disabledKeys)).ToList()
                         }).ToList()
                     };
                 })
@@ -431,6 +455,7 @@ public sealed class PermissionController : ApiControllerBase
     /// 取得指定使用者的所有權限總覽 (包含從 User_Global_Permissions Bitmask 解碼之直接權限)
     /// </summary>
     [HttpGet("user/{userId:guid}/audit-permissions")]
+    [RequiresMemberScope]
     [Function("GetUserAllPermissions", "檢視使用者權限", Icon = "fa-solid fa-user-shield", Order = 4, Description = "取得指定使用者的直接權限與透過角色繼承的有效權限總覽，供資安稽核使用。", IsMenu = false)]
     [RequiresPermission("SYSTEM.PERMISSION.READ")]
     [EndpointSummary("檢視使用者權限")]
@@ -560,6 +585,9 @@ public sealed class PermissionController : ApiControllerBase
     /// 指派/更新指定使用者的直接 API 權限清單
     /// </summary>
     [HttpPut("user/{userId:guid}/permissions")]
+    [RequiresMemberScope]
+    [DenyRuleWrite("DirectPermissions")]
+    [EnforceGrantCeiling(GrantKind.DirectPermissions)]
     [Function("AssignUserPermissions", "指派使用者權限", Icon = "fa-solid fa-key", Order = 6, Description = "更新指定使用者的直接 API 權限", IsMenu = false)]
     [RequiresPermission("SYSTEM.PERMISSION.ASSIGN_USER", "使用者直接權限")]
     [EndpointSummary("指派使用者權限")]
@@ -618,6 +646,7 @@ public sealed class PermissionController : ApiControllerBase
     /// 取得指定使用者在特定實驗室中的專屬模組權限記錄
     /// </summary>
     [HttpGet("user/{userId:guid}/labs/{labId:int}")]
+    [RequiresMemberScope]
     [Function("GetUserLabPermissions", "取得使用者實驗室權限", Icon = "fa-solid fa-flask-vial", Order = 7, Description = "取得指定使用者在特定實驗室中的專屬 Bitmask 權限記錄", IsMenu = false)]
     [RequiresPermission("SYSTEM.PERMISSION.READ")]
     [ProducesResponseType(typeof(List<UserLabPermissionDto>), StatusCodes.Status200OK)]
@@ -669,6 +698,9 @@ public sealed class PermissionController : ApiControllerBase
     /// 指派或更新指定使用者在特定實驗室（主區域/兼任）的專屬模組權限
     /// </summary>
     [HttpPut("user/{userId:guid}/lab-permissions")]
+    [RequiresMemberScope]
+    [DenyRuleWrite("DirectPermissions")]
+    [EnforceGrantCeiling(GrantKind.LabPermission)]
     [Function("UserAssignLablorityPermission", "指派使用者實驗室權限", Icon = "fa-solid fa-flask-vial", Order = 8, Description = "更新指定使用者在特定實驗室中的模組專屬 Bitmask 權限", IsMenu = false)]
     [RequiresPermission("SYSTEM.PERMISSION.ASSIGN_USER", "實驗室專屬權限")]
     [EndpointSummary("指派使用者實驗室權限")]
@@ -772,7 +804,7 @@ public sealed class PermissionController : ApiControllerBase
     /// 取得具備指定權限代碼 (PermissionKey) 的使用者清單
     /// </summary>
     [HttpGet("users/by-permission")]
-    [Function("GetUsersByPermissionKey", "取得具備特定權限的使用者清單", Icon = "fa-solid fa-users", Order = 7, Description = "取得擁有指定 PermissionKey 的所有使用者清單", IsMenu = false)]
+    [Function("GetUsersByPermissionKey", "特定權限使用者清單", Icon = "fa-solid fa-users", Order = 7, Description = "取得擁有指定 PermissionKey 的所有使用者清單", IsMenu = true, Path = "/sgsframework.system/permissionusers")]
     [RequiresPermission("SYSTEM.PERMISSION.Audit", "特定權限的使用者清單")]
     [EndpointSummary("取得具備特定權限的使用者清單")]
     [EndpointDescription("透過 PermissionKey (例如: SYSTEM.AUTH.LOGINDFMS) 查詢擁有該權限的所有使用者資訊。")]

@@ -47,6 +47,7 @@ Hangfire 週期作業 → IScheduledJobDispatcher (Core) → IRecurringJob (本�
 | `access-review-campaign` | 建立本期權限覆核活動（同期間冪等） | `0 8 1 1,4,7,10 *` | `POST api/v1/access-reviews/campaigns/scheduled` | `accessreview.campaign.schedule` |
 | `log-cleanup` | 依 `Scheduler:LogCleanup` 保留天數分批清除過期紀錄 | `30 3 * * *` | `POST api/v1/database-maintenance/log-cleanup` | `logs.cleanup` |
 | `file-purge` | 已刪除檔案清除（`FileManagement:Enabled` 時註冊） | `0 4 * * *` | `POST api/v1/files/purge`（SGS.Modules.FMS） | `files.purge` |
+| `ntf-cleanup` | 過期通知清理（`Notification:Enabled` 時註冊） | `40 3 * * *` | `POST api/v1/notifications/admin/cleanup`（SGS.Modules.NTF） | `ntf.cleanup` |
 
 | `database-backup-full-{模組}` / `database-backup-differential-{模組}` | 外掛模組自有資料庫的完整 / 差異備份（見下節） | `30 2 * * *` / `30 13 * * *`（差異預設停用） | `POST api/v1/database-maintenance/backups`（`target: "{模組}"`） | `database.backup` |
 

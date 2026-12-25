@@ -18,7 +18,7 @@ namespace PhysLIMS.API.Migrations
 #pragma warning disable 612, 618
             modelBuilder
                 .HasDefaultSchema("core")
-                .HasAnnotation("ProductVersion", "10.0.12")
+                .HasAnnotation("ProductVersion", "10.0.16")
                 .HasAnnotation("Relational:MaxIdentifierLength", 128);
 
             SqlServerModelBuilderExtensions.UseIdentityColumns(modelBuilder);
@@ -385,11 +385,29 @@ namespace PhysLIMS.API.Migrations
                         .HasDefaultValue(false)
                         .HasComment("是否為選單 (由 [Function] Attribute 之 IsMenu 標記)。");
 
+                    b.Property<string>("ModuleDomain")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasComment("取自AssemblyInfo Module Attribute 的Domain；選單最上層標題。");
+
+                    b.Property<int>("ModuleDomainOrder")
+                        .HasColumnType("int")
+                        .HasComment("取自AssemblyInfo Module Attribute 的DomainOrder。");
+
+                    b.Property<string>("ModuleIcon")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasComment("取自AssemblyInfo Module Attribute 的Icon；選單模組(Section)圖示。");
+
                     b.Property<string>("ModuleName")
                         .IsRequired()
                         .HasMaxLength(50)
                         .HasColumnType("nvarchar(50)")
                         .HasComment("取自AssemblyInfo Attribute 的ModuleName 屬性。");
+
+                    b.Property<int>("ModuleOrder")
+                        .HasColumnType("int")
+                        .HasComment("取自AssemblyInfo Module Attribute 的Order；選單模組(Section)排序。");
 
                     b.Property<string>("ModuleTitle")
                         .IsRequired()
@@ -468,6 +486,12 @@ namespace PhysLIMS.API.Migrations
                         .HasMaxLength(100)
                         .HasColumnType("nvarchar(100)")
                         .HasComment("自訂圖示 (Font Awesome class)；僅 Controller 層級使用");
+
+                    b.Property<bool>("IsMenu")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false)
+                        .HasComment("Controller 層級：是否作為選單群組節點；預設 false，true 時寫入 MenuItems");
 
                     b.Property<int>("Level")
                         .HasColumnType("int")
@@ -598,6 +622,11 @@ namespace PhysLIMS.API.Migrations
                         .HasColumnType("uniqueidentifier")
                         .HasComment("識別主鍵");
 
+                    b.Property<string>("BlazorRoute")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .HasComment("Blazor 前端路由路徑 (選填，未設定時沿用 Route)");
+
                     b.Property<string>("Component")
                         .HasMaxLength(200)
                         .HasColumnType("nvarchar(200)")
@@ -606,6 +635,11 @@ namespace PhysLIMS.API.Migrations
                     b.Property<Guid?>("ControllerId")
                         .HasColumnType("uniqueidentifier")
                         .HasComment("控制器識別鍵");
+
+                    b.Property<string>("CustomizedFields")
+                        .HasMaxLength(300)
+                        .HasColumnType("nvarchar(300)")
+                        .HasComment("已手動自訂的欄位清單 (逗號分隔)");
 
                     b.Property<string>("DisplayName")
                         .IsRequired()
@@ -624,6 +658,12 @@ namespace PhysLIMS.API.Migrations
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit")
                         .HasComment("是否啟用");
+
+                    b.Property<bool>("IsCustomized")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("bit")
+                        .HasDefaultValue(false)
+                        .HasComment("是否手動自訂 (避免系統重啟同步時覆寫使用者調整)");
 
                     b.Property<bool>("IsVisible")
                         .HasColumnType("bit")
@@ -1202,6 +1242,20 @@ namespace PhysLIMS.API.Migrations
                         .HasColumnType("uniqueidentifier")
                         .HasComment("受稽核的區域實驗室（ORG Organization.TenantLabId）");
 
+                    b.Property<string>("UpdateNote")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)")
+                        .HasComment("最後一次修改的異動摘要（例：期間、稽核員、實驗室變更前後）");
+
+                    b.Property<DateTimeOffset?>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasComment("最後修改時間（未曾修改為 null）");
+
+                    b.Property<string>("UpdatedByName")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)")
+                        .HasComment("最後修改人員名稱");
+
                     b.Property<Guid>("UserId")
                         .HasColumnType("uniqueidentifier")
                         .HasComment("使用者識別鍵");
@@ -1215,6 +1269,52 @@ namespace PhysLIMS.API.Migrations
                     b.ToTable("LabAuditAssignments", "core", t =>
                         {
                             t.HasComment("實驗室稽核指派：指定使用者於起訖期間內對某區域實驗室執行稽核職責。有效期間內，使用者所持有的稽核角色（ApplicationRole.RequiresAuditAssignment）權限於該實驗室生效，且該實驗室會出現在使用者可切換的實驗室清單中；期間外或撤銷後自動失效。紀錄不刪除，保留完整稽核軌跡。");
+                        });
+                });
+
+            modelBuilder.Entity("SGSFramework.Core.Abstractions.Entities.Identities.LabAuditAssignmentHistory", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasComment("識別主鍵");
+
+                    b.Property<string>("Action")
+                        .IsRequired()
+                        .HasMaxLength(20)
+                        .HasColumnType("nvarchar(20)")
+                        .HasComment("事件類型：created / updated / revoked");
+
+                    b.Property<Guid?>("ActorId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasComment("操作人員識別鍵");
+
+                    b.Property<string>("ActorName")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)")
+                        .HasComment("操作人員名稱");
+
+                    b.Property<Guid>("AssignmentId")
+                        .HasColumnType("uniqueidentifier")
+                        .HasComment("稽核指派識別鍵（LabAuditAssignment.Id）");
+
+                    b.Property<DateTimeOffset>("OccurredAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasComment("發生時間");
+
+                    b.Property<string>("Summary")
+                        .IsRequired()
+                        .HasMaxLength(1500)
+                        .HasColumnType("nvarchar(1500)")
+                        .HasComment("異動摘要（建立：稽核員 / 實驗室 / 期間 / 原因；修改：變更前後；撤銷：撤銷原因）");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("AssignmentId", "OccurredAt");
+
+                    b.ToTable("LabAuditAssignmentHistories", "core", t =>
+                        {
+                            t.HasComment("實驗室稽核指派異動歷程：每次建立、修改、撤銷各留一筆不可變更的事件，保留完整稽核軌跡（LabAuditAssignment 本身只保留最新狀態）。");
                         });
                 });
 
@@ -1384,6 +1484,10 @@ namespace PhysLIMS.API.Migrations
                         .HasColumnType("int")
                         .HasComment("實驗室識別鍵");
 
+                    b.Property<int>("AssignmentType")
+                        .HasColumnType("int")
+                        .HasComment("歸屬類別：0=主要、1=兼任、2=支援");
+
                     b.Property<DateTimeOffset>("CreatedAtUtc")
                         .ValueGeneratedOnAdd()
                         .HasColumnType("datetimeoffset(7)")
@@ -1410,10 +1514,10 @@ namespace PhysLIMS.API.Migrations
                         .HasComment("是否啟用");
 
                     b.Property<bool>("IsPrimary")
-                        .ValueGeneratedOnAdd()
+                        .ValueGeneratedOnAddOrUpdate()
                         .HasColumnType("bit")
-                        .HasDefaultValue(false)
-                        .HasComment("是否為主要實驗室");
+                        .HasComputedColumnSql("CASE WHEN [AssignmentType] = 0 THEN CAST(1 AS bit) ELSE CAST(0 AS bit) END")
+                        .HasComment("是否為主要實驗室（由 AssignmentType 計算，唯讀）");
 
                     b.Property<string>("JobTitle")
                         .HasMaxLength(50)
@@ -1438,12 +1542,12 @@ namespace PhysLIMS.API.Migrations
                     b.HasIndex("UserId")
                         .IsUnique()
                         .HasDatabaseName("UX_UserLabMappings_OnePrimaryPerUser")
-                        .HasFilter("[IsPrimary] = 1 AND [IsActive] = 1");
+                        .HasFilter("[AssignmentType] = 0 AND [IsActive] = 1");
 
                     b.HasIndex("TenantLabId", "UserId", "IsActive")
                         .HasDatabaseName("IX_UserLabMappings_TenantLabId_UserId");
 
-                    b.HasIndex("UserId", "IsActive", "IsPrimary")
+                    b.HasIndex("UserId", "IsActive", "AssignmentType")
                         .HasDatabaseName("IX_UserLabMappings_User_Active_Primary");
 
                     b.HasIndex("UserId", "IsActive", "EffectiveDate", "ExpiryDate")
@@ -1612,6 +1716,16 @@ namespace PhysLIMS.API.Migrations
                         .HasMaxLength(64)
                         .HasColumnType("nvarchar(64)")
                         .HasComment("校驗和");
+
+                    b.Property<string>("Description")
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasComment("模組說明，取自 [assembly: Module] 的 Description；載入模組時同步。");
+
+                    b.Property<string>("Domain")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasComment("領域分類，取自 [assembly: Module] 的 Domain；載入模組時同步。");
 
                     b.Property<bool>("IsActive")
                         .HasColumnType("bit")
@@ -2281,6 +2395,109 @@ namespace PhysLIMS.API.Migrations
                         });
                 });
 
+            modelBuilder.Entity("SGSFramework.Core.Abstractions.Entities.SystemConfigurations.SystemConfiguration", b =>
+                {
+                    b.Property<Guid>("Id")
+                        .ValueGeneratedOnAdd()
+                        .HasColumnType("uniqueidentifier")
+                        .HasComment("識別主鍵");
+
+                    b.Property<string>("Category")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasComment("參數分類（前端分組顯示）");
+
+                    b.Property<string>("DefaultValue")
+                        .HasMaxLength(4000)
+                        .HasColumnType("nvarchar(4000)")
+                        .HasComment("預設值（IsMasked 為 true 時，此欄不得存放機密）");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasComment("參數說明");
+
+                    b.Property<string>("EffectiveStage")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasComment("生效階段：Deploy（部署寫入、唯讀）/ Startup（重啟或重載後生效）/ Runtime（儲存後立即生效）");
+
+                    b.Property<bool>("IsMasked")
+                        .HasColumnType("bit")
+                        .HasComment("是否遮蔽：true 時前端僅顯示遮罩，且參數值以密文儲存");
+
+                    b.Property<bool>("IsReadOnly")
+                        .HasColumnType("bit")
+                        .HasComment("是否唯讀：true 時不可由前端修改");
+
+                    b.Property<bool>("IsRequired")
+                        .HasColumnType("bit")
+                        .HasComment("是否必填：true 時不可儲存為空值");
+
+                    b.Property<string>("ModuleCode")
+                        .IsRequired()
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasComment("所屬模組代碼；System 範圍固定為空字串");
+
+                    b.Property<string>("ParamName")
+                        .IsRequired()
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .HasComment("參數名稱");
+
+                    b.Property<string>("ParamValue")
+                        .HasMaxLength(8000)
+                        .HasColumnType("nvarchar(max)")
+                        .HasComment("參數值；IsMasked 為 true 時儲存密文（enc:v1: 前綴）");
+
+                    b.Property<string>("ScopeType")
+                        .IsRequired()
+                        .HasMaxLength(16)
+                        .HasColumnType("nvarchar(16)")
+                        .HasComment("範圍類型：System（主系統）/ Plugin（外掛模組）");
+
+                    b.Property<string>("SetupGuide")
+                        .HasMaxLength(1000)
+                        .HasColumnType("nvarchar(1000)")
+                        .HasComment("設定指引（說明如何取得或設定此參數）");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasComment("更新時間");
+
+                    b.Property<string>("UpdatedBy")
+                        .HasMaxLength(256)
+                        .HasColumnType("nvarchar(256)")
+                        .HasComment("更新者名稱");
+
+                    b.Property<long>("Version")
+                        .IsConcurrencyToken()
+                        .HasColumnType("bigint")
+                        .HasComment("版本：樂觀鎖與快取同步戳記，每次更新遞增");
+
+                    b.HasKey("Id");
+
+                    b.HasIndex("ScopeType", "ModuleCode", "Category");
+
+                    b.HasIndex("ScopeType", "ModuleCode", "ParamName")
+                        .IsUnique();
+
+                    b.ToTable("SystemConfigurations", "core", t =>
+                        {
+                            t.HasComment("配置管理參數：集中管理主系統與外掛模組參數，支援執行期讀取與前端動態渲染。");
+
+                            t.HasCheckConstraint("CK_SystemConfigurations_EffectiveStage", "[EffectiveStage] IN ('Deploy','Startup','Runtime')");
+
+                            t.HasCheckConstraint("CK_SystemConfigurations_ModuleCode", "([ScopeType] = 'System' AND [ModuleCode] = '') OR ([ScopeType] = 'Plugin' AND [ModuleCode] <> '')");
+
+                            t.HasCheckConstraint("CK_SystemConfigurations_ScopeType", "[ScopeType] IN ('System','Plugin')");
+                        });
+                });
+
             modelBuilder.Entity("SGSFramework.Core.Abstractions.Entities.SystemSettings.SystemSetting", b =>
                 {
                     b.Property<string>("Key")
@@ -2358,6 +2575,40 @@ namespace PhysLIMS.API.Migrations
                     b.ToTable("SystemSettingChangeLogs", "core", t =>
                         {
                             t.HasComment("系統配置異動歷程（稽核用，僅新增不修改）");
+                        });
+                });
+
+            modelBuilder.Entity("SGSFramework.Core.Abstractions.Entities.SystemSettings.SystemSettingFieldDescription", b =>
+                {
+                    b.Property<string>("CategoryCode")
+                        .HasMaxLength(100)
+                        .HasColumnType("nvarchar(100)")
+                        .HasComment("類別代碼（例如 cors、database-settings）");
+
+                    b.Property<string>("FieldPath")
+                        .HasMaxLength(200)
+                        .HasColumnType("nvarchar(200)")
+                        .HasComment("欄位路徑（camelCase，巢狀以 . 分隔；動態名稱以 * 表示，例如 strategies.*.keyAlias）");
+
+                    b.Property<string>("Description")
+                        .IsRequired()
+                        .HasMaxLength(500)
+                        .HasColumnType("nvarchar(500)")
+                        .HasComment("欄位說明文字");
+
+                    b.Property<bool>("IsCustomized")
+                        .HasColumnType("bit")
+                        .HasComment("是否已被人工自訂；true 時啟動種子不覆蓋");
+
+                    b.Property<DateTimeOffset>("UpdatedAt")
+                        .HasColumnType("datetimeoffset")
+                        .HasComment("更新時間");
+
+                    b.HasKey("CategoryCode", "FieldPath");
+
+                    b.ToTable("SystemSettingFieldDescriptions", "core", t =>
+                        {
+                            t.HasComment("系統配置唯讀系統參數的欄位說明；由程式內建預設值於啟動時寫入，IsCustomized 為 true 的列不被覆蓋。");
                         });
                 });
 

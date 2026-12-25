@@ -1,7 +1,7 @@
 ﻿namespace SGSFramework.ApiInfrastructure.DTOs.DatabaseSchemas;
 
 /// <summary>
-/// 資料庫結構查詢 / 匯出篩選條件 (皆為 Query String)
+/// 資料庫結構查詢 / 匯出篩選條件 (結構查詢走 Query String；ERD 與匯出走 Request Body)
 /// </summary>
 public sealed class SchemaFilterRequest
 {

@@ -137,7 +137,7 @@ namespace SGSFramework.SystemLog.BackgroundServices
             return new AlertMessage
             {
                 AlertId = alertId, // 確保與資料庫 100% 同步
-                CorrelationId = correlationId,
+                CorrelationId = correlationId ?? Guid.NewGuid().ToString("N"),
                 LogType = isSecurity ? "Security" : "System",
                 LogLevel = logEvent.Level.ToString(),
                 MessageTemplate = template,

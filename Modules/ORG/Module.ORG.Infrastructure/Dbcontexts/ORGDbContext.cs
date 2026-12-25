@@ -98,6 +98,10 @@ namespace SGS.Modules.ORG.Infrastructure.Dbcontexts
                 eb.HasNoKey();
                 eb.ToView("vw_UserAccessibleLabs", "org");
 
+                // 專案的全域慣例會把列舉存成字串 (PersistentConventionHelper)；視圖的 AssignmentType 取自
+                // core.UserLabMappings 的 int 欄位，須明確以 int 讀取，否則讀取時拋出 InvalidCastException
+                eb.Property(x => x.AssignmentType).HasConversion<int>();
+
                 // BaseDbContext 會對所有實體 SetSchema；檢視表無資料表名稱，殘留的資料表 Schema 會讓
                 // EF Core 10 在快照中產生 ToTable(null, "org")，而該呼叫本身會拋出例外，導致後續無法新增 Migration
                 eb.Metadata.SetSchema(null);

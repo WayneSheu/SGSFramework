@@ -107,6 +107,32 @@ public sealed class FileSystemStorageProvider : IStorageProvider
         return Task.FromResult(true);
     }
 
+    public async IAsyncEnumerable<StorageObjectInfo> ListAsync(string containerName, [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        // 以不存在的鍵解析容器根目錄（沿用同一套路徑驗證）
+        var containerRoot = Path.GetDirectoryName(ResolvePath(containerName, "x"))!;
+        if (!Directory.Exists(containerRoot)) yield break;
+
+        foreach (var file in Directory.EnumerateFiles(containerRoot, "*", SearchOption.AllDirectories))
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            FileInfo info;
+            try
+            {
+                info = new FileInfo(file);
+                if (!info.Exists) continue;
+            }
+            catch (IOException)
+            {
+                continue;
+            }
+
+            var key = Path.GetRelativePath(containerRoot, file).Replace(Path.DirectorySeparatorChar, '/');
+            yield return new StorageObjectInfo(key, info.Length, new DateTimeOffset(info.LastWriteTimeUtc, TimeSpan.Zero));
+            await Task.Yield();
+        }
+    }
+
     /// <summary>組合並驗證實體路徑：容器與鍵不得含根目錄、上層目錄或跳出根目錄</summary>
     public string ResolvePath(string containerName, string fileKey)
     {

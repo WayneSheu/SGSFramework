@@ -12,12 +12,12 @@ namespace SGSFramework.AuthTokenBucket.Controllers.V1.DTOs.Logins
         /// <summary>
         /// 存取憑證與刷新權牌資料
         /// </summary>
-        public required object TokenData { get; set; }
+        public required SGSFramework.AuthTokenBucket.Models.TokenResult TokenData { get; set; }
 
         /// <summary>
         /// 使用者選單結構
         /// </summary>
-        public IEnumerable<object> Menus { get; set; } = [];
+        public IEnumerable<SGSFramework.Core.Abstractions.Menus.MenuSectionDto> Menus { get; set; } = [];
 
         /// <summary>
         /// 裝置唯一識別碼

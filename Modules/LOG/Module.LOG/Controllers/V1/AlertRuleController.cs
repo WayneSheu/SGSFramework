@@ -33,7 +33,7 @@ public class AlertRuleController : ControllerBase
 
     /// <summary>列出所有告警規則（含停用）</summary>
     [HttpGet]
-    [Function("GetAlertRules", "查詢告警規則", Icon = "fa-solid fa-bell", Order = 1, Description = "列出所有告警規則", IsMenu = true, Path = "/sgsframework.system/alertrules")]
+    [Function("GetAlertRules", "告警規則管理", Icon = "fa-solid fa-bell", Order = 1, Description = "列出所有告警規則", IsMenu = true, Path = "/sgsframework.system/alertrules")]
     [RequiresPermission("LOG.ALERTRULE.READ")]
     [ProducesResponseType(typeof(IReadOnlyList<AlertRuleDto>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetAll(CancellationToken cancellationToken = default)

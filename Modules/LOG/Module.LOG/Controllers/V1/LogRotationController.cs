@@ -26,7 +26,7 @@ public sealed class LogRotationController(LogRotationService rotationService) : 
 
     /// <summary>目前換庫狀態：換庫帳號是否就緒、熱庫與待核准冷庫、既有冷庫清單</summary>
     [HttpGet("status")]
-    [Function("GetLogRotationStatus", "換庫狀態", Icon = "fa-solid fa-arrows-rotate", Order = 1, Description = "檢視年度換庫的目前狀態與待核准項目", IsMenu = true, Path = "/sgsframework.system/logrotation")]
+    [Function("GetLogRotationStatus", "日誌換庫管理", Icon = "fa-solid fa-arrows-rotate", Order = 1, Description = "檢視年度換庫的目前狀態與待核准項目", IsMenu = true, Path = "/sgsframework.system/logrotation")]
     [RequiresPermission("LOG.LOGROTATION.READ")]
     [ProducesResponseType(typeof(LogRotationStatus), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetStatus(CancellationToken cancellationToken = default)

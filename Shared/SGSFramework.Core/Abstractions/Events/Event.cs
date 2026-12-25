@@ -14,18 +14,18 @@ namespace SGSFramework.Core.Abstractions.Events
         [NotMapped]
         [Newtonsoft.Json.JsonIgnore]
         [System.Text.Json.Serialization.JsonIgnore]
-        public IEnumerable<Type> RelatedEntities { get; protected set; }
+        public IEnumerable<Type> RelatedEntities { get; protected set; } = Array.Empty<Type>();
 
         public DateTime Timestamp { get; private set; }
 
-        public string EventDescription { get; set; }
+        public string EventDescription { get; set; } = string.Empty;
 
-        protected Event(string description = null)
+        protected Event(string? description = null)
         {
             Timestamp = DateTime.Now;
             if (string.IsNullOrWhiteSpace(description))
             {
-                EventDescription = description;
+                EventDescription = description ?? string.Empty;
             }
         }
     }

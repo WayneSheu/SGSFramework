@@ -38,7 +38,7 @@ public sealed class TicketsController(
 
     /// <summary>查詢問題單（含 SLA 燈號）</summary>
     [HttpPost("search")]
-    [Function("SearchTickets", "問題單清單", Icon = "fa-solid fa-ticket", Order = 1, Description = "查詢客戶問題單與 SLA 燈號", IsMenu = true, Path = "/sgs.modules.pms/tickets")]
+    [Function("SearchTickets", "問題單管理", Icon = "fa-solid fa-ticket", Order = 1, Description = "查詢客戶問題單與 SLA 燈號", IsMenu = true, Path = "/sgs.modules.pms/tickets")]
     [RequiresPermission("PMS.TICKET.READ", "檢視問題單")]
     [ProducesResponseType(typeof(PagedResult<TicketListDto>), StatusCodes.Status200OK)]
     public async Task<ActionResult<PagedResult<TicketListDto>>> Search([FromBody] TicketSearchRequest request, CancellationToken ct = default) =>

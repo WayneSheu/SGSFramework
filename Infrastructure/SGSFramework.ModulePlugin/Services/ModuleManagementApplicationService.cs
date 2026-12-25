@@ -8,6 +8,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Reflection;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.AspNetCore.Http;
@@ -18,9 +19,11 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using SGSFramework.AuthTokenBucket.Services;
 using SGSFramework.Core.Abstractions.Entities.Controller;
+using SGSFramework.Core.Security.Services;
 using SGSFramework.ModulePlugin.Configurations;
 using SGSFramework.ModulePlugin.Abstractions;
 using SGSFramework.ModulePlugin.DTOs;
+using SGSFramework.ModulePlugin.Systems.Module.Contexts;
 using SGSFramework.ModulePlugin.Systems.Module.Loaders;
 
 namespace SGSFramework.ModulePlugin.Services;
@@ -70,11 +73,26 @@ public class ModuleManagementApplicationService : IModuleManagementApplicationSe
                 Version = m.Version,
                 AssemblyPath = m.AssemblyPath,
                 IsActive = m.IsActive,
+                IsRestartPending = FunctionStatusRules.IsModulePendingRestart(m.ModuleName),
                 LastLoadedAt = m.LastLoadedAt,
-                Checksum = m.Checksum
+                Checksum = m.Checksum,
+                Domain = m.Domain,
+                Description = m.Description
             })
             .ToList();
     }
+
+    private const int MaxUploadFileCount = 20;
+    private const long MaxSingleUploadBytes = 50L * 1024 * 1024;
+    private const long MaxTotalUploadBytes = 100L * 1024 * 1024;
+    private static readonly HashSet<string> AllowedExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".dll",
+        ".pdb",
+        ".json",
+        ".xml"
+    };
+    private static readonly Regex SafeModuleNamePattern = new("^[A-Za-z0-9._-]{1,128}$", RegexOptions.Compiled);
 
     public async Task<ModuleUploadResponseDto> UploadModuleAsync(List<IFormFile> files, CancellationToken cancellationToken = default)
     {
@@ -83,64 +101,108 @@ public class ModuleManagementApplicationService : IModuleManagementApplicationSe
             throw new ArgumentException("上傳的檔案不可為空。", nameof(files));
         }
 
-        var pluginsDirectory = Path.Combine(AppContext.BaseDirectory, "plugins");
+        if (files.Count > MaxUploadFileCount)
+        {
+            throw new ArgumentException($"單次上傳檔案數量不可超過 {MaxUploadFileCount} 個。", nameof(files));
+        }
+
+        var pluginsDirectory = Path.TrimEndingDirectorySeparator(
+            Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "plugins"))) + Path.DirectorySeparatorChar;
         if (!Directory.Exists(pluginsDirectory))
         {
             Directory.CreateDirectory(pluginsDirectory);
         }
 
+        // 先寫入獨立隔離暫存目錄完成驗證（副檔名白名單、大小、組件簽章與路徑邊界），通過後才搬移至 plugins/
+        var stagingDirectory = Path.Combine(Path.GetTempPath(), "sgs-plugin-upload-" + Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(stagingDirectory);
+
         var uploadedFilesResult = new List<UploadedFileInfoResponseDto>();
-        string? mainDllTempPath = null;
+        var stagedFiles = new List<(string SafeFileName, string StagedPath, long Size)>();
         string? detectedModuleName = null;
         string? detectedVersion = "1.0.0.0";
+        long totalBytes = 0;
 
         try
         {
+            var verifier = _serviceProvider.GetService<AssemblySecurityVerifier>();
+
             foreach (var file in files)
             {
+                cancellationToken.ThrowIfCancellationRequested();
                 if (file.Length == 0) continue;
 
-                var safeFileName = Path.GetFileName(file.FileName);
-                var filePath = Path.Combine(pluginsDirectory, safeFileName);
-
-                if (safeFileName.EndsWith(".dll", StringComparison.OrdinalIgnoreCase) &&
-                    !safeFileName.Contains(".Application.dll", StringComparison.OrdinalIgnoreCase) &&
-                    !safeFileName.Contains(".Infrastructure.dll", StringComparison.OrdinalIgnoreCase))
+                if (file.Length > MaxSingleUploadBytes)
                 {
-                    mainDllTempPath = Path.GetTempFileName();
-                    await using (var tempStream = new FileStream(mainDllTempPath, FileMode.Create, FileAccess.Write, FileShare.None))
+                    throw new ArgumentException($"單一檔案大小不可超過 {MaxSingleUploadBytes / (1024 * 1024)} MB。");
+                }
+
+                totalBytes += file.Length;
+                if (totalBytes > MaxTotalUploadBytes)
+                {
+                    throw new ArgumentException($"總上傳大小不可超過 {MaxTotalUploadBytes / (1024 * 1024)} MB。");
+                }
+
+                var safeFileName = Path.GetFileName(file.FileName);
+                if (string.IsNullOrWhiteSpace(safeFileName) ||
+                    safeFileName.Contains("..", StringComparison.Ordinal) ||
+                    safeFileName.Contains(':', StringComparison.Ordinal))
+                {
+                    throw new ArgumentException("上傳檔案名稱不合法。");
+                }
+
+                var ext = Path.GetExtension(safeFileName);
+                if (!AllowedExtensions.Contains(ext))
+                {
+                    throw new ArgumentException($"不允許上傳的檔案副檔名：{ext}");
+                }
+
+                var stagedPath = EnsurePathUnderRoot(stagingDirectory, safeFileName);
+                await using (var stagedStream = new FileStream(stagedPath, FileMode.Create, FileAccess.Write, FileShare.None, 81920, useAsync: true))
+                {
+                    await file.CopyToAsync(stagedStream, cancellationToken).ConfigureAwait(false);
+                }
+
+                // 若為 DLL 組件，於寫入 plugins/ 前必須通過數位簽章驗證（由 DI 註冊的 AssemblySecurityVerifier 驗證受信任憑證指紋）
+                if (ext.Equals(".dll", StringComparison.OrdinalIgnoreCase))
+                {
+                    if (verifier is not null && !verifier.VerifyAssembly(stagedPath))
                     {
-                        await file.CopyToAsync(tempStream, cancellationToken).ConfigureAwait(false);
+                        throw new UnauthorizedAccessException($"組件 [{safeFileName}] 未通過數位簽章驗證，已拒絕部署。");
                     }
 
-                    try
+                    if (!safeFileName.Contains(".Application.dll", StringComparison.OrdinalIgnoreCase) &&
+                        !safeFileName.Contains(".Infrastructure.dll", StringComparison.OrdinalIgnoreCase))
                     {
-                        var assemblyName = AssemblyName.GetAssemblyName(mainDllTempPath);
+                        var assemblyName = AssemblyName.GetAssemblyName(stagedPath);
                         detectedModuleName = assemblyName.Name ?? Path.GetFileNameWithoutExtension(safeFileName);
                         detectedVersion = assemblyName.Version?.ToString() ?? "1.0.0.0";
                     }
-                    catch (Exception ex)
-                    {
-                        _logger.LogWarning(ex, "無法從暫存 Assembly [{TempPath}] 讀取 AssemblyName，將改用檔案名稱作爲模組名稱。", mainDllTempPath);
-                        detectedModuleName = Path.GetFileNameWithoutExtension(safeFileName);
-                    }
                 }
 
-                await using (var fileStream = new FileStream(filePath, FileMode.Create, FileAccess.Write, FileShare.None))
-                {
-                    await file.CopyToAsync(fileStream, cancellationToken).ConfigureAwait(false);
-                }
-
-                uploadedFilesResult.Add(new UploadedFileInfoResponseDto
-                {
-                    FileName = safeFileName,
-                    Size = file.Length
-                });
+                stagedFiles.Add((safeFileName, stagedPath, file.Length));
             }
 
             if (string.IsNullOrEmpty(detectedModuleName))
             {
                 throw new InvalidOperationException("無法識別上傳的主模組 DLL 檔案名稱。");
+            }
+
+            if (!SafeModuleNamePattern.IsMatch(detectedModuleName) || detectedModuleName.Contains("..", StringComparison.Ordinal))
+            {
+                throw new ArgumentException("偵測到的模組名稱包含不合法字元。");
+            }
+
+            // 全部驗證通過後，才將檔案搬移至 plugins/ 並確保未跳出根目錄
+            foreach (var (safeFileName, stagedPath, size) in stagedFiles)
+            {
+                var targetPath = EnsurePathUnderRoot(pluginsDirectory, safeFileName);
+                File.Move(stagedPath, targetPath, overwrite: true);
+                uploadedFilesResult.Add(new UploadedFileInfoResponseDto
+                {
+                    FileName = safeFileName,
+                    Size = size
+                });
             }
 
             try
@@ -152,15 +214,20 @@ public class ModuleManagementApplicationService : IModuleManagementApplicationSe
                 _logger.LogWarning(ex, "嘗試卸載既有模組 [{ModuleName}] 時發生非關鍵例外，系統將繼續執行覆蓋作業。", detectedModuleName);
             }
 
-            var mainDllFileName = $"{detectedModuleName}.dll";
-            var mainDllFullPath = Path.Combine(pluginsDirectory, mainDllFileName);
+            var mainDllFileName = Path.GetFileName($"{detectedModuleName}.dll");
+            var mainDllFullPath = EnsurePathUnderRoot(pluginsDirectory, mainDllFileName);
 
             if (File.Exists(mainDllFullPath))
             {
-                var assembly = Assembly.LoadFrom(mainDllFullPath);
-                using var scope = _serviceProvider.CreateScope();
-                await ModuleLoaderExtensions.RegisterModuleToDbAsync(assembly, detectedModuleName, mainDllFullPath, scope.ServiceProvider).ConfigureAwait(false);
+                await RegisterModuleMetadataInIsolationAsync(detectedModuleName, mainDllFullPath, cancellationToken).ConfigureAwait(false);
             }
+
+            // 重新上傳即視為恢復：解除「已卸載」標記（註冊時亦會解除），清除攔截快取並通知線上使用者重載選單
+            FunctionStatusRules.UnmarkModuleRemoved(detectedModuleName);
+            await ModuleDeploymentFinalizer.CompleteAsync(_serviceProvider, detectedModuleName, _logger, cancellationToken).ConfigureAwait(false);
+            _cache.Remove(FunctionStatusRules.DisabledFunctionsCacheKey);
+            _cache.Remove(FunctionStatusRules.PermissionTreeCacheKey);
+            await _permissionChangeNotifier.BroadcastAsync("module-status-changed", cancellationToken).ConfigureAwait(false);
 
             // 外掛的 DI 註冊與資料庫遷移（含獨立資料庫建置）只在啟動時執行：排定重新啟動，新模組才會實際生效
             var restart = _options.Value.RestartAfterUpload;
@@ -185,22 +252,156 @@ public class ModuleManagementApplicationService : IModuleManagementApplicationSe
         }
         finally
         {
-            if (!string.IsNullOrEmpty(mainDllTempPath) && File.Exists(mainDllTempPath))
+            if (Directory.Exists(stagingDirectory))
             {
                 try
                 {
-                    File.Delete(mainDllTempPath);
+                    Directory.Delete(stagingDirectory, recursive: true);
                 }
                 catch (Exception ex)
                 {
-                    _logger.LogWarning(ex, "清理上傳暫存檔 [{TempPath}] 失敗。", mainDllTempPath);
+                    _logger.LogWarning(ex, "清理上傳暫存目錄 [{StagingDir}] 失敗。", stagingDirectory);
                 }
             }
         }
     }
 
+    private static string EnsurePathUnderRoot(string rootDirectory, string fileName)
+    {
+        var normalizedRoot = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootDirectory)) + Path.DirectorySeparatorChar;
+        var fullPath = Path.GetFullPath(Path.Combine(normalizedRoot, fileName));
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+        if (!fullPath.StartsWith(normalizedRoot, comparison))
+        {
+            throw new UnauthorizedAccessException("檔案路徑超出允許的目錄範圍。");
+        }
+
+        return fullPath;
+    }
+
     /// <summary>
-    /// 延遲後停止應用程式（讓上傳回應先送達）。IIS 會重新啟動應用程式，啟動時載入新模組並執行其資料庫遷移。
+    /// 自 plugins 目錄移除模組檔案：{主組件}.dll / .pdb / .deps.json 與其 .Application / .Infrastructure 分層組件。
+    /// 安全限制：僅處理「位於 plugins 目錄」的檔案（編譯進主程式資料夾的模組不屬於 plugins，不可刪除）；
+    /// 不移除可能被其他模組共用的 *.Contracts.dll 與第三方相依套件。
+    /// 檔案若被佔用無法刪除，改名為 *.removed（載入器只掃描 *.dll，不會再載入），並記錄警告。
+    /// </summary>
+    private void RemoveModuleFilesFromPlugins(string moduleName, string? assemblyPath)
+    {
+        var pluginsDirectory = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "plugins"));
+        var baseName = !string.IsNullOrWhiteSpace(assemblyPath)
+            ? Path.GetFileNameWithoutExtension(assemblyPath)
+            : moduleName;
+
+        // 防止路徑穿越：基底名稱不可含目錄成分
+        if (string.IsNullOrWhiteSpace(baseName) || !string.Equals(Path.GetFileName(baseName), baseName, StringComparison.Ordinal))
+        {
+            _logger.LogWarning("模組 [{ModuleName}] 的檔案名稱無效，略過自 plugins 移除檔案。", moduleName);
+            return;
+        }
+
+        // 留下標記，讓後續建置不再把此模組複製回 plugins；寫入失敗只影響開發建置，不阻擋卸載
+        try
+        {
+            Directory.CreateDirectory(pluginsDirectory);
+            ModuleUninstallMarker.Mark(pluginsDirectory, baseName);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            _logger.LogWarning(ex, "無法寫入模組 [{ModuleName}] 的已卸載標記，重新建置後此模組可能被複製回 plugins。", moduleName);
+        }
+
+        var mainPath = Path.GetFullPath(Path.Combine(pluginsDirectory, baseName + ".dll"));
+        if (!string.Equals(Path.GetDirectoryName(mainPath), pluginsDirectory, StringComparison.OrdinalIgnoreCase) || !File.Exists(mainPath))
+        {
+            _logger.LogInformation("模組 [{ModuleName}] 在 plugins 目錄內沒有對應檔案（可能編譯於主程式內），略過移除檔案。", moduleName);
+            return;
+        }
+
+        string[] suffixes =
+        [
+            ".dll", ".pdb", ".deps.json",
+            ".Application.dll", ".Application.pdb",
+            ".Infrastructure.dll", ".Infrastructure.pdb"
+        ];
+
+        foreach (var suffix in suffixes)
+        {
+            var path = Path.Combine(pluginsDirectory, baseName + suffix);
+            if (!File.Exists(path)) continue;
+
+            try
+            {
+                File.Delete(path);
+                _logger.LogInformation("已自 plugins 移除模組檔案：{File}", Path.GetFileName(path));
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                try
+                {
+                    File.Move(path, path + ".removed", overwrite: true);
+                    _logger.LogWarning(ex, "模組檔案被佔用無法刪除，已改名為 {File}.removed（重新啟動後可自行清除）。", Path.GetFileName(path));
+                }
+                catch (Exception moveEx)
+                {
+                    _logger.LogError(moveEx, "無法移除或改名模組檔案 {File}，下次啟動可能仍會載入此模組，請手動刪除。", path);
+                }
+            }
+        }
+
+        if (File.Exists(Path.Combine(pluginsDirectory, baseName + ".Contracts.dll")))
+        {
+            _logger.LogInformation("模組 [{ModuleName}] 的共用組件 {File}.Contracts.dll 未移除（可能被其他模組使用）。", moduleName, baseName);
+        }
+    }
+
+    /// <summary>
+    /// 於可卸載的隔離載入環境 (ModuleAssemblyLoadContext) 讀取新上傳的主組件，並同步模組 / 控制器中繼資料至資料庫。
+    /// 不可使用 Assembly.LoadFrom：它會載入預設載入環境，而主程式若已參考同名組件（例如 SGS.Modules.ORG），
+    /// 遞增版本號後同名不同版本無法並存，會拋出 0x80131040（manifest definition does not match the assembly reference）。
+    /// 載入作法與啟動時載入器一致（記憶體串流，不鎖檔），完成後立即卸載；模組實際生效仍依賴重新啟動。
+    /// </summary>
+    private async Task RegisterModuleMetadataInIsolationAsync(string moduleName, string mainDllPath, CancellationToken cancellationToken)
+    {
+        var alc = new ModuleAssemblyLoadContext(mainDllPath);
+        try
+        {
+            var directory = Path.GetDirectoryName(mainDllPath)!;
+            var baseModuleName = Path.GetFileNameWithoutExtension(mainDllPath);
+
+            // 先載入分層組件至同一隔離環境，主組件型別才能完整解析
+            foreach (var suffix in new[] { ".Application.dll", ".Infrastructure.dll" })
+            {
+                var sidecarPath = Path.Combine(directory, baseModuleName + suffix);
+                if (!File.Exists(sidecarPath)) continue;
+
+                var sidecarBytes = await File.ReadAllBytesAsync(sidecarPath, cancellationToken).ConfigureAwait(false);
+                using var sidecarStream = new MemoryStream(sidecarBytes);
+                alc.LoadFromStream(sidecarStream);
+            }
+
+            var mainBytes = await File.ReadAllBytesAsync(mainDllPath, cancellationToken).ConfigureAwait(false);
+            using var mainStream = new MemoryStream(mainBytes);
+            var assembly = alc.LoadFromStream(mainStream);
+
+            using var scope = _serviceProvider.CreateScope();
+            await ModuleLoaderExtensions.RegisterModuleToDbAsync(assembly, moduleName, mainDllPath, scope.ServiceProvider).ConfigureAwait(false);
+        }
+        finally
+        {
+            try
+            {
+                alc.Unload();
+            }
+            catch (Exception ex)
+            {
+                _logger.LogWarning(ex, "卸載暫時性的模組載入環境失敗（不影響部署結果）。模組: {ModuleName}", moduleName);
+            }
+        }
+    }
+
+    /// <summary>
+    /// 延遲後停止應用程式（讓上傳回應先送達）。IIS 會重新啟動應用程式，本機開發則由 API 自行啟動新的程序（SelfRelaunch）；
+    /// 啟動時載入新模組並執行其資料庫遷移。
     /// </summary>
     private void ScheduleRestart(string moduleName, string reason, TimeSpan delay)
     {
@@ -210,6 +411,7 @@ public class ModuleManagementApplicationService : IModuleManagementApplicationSe
             try
             {
                 await Task.Delay(delay, _lifetime.ApplicationStopping).ConfigureAwait(false);
+                if (_options.Value.SelfRelaunch) ApplicationSelfRelaunch.Request();
                 _lifetime.StopApplication();
             }
             catch (OperationCanceledException)
@@ -286,6 +488,14 @@ public class ModuleManagementApplicationService : IModuleManagementApplicationSe
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(moduleName);
 
+        if (FunctionStatusRules.IsProtectedModule(moduleName))
+        {
+            throw new NotSupportedException($"核心模組 [{moduleName}] 涵蓋模組管理與系統管理功能，不可卸載。");
+        }
+
+        // 移除資料列前先取得其組件路徑，供後續自 plugins 移除檔案
+        var existing = await _moduleRepo.GetModuleByNameAsync(moduleName, cancellationToken).ConfigureAwait(false);
+
         try
         {
             _moduleRegistry.UnloadModule(moduleName);
@@ -296,5 +506,16 @@ public class ModuleManagementApplicationService : IModuleManagementApplicationSe
         }
 
         await _moduleRepo.RemoveModuleAsync(moduleName, cancellationToken).ConfigureAwait(false);
+
+        // 自 plugins 目錄移除模組檔案，避免下次啟動又被載入器重新載入
+        RemoveModuleFilesFromPlugins(moduleName, existing?.AssemblyPath);
+
+        // 卸載後選單與 API 必須立即停用：直接編譯進主程式的模組（如 ORG）控制器不會隨之消失，
+        // 故以記憶體標記讓 FunctionStatusAuthorizationFilter / 選單視同停用，並通知線上使用者重載選單。
+        FunctionStatusRules.MarkModuleRemoved(moduleName);
+        FunctionStatusRules.SetModulePendingRestart(moduleName, false);
+        _cache.Remove(FunctionStatusRules.DisabledFunctionsCacheKey);
+        await _permissionChangeNotifier.BroadcastAsync("module-status-changed", cancellationToken).ConfigureAwait(false);
+        _logger.LogWarning("模組 [{ModuleName}] 已卸載：模組資料列已移除、檔案已自 plugins 移除，其選單與功能資料列已軟停用，API 立即攔截（重新部署後恢復）。", moduleName);
     }
 }

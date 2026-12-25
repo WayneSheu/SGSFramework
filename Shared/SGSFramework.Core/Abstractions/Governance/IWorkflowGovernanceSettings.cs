@@ -21,11 +21,36 @@ namespace SGSFramework.Core.Abstractions.Governance
         /// </summary>
         Task<bool> IsCrDualSignoffRequiredAsync(CancellationToken cancellationToken = default);
 
+        /// <summary>
+        /// 動態表單（DFM）版本發佈是否須經他人核准（Maker-Checker）：停用時送審即發佈。
+        /// </summary>
+        Task<bool> IsDfmApprovalRequiredAsync(CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// 動態表單（DFM）版本核准是否改走工作流程引擎（SGS.Modules.WFL，流程鍵 dfm.version.approval）：
+        /// 啟用且工作流模組已安裝、流程已發佈時，送審即起單，由流程結果決定發佈或駁回；否則維持 DFM 內建 Maker-Checker。
+        /// 僅在 <see cref="IsDfmApprovalRequiredAsync"/> 為 true 時有意義。
+        /// </summary>
+        Task<bool> IsDfmWorkflowEnabledAsync(CancellationToken cancellationToken = default);
+
+        /// <summary>
+        /// 指定業務模組（見 <see cref="WorkflowModuleKeys"/>）的核准是否改走工作流程引擎（SGS.Modules.WFL）。
+        /// 預設 false：關閉時該模組維持內建審批；開啟僅影響之後的送審，在途單據依原方式完成。
+        /// 預設實作回傳 false，讓既有實作不必改動。
+        /// </summary>
+        Task<bool> IsWorkflowEnabledAsync(string moduleCode, CancellationToken cancellationToken = default) => Task.FromResult(false);
+
         /// <summary>appsettings 的預設值：合約職責分離</summary>
         bool DefaultContractSeparationRequired { get; }
 
         /// <summary>appsettings 的預設值：CR 雙簽</summary>
         bool DefaultCrDualSignoffRequired { get; }
+
+        /// <summary>appsettings 的預設值：動態表單版本須核准（Dfm:RequireApproval）</summary>
+        bool DefaultDfmApprovalRequired { get; }
+
+        /// <summary>appsettings 的預設值：動態表單核准走工作流程（Dfm:UseWorkflow，預設 false）</summary>
+        bool DefaultDfmWorkflowEnabled { get; }
     }
 
     /// <summary>core.SystemSettings 中專案 / 合約審批設定的分類鍵</summary>
@@ -34,6 +59,18 @@ namespace SGSFramework.Core.Abstractions.Governance
         public const string Key = "PmsGovernance";
     }
 
-    /// <summary>core.SystemSettings 中 PmsGovernance 設定的 JSON 內容</summary>
-    public sealed record WorkflowGovernanceSettingValue(bool ContractSeparationRequired = true, bool CrDualSignoffRequired = true);
+    /// <summary>可改走工作流程的業務模組代碼（<see cref="IWorkflowGovernanceSettings.IsWorkflowEnabledAsync"/> 的參數）</summary>
+    public static class WorkflowModuleKeys
+    {
+        public const string Rul = "RUL";
+        public const string PmsContract = "PMS_CONTRACT";
+        public const string PmsCr = "PMS_CR";
+        public const string Qtn = "QTN";
+        public const string Req = "REQ";
+    }
+
+    /// <summary>core.SystemSettings 中 PmsGovernance 設定的 JSON 內容（WorkflowModules：模組代碼 → 是否走工作流程，缺漏視為 false）</summary>
+    public sealed record WorkflowGovernanceSettingValue(
+        bool ContractSeparationRequired = true, bool CrDualSignoffRequired = true, bool? DfmApprovalRequired = null, bool? DfmUseWorkflow = null,
+        System.Collections.Generic.IReadOnlyDictionary<string, bool>? WorkflowModules = null);
 }

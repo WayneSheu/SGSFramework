@@ -57,6 +57,36 @@ public class ReportAccessPolicyTests
         Guid? lab = null) => new(category, lab, actions, scope, max);
 
     [Fact]
+    public void AuthorizedCategoryCodes_requires_lab_support_grant_action_and_scope()
+    {
+        var subject = Subject(
+            labCategories: ["FOOD", "env"],
+            grants:
+            [
+                Grant(ReportActions.View, category: "FOOD"),
+                Grant(ReportActions.View, category: "ENV"),
+                Grant(ReportActions.View, category: "ROHS")   // 有授權但實驗室未承作
+            ]);
+
+        ReportAccessPolicy.AuthorizedCategoryCodes(subject, ReportActions.View)
+            .Should().BeEquivalentTo(["FOOD", "env"]);
+        ReportAccessPolicy.AuthorizedCategoryCodes(subject, ReportActions.Edit).Should().BeEmpty();
+        ReportAccessPolicy.AuthorizedCategoryCodes(Subject(isLabMember: false, grants: Grant(ReportActions.View)), ReportActions.View)
+            .Should().BeEmpty();   // 資料範圍 Lab 須為實驗室成員
+    }
+
+    [Fact]
+    public void HasCategoryAction_matches_authorized_categories_and_short_circuits_super_admin()
+    {
+        var subject = Subject(grants: Grant(ReportActions.View, category: "FOOD"));
+
+        ReportAccessPolicy.HasCategoryAction(subject, ["food", "OTHER"], ReportActions.View).Should().BeTrue();
+        ReportAccessPolicy.HasCategoryAction(subject, ["OTHER"], ReportActions.View).Should().BeFalse();
+        ReportAccessPolicy.HasCategoryAction(subject, ["FOOD"], ReportActions.Edit).Should().BeFalse();
+        ReportAccessPolicy.HasCategoryAction(Subject(isSuperAdmin: true), ["ANY"], ReportActions.View).Should().BeTrue();
+    }
+
+    [Fact]
     public void Lab_scope_grant_allows_view_of_published_report_in_own_lab()
     {
         var decision = ReportAccessPolicy.Evaluate(Subject(grants: Grant(ReportActions.View)), Report(), ReportActions.View);

@@ -1,5 +1,3 @@
-using System.Net;
-using System.Net.Sockets;
 using SGS.Modules.MAN.Application.Contracts;
 
 namespace SGS.Modules.MAN.Application.Rules;
@@ -13,40 +11,7 @@ public static class GenerationRules
     /// Ollama 位址只允許本機或內網：http/https、loopback、私有網段（10/172.16-31/192.168、link-local、IPv6 ULA）
     /// 或單一標籤主機名（如 ollama-host）。其他一律拒絕，避免截圖與規格被送到外部主機。
     /// </summary>
-    public static bool IsAllowedOllamaUrl(string? url)
-    {
-        if (string.IsNullOrWhiteSpace(url) || !Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri)) return false;
-        if (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) return false;
-        if (!string.IsNullOrEmpty(uri.UserInfo)) return false;
-
-        var host = uri.Host;
-        if (uri.HostNameType == UriHostNameType.Dns)
-        {
-            if (host.Equals("localhost", StringComparison.OrdinalIgnoreCase)) return true;
-            // 單一標籤（不含句點）視為內網主機名；含句點的網域名稱無法證明在內網，一律拒絕
-            return !host.Contains('.');
-        }
-
-        return IPAddress.TryParse(host, out var ip) && IsPrivateOrLoopback(ip);
-    }
-
-    private static bool IsPrivateOrLoopback(IPAddress ip)
-    {
-        if (IPAddress.IsLoopback(ip)) return true;
-
-        if (ip.AddressFamily == AddressFamily.InterNetworkV6)
-        {
-            if (ip.IsIPv4MappedToIPv6) return IsPrivateOrLoopback(ip.MapToIPv4());
-            var bytes = ip.GetAddressBytes();
-            return ip.IsIPv6LinkLocal || (bytes[0] & 0xFE) == 0xFC; // fe80::/10、fc00::/7
-        }
-
-        var b = ip.GetAddressBytes();
-        return b[0] == 10
-               || (b[0] == 172 && b[1] is >= 16 and <= 31)
-               || (b[0] == 192 && b[1] == 168)
-               || (b[0] == 169 && b[1] == 254);
-    }
+    public static bool IsAllowedOllamaUrl(string? url) => SGSFramework.Core.Ai.InternalUrlRules.IsAllowed(url);
 
     /// <summary>辨識截圖格式（以檔案標頭判斷，不信任副檔名或 Content-Type）；不支援時回傳 null。</summary>
     public static string? DetectImageType(ReadOnlySpan<byte> data)

@@ -1,4 +1,4 @@
-﻿namespace SGS.Modules.ORG.Infrastructure.Services;
+namespace SGS.Modules.ORG.Infrastructure.Services;
 
 using System;
 using System.Collections.Generic;
@@ -77,6 +77,9 @@ public class OrganizationIntegrationService(ORGDbContext orgDbContext) : IOrgani
                 NodePathString = x.Path ?? string.Empty,
                 HierarchyLevel = x.HierarchyLevel,
                 IsPrimary = x.IsPrimary,
+                AssignmentType = x.AssignmentType,
+                EffectiveDate = x.EffectiveDate,
+                ExpiryDate = x.ExpiryDate,
                 IsActive = true,
                 ParentLabId = x.ParentLabId,
                 ParentTenantLabId = x.ParentTenantLabId,
@@ -134,6 +137,60 @@ public class OrganizationIntegrationService(ORGDbContext orgDbContext) : IOrgani
             })
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
+    }
+
+    public async Task<List<Guid>> GetMemberUserIdsAsync(string userId, CancellationToken cancellationToken = default)
+    {
+        if (!Guid.TryParse(userId, out var self)) return [];
+
+        // 全區：自己所屬區域實驗室的「上層類別」（例：ME、SL），同一上層類別底下所有區域實驗室的使用者皆為成員
+        var parentIds = await _orgDbContext.UserAccessibleLabReadModels
+            .AsNoTracking()
+            .Where(x => x.UserId == self)
+            .Select(x => x.ParentLabId)
+            .Distinct()
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var members = parentIds.Count == 0
+            ? []
+            : await _orgDbContext.UserAccessibleLabReadModels
+                .AsNoTracking()
+                .Where(x => parentIds.Contains(x.ParentLabId))
+                .Select(x => x.UserId)
+                .Distinct()
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+        if (!members.Contains(self)) members.Add(self);
+        return members;
+    }
+
+    public async Task<List<Guid>> GetRegionMemberUserIdsAsync(string userId, CancellationToken cancellationToken = default)
+    {
+        if (!Guid.TryParse(userId, out var self)) return [];
+
+        // 自己歸屬的區域實驗室（TenantLabId）
+        var regionIds = await _orgDbContext.UserAccessibleLabReadModels
+            .AsNoTracking()
+            .Where(x => x.UserId == self)
+            .Select(x => x.TenantLabId)
+            .Distinct()
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var members = regionIds.Count == 0
+            ? []
+            : await _orgDbContext.UserAccessibleLabReadModels
+                .AsNoTracking()
+                .Where(x => regionIds.Contains(x.TenantLabId))
+                .Select(x => x.UserId)
+                .Distinct()
+                .ToListAsync(cancellationToken)
+                .ConfigureAwait(false);
+
+        if (!members.Contains(self)) members.Add(self);
+        return members;
     }
 
     public async Task<List<Guid>> GetFilteredUserIdsAsync(

@@ -14,10 +14,12 @@
     <PackageReference Include="xunit.runner.visualstudio" Version="2.8.2" />
     <!-- 7.x 為 Apache-2.0 授權；8.x 起改為商業授權 -->
     <PackageReference Include="FluentAssertions" Version="7.0.0" />
+    <PackageReference Include="Microsoft.EntityFrameworkCore.InMemory" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>
     <ProjectReference Include="..\..\Modules\PMS\Module.PMS.Application\SGS.Modules.PMS.Application.csproj" />
+    <ProjectReference Include="..\..\Infrastructure\SGSFramework.RuleEngine\SGSFramework.RuleEngine.csproj" />
   </ItemGroup>
 
 </Project>

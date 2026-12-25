@@ -299,11 +299,17 @@ public class AuditInterceptor : SaveChangesInterceptor
                 }
             }
 
-            // 若 DI 找不到，但 HttpContext 存在，嘗試從 Request Headers 補捉 TenantId (Lab Id)
+            // 若 DI 找不到，但 HttpContext 存在，僅從已驗證的上下文與 JWT Claims 擷取稽核身分（嚴禁採信未驗證 Header）
             if (httpContext != null)
             {
-                var tenantId = httpContext.Request.Headers["X-Tenant-Id"].FirstOrDefault()
-                               ?? httpContext.Request.Headers["X-Lab-Id"].FirstOrDefault();
+                var tenantId = httpContext.Items["TenantLabId"]?.ToString();
+                if (string.IsNullOrWhiteSpace(tenantId) && httpContext.User?.Identity?.IsAuthenticated == true)
+                {
+                    tenantId = httpContext.User.FindFirst("tenant_id")?.Value
+                               ?? httpContext.User.FindFirst("TenantLabId")?.Value
+                               ?? httpContext.User.FindFirst("tenant")?.Value;
+                }
+
                 var userId = httpContext.User?.FindFirst(System.Security.Claims.ClaimTypes.NameIdentifier)?.Value
                              ?? httpContext.User?.Identity?.Name;
                 var userName = httpContext.User?.FindFirst("FullName")?.Value
@@ -316,7 +322,10 @@ public class AuditInterceptor : SaveChangesInterceptor
                 }
             }
         }
-        catch { }
+        catch (Exception ex)
+        {
+            _logger.LogWarning(ex, "解析稽核身分上下文失敗，將退回系統預設 AuditProvider。");
+        }
 
         return _fallbackAuditProvider;
     }

@@ -30,14 +30,21 @@ namespace SGSFramework.Core.Identiies.CurrentUser.Providers
         }
         public string GetTenantId()
         {
-            // 優先從 Claim 取得，若無則檢查 Header (例如 X-Tenant-Id)
-            var user = _httpContextAccessor.HttpContext?.User;
-            var tenantClaim = user?.FindFirst("tenant_id")?.Value;
+            // 僅從已驗證 JWT Claims 取得租戶識別碼，嚴禁直接回退信任未驗證 HTTP Header
+            var httpContext = _httpContextAccessor.HttpContext;
+            var verifiedLabId = httpContext?.Items["TenantLabId"]?.ToString();
+            if (!string.IsNullOrWhiteSpace(verifiedLabId)) return verifiedLabId;
 
-            if (!string.IsNullOrEmpty(tenantClaim)) return tenantClaim;
+            var user = httpContext?.User;
+            if (user?.Identity?.IsAuthenticated == true)
+            {
+                var tenantClaim = user.FindFirst("tenant_id")?.Value
+                                  ?? user.FindFirst("TenantLabId")?.Value
+                                  ?? user.FindFirst("tenant")?.Value;
+                if (!string.IsNullOrWhiteSpace(tenantClaim)) return tenantClaim;
+            }
 
-            // 回退方案：從 Header 取得 (常用於 API Key 驗證場景)
-            return _httpContextAccessor.HttpContext?.Request.Headers["X-Tenant-Id"].ToString() ?? "Default";
+            return "Default";
         }
 
         public string GetCurrentUserId() =>

@@ -242,7 +242,7 @@ orleans.codegen.cs
 
 # Including strong name files can present a security risk
 # (https://github.com/github/gitignore/pull/2483#issue-259490424)
-#*.snk
+*.snk
 
 # Since there are multiple workflows, uncomment next line to ignore bower_components
 # (https://github.com/github/gitignore/pull/1529#issuecomment-104372622)
@@ -368,6 +368,7 @@ claudesettings.json
 sixlabors.lic
 # 本機儲存體模擬帳密（deploy/dev/fms-storage）
 deploy/dev/fms-storage/.env
+deploy/ai/vllm.env
 **/keys/key-*.xml
 
 # 日誌外掛模組原始碼：[Ll]og/、*.log 為執行期日誌規則，Git 在 Windows 不分大小寫，

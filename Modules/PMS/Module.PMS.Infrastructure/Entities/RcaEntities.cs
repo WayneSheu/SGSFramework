@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using SGSFramework.Core.Abstractions.Entities.AuditLogs;
+using SGSFramework.Core.Abstractions.Statuses;
 
 namespace SGS.Modules.PMS.Infrastructure.Entities;
 
@@ -15,15 +16,22 @@ public enum RcaTrigger
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("pms.rca", "根因分析狀態")]
 public enum RcaStatus
 {
     /// <summary>撰寫中。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "撰寫中", Description = "撰寫中。")]
+    [StatusTone(StatusTones.Neutral)]
     Draft = 0,
 
     /// <summary>Tech Lead 已提交，待 PM 潤飾並寄送客戶。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "已提交", Description = "Tech Lead 已提交，待 PM 潤飾並寄送客戶。")]
+    [StatusTone(StatusTones.Warning)]
     Submitted = 1,
 
     /// <summary>PM 已寄送客戶，內容鎖定。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "已寄送客戶", Description = "PM 已寄送客戶，內容鎖定。")]
+    [StatusTone(StatusTones.Success)]
     Sent = 2
 }
 

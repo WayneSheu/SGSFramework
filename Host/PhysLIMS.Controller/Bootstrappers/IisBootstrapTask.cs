@@ -18,6 +18,13 @@ namespace SGSFramework.ApiInfrastructure.Bootstrappers
             ArgumentNullException.ThrowIfNull(options);
             ArgumentNullException.ThrowIfNull(logger);
 
+            // IIS 僅存在於 Windows；其他平台（如 Linux 容器）直接略過
+            if (!OperatingSystem.IsWindows())
+            {
+                logger.LogInformation("目前平台非 Windows，略過 IIS 環境變數配置步驟。");
+                return;
+            }
+
             // 檢查當前程序是否具備 Windows 管理員權限
             using var identity = WindowsIdentity.GetCurrent();
             var principal = new WindowsPrincipal(identity);

@@ -16,7 +16,16 @@ namespace SGSFramework.ModulePlugin.DTOs
         public string Version { get; set; } = string.Empty;
         public string AssemblyPath { get; set; } = string.Empty;
         public bool IsActive { get; set; }
+
+        /// <summary>已上傳但尚未生效，須重新啟動 API 才能使用</summary>
+        public bool IsRestartPending { get; set; }
         public DateTime? LastLoadedAt { get; set; }
         public string? Checksum { get; set; }
+
+        /// <summary>領域分類 (取自 [Module] 的 Domain)</summary>
+        public string? Domain { get; set; }
+
+        /// <summary>模組說明 (取自 [Module] 的 Description)</summary>
+        public string? Description { get; set; }
     }
 }

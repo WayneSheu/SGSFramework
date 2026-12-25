@@ -36,12 +36,15 @@ public class MenuItemController : ApiControllerBase
     private readonly ILogger<MenuItemController> _logger;
     private readonly IMediator _mediator;
     private readonly IMenuSeedService _menuSeedService;
+    private readonly Microsoft.Extensions.Caching.Memory.IMemoryCache _memoryCache;
 
     public MenuItemController(
         ILogger<MenuItemController> logger,
         IMediator mediator,
-        IMenuSeedService menuSeedService)
+        IMenuSeedService menuSeedService,
+        Microsoft.Extensions.Caching.Memory.IMemoryCache memoryCache)
     {
+        _memoryCache = memoryCache ?? throw new ArgumentNullException(nameof(memoryCache));
         _logger = logger ?? throw new ArgumentNullException(nameof(logger));
         _mediator = mediator ?? throw new ArgumentNullException(nameof(mediator));
         _menuSeedService = menuSeedService ?? throw new ArgumentNullException(nameof(menuSeedService));
@@ -72,13 +75,27 @@ public class MenuItemController : ApiControllerBase
     }
 
     /// <summary>
+    /// 說明目前登入者的選單為何沒有任何項目（僅於 user-tree 回傳空樹時由前端呼叫）
+    /// </summary>
+    [HttpGet("user-tree/empty-reason")]
+    [AuthenticatedOnly]
+    [Function("GetEmptyMenuReason", "選單為空原因", Order = 9, Description = "說明目前登入者的選單為何沒有任何項目")]
+    [EndpointSummary("選單為空原因")]
+    [EndpointDescription("說明目前登入者的選單為何沒有任何項目，例如缺少稽核指派或角色不適用於目前實驗室。")]
+    [ProducesResponseType(typeof(EmptyMenuReasonDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public async Task<IActionResult> GetEmptyMenuReason(CancellationToken cancellationToken) =>
+        HandleResult(await _mediator.Send(new GetEmptyMenuReasonQuery(), cancellationToken));
+
+    /// <summary>
     /// 取得完整選單樹結構 (後台選單管理維護用)
     /// </summary>
     [HttpGet("tree")]
-    [Function("GetFullMenuTree", "系統選單樹", Icon = "fa-solid fa-tree", Order = 2, Description = "取得包含未啟用/隱藏節點之完整選單階層樹", IsMenu = true, Path = "/system/menu-management")]
+    [Function("GetFullMenuTree", "選單管理", Icon = "fa-solid fa-tree", Order = 2, Description = "取得包含未啟用/隱藏節點之完整選單階層樹", IsMenu = true, Path = "/system/menu-management")]
     [RequiresPermission("SYSTEM.MENU.READ")]
 
-    [EndpointSummary("系統選單樹")]
+    [EndpointSummary("選單管理")]
     [EndpointDescription("取得包含未啟用/隱藏節點之完整選單階層樹。")]
     [ProducesResponseType(typeof(Result<List<MenuItemDto>>), StatusCodes.Status200OK)]
     public async Task<IActionResult> GetFullMenuTree(CancellationToken cancellationToken)
@@ -198,7 +215,8 @@ public class MenuItemController : ApiControllerBase
                 request.ModuleName,
                 request.PermissionKey,
                 request.IsActive,
-                request.IsVisible);
+                request.IsVisible,
+                request.BlazorPath);
 
             var result = await _mediator.Send(command, cancellationToken);
             return HandleResult(result);
@@ -255,7 +273,7 @@ public class MenuItemController : ApiControllerBase
     [RequiresPermission("SYSTEM.MENU.DELETE", "刪除選單節點")]
 
     [EndpointSummary("刪除選單節點")]
-    [EndpointDescription("刪除選單節點 (若包含子節點則拒絕刪除)。")]
+    [EndpointDescription("刪除選單節點 (若包含子節點則拒絕刪除)。由功能產生的頁面會一併移出選單，同步、重啟或重建選單皆不會補回；可於系統功能管理重新開啟「作為選單頁面」。")]
     [ProducesResponseType(typeof(Result<bool>), StatusCodes.Status200OK)]
     [ProducesResponseType(StatusCodes.Status400BadRequest)]
     public async Task<IActionResult> DeleteMenuItem([FromRoute] Guid id, CancellationToken cancellationToken)
@@ -300,6 +318,46 @@ public class MenuItemController : ApiControllerBase
         {
             _logger.LogError(ex, "執行手動選單種子同步時發生例外。");
             return StatusCode(StatusCodes.Status500InternalServerError, "內部伺服器發生錯誤。");
+        }
+    }
+
+    /// <summary>
+    /// 重建選單：備份後依 Attribute 重新種子 (領域類別 → 模組 → 區塊 → 頁面)，並還原管理者的自訂內容
+    /// </summary>
+    [HttpPost("rebuild")]
+    [Function("RebuildMenu", "重建選單", Icon = "fa-solid fa-arrows-rotate", Order = 9, Description = "備份後依 Attribute 重新建立選單，並還原管理者的自訂欄位與手動新增的節點；未自訂的節點會恢復預設值。")]
+    [RequiresPermission("SYSTEM.MENU.REBUILD", "重建選單")]
+    [EndpointSummary("重建選單")]
+    [EndpointDescription("備份現有選單 (JSON) 後依 [Module] Domain、[ControllerTitle]、[Function] 重新種子，並還原自訂欄位、手動新增的節點與 Vue 路由。必須帶 confirm=true。")]
+    [ProducesResponseType(typeof(Result<string>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    public async Task<IActionResult> RebuildMenu([FromQuery] bool confirm = false, CancellationToken cancellationToken = default)
+    {
+        if (!confirm)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Title = "需要確認",
+                Detail = "此操作會重新建立全部選單節點（管理者的自訂內容會還原，未自訂的節點恢復預設值；現有選單會先備份成 JSON）。請加上 confirm=true 後再送出。",
+                Instance = HttpContext.Request.Path
+            });
+        }
+
+        try
+        {
+            _logger.LogWarning("收到清空重建選單請求（已確認）。");
+            var backupPath = await _menuSeedService.RebuildMenusAsync(cancellationToken);
+
+            // 權限樹的模組 / 功能排序與標題取自選單，重建後需重算
+            _memoryCache.Remove(SGSFramework.Core.Abstractions.Entities.Controller.FunctionStatusRules.PermissionTreeCacheKey);
+
+            return Ok(Result.Success(backupPath ?? string.Empty));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "清空重建選單時發生例外，交易已回復，現有選單未被刪除。");
+            return StatusCode(StatusCodes.Status500InternalServerError, "重建選單失敗，現有選單未被變更。");
         }
     }
 }

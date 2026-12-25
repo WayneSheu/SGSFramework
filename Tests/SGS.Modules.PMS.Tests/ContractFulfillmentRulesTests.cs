@@ -119,6 +119,30 @@ public class ContractFulfillmentRulesTests
         ContractFulfillmentRules.ValidateCoopItem("x", null, Mon, 31).Should().Contain("通知期限");
     }
 
+    [Theory]
+    [InlineData(null, null, null, null)]
+    [InlineData("王小明", "陳經理", "chen@client.com", null)]
+    [InlineData(null, null, "  ", null)]
+    [InlineData(null, null, "no-at-sign", "Email")]
+    [InlineData(null, null, "a@b", "Email")]
+    [InlineData(null, null, "a b@c.com", "Email")]
+    [InlineData(null, null, "@c.com", "Email")]
+    public void CoopContacts_Validation(string? owner, string? client, string? email, string? expectContains)
+    {
+        var result = ContractFulfillmentRules.ValidateCoopContacts(owner, client, email);
+        if (expectContains is null) result.Should().BeNull();
+        else result.Should().Contain(expectContains);
+    }
+
+    [Fact]
+    public void CoopContacts_LengthLimits()
+    {
+        ContractFulfillmentRules.ValidateCoopContacts(new string('a', 101), null, null).Should().Contain("負責人");
+        ContractFulfillmentRules.ValidateCoopContacts(null, new string('a', 101), null).Should().Contain("窗口");
+        ContractFulfillmentRules.NullIfBlank("  ").Should().BeNull();
+        ContractFulfillmentRules.NullIfBlank(" x ").Should().Be("x");
+    }
+
     [Fact]
     public void NoticeText_Validation()
     {

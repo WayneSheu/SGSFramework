@@ -49,9 +49,9 @@ public sealed class RoleManagementController(
     /// 取得系統所有角色清單（自動過濾軟刪除項目）
     /// </summary>
     [HttpGet]
-    [Function("GetAllRoles", "查詢角色列表", Icon = "fa-solid fa-list", Order = 1, Description = "取得系統所有有效角色清單，包含角色名稱、代碼、描述、階層數值與系統角色標記等資訊", IsMenu = true)]
+    [Function("GetAllRoles", "角色清單", Icon = "fa-solid fa-list", Order = 1, Description = "取得系統所有有效角色清單，包含角色名稱、代碼、描述、階層數值與系統角色標記等資訊", IsMenu = true)]
     [RequiresPermission("SYSTEM.ROLEMANAGEMENT.READ")]
-    [EndpointSummary("查詢角色列表")]
+    [EndpointSummary("角色清單")]
     [EndpointDescription("取得系統所有有效角色清單，包含角色名稱、代碼、描述、階層數值與系統角色標記等資訊。")]
     [ProducesResponseType(typeof(Result<List<RoleDto>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]

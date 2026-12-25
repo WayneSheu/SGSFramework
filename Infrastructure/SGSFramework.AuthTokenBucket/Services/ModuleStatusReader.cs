@@ -17,6 +17,18 @@ public interface IModuleStatusReader
     Task<HashSet<string>> GetInactiveModuleNamesAsync(CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// 取得「模組管理」有登記的模組名稱 (含已停用，不含已卸載標記者)，並一律包含核心模組。
+    /// 從未安裝或已卸載的模組不在其中；供權限清單等維護畫面隱藏殘留的歷史資料列。
+    /// </summary>
+    Task<HashSet<string>> GetInstalledModuleNamesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 取得「可用」的模組名稱 (不分大小寫)：模組管理有登記、已啟用，且未被卸載標記。
+    /// 從未安裝、已停用與已卸載的模組皆不在其中；供「外掛模組專屬的設定」判斷是否應顯示。
+    /// </summary>
+    Task<HashSet<string>> GetActiveModuleNamesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// 取得已停用的權限鍵值與原因：使用該鍵值的系統功能 (ControllerMetadata) 全部停用 (手動停用或所屬模組停用) 時視為停用。
     /// 僅部分功能停用時權限仍可指派 (其餘功能仍需此權限)。
     /// </summary>
@@ -51,7 +63,39 @@ public sealed class ModuleStatusReader(ITokenDbContext dbContext) : IModuleStatu
             .ToListAsync(cancellationToken)
             .ConfigureAwait(false);
 
-        return names.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // 已卸載的模組（記憶體標記）視同停用：其 API 被攔截、選單隱藏、權限不可再指派
+        var set = names.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var removed in FunctionStatusRules.GetRemovedModuleNames()) set.Add(removed);
+        return set;
+    }
+
+    public async Task<HashSet<string>> GetInstalledModuleNamesAsync(CancellationToken cancellationToken = default)
+    {
+        var names = await _dbContext.Set<ModuleMetadata>()
+            .AsNoTracking()
+            .Select(m => m.ModuleName)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var set = names.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        foreach (var removed in FunctionStatusRules.GetRemovedModuleNames()) set.Remove(removed);
+        set.Add(FunctionStatusRules.ProtectedModuleName);
+        return set;
+    }
+
+    public async Task<HashSet<string>> GetActiveModuleNamesAsync(CancellationToken cancellationToken = default)
+    {
+        var names = await _dbContext.Set<ModuleMetadata>()
+            .AsNoTracking()
+            .Where(m => m.IsActive)
+            .Select(m => m.ModuleName)
+            .ToListAsync(cancellationToken)
+            .ConfigureAwait(false);
+
+        var set = names.ToHashSet(StringComparer.OrdinalIgnoreCase);
+        // 已卸載的模組（記憶體標記）即使資料列尚未清除也視為不可用
+        foreach (var removed in FunctionStatusRules.GetRemovedModuleNames()) set.Remove(removed);
+        return set;
     }
 
     public async Task<Dictionary<string, string>> GetDisabledPermissionKeysAsync(IReadOnlySet<string> inactiveModules, CancellationToken cancellationToken = default)

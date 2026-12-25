@@ -21,7 +21,7 @@ public static partial class UserManualOpenApiExtensions
         "admin", "internal", "man", "auth", "system", "system-accounts", "system-settings",
         "access-reviews", "data-protections", "database-maintenance", "database-schemas", "function-managements",
         "identity-security", "lab-audits", "lab-function-scopes", "ledger", "log-rotation", "menu-items",
-        "permissions", "role-governance", "roles", "scheduler", "spa-modules", "telemetry", "users"
+        "permissions", "role-governance", "roles", "scheduler", "telemetry", "users"
     };
 
     [GeneratedRegex(@"^/api/v\d+(?:\.\d+)?/(?<segment>[^/]+)")]

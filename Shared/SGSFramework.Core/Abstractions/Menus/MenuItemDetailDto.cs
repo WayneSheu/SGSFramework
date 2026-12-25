@@ -40,6 +40,11 @@ namespace SGSFramework.Core.Abstractions.Menus;
         /// </summary>
         public string? Path { get; init; }
 
+    /// <summary>
+    /// Blazor 前端路由路徑（選填）；未設定時沿用 Path
+    /// </summary>
+    public string? BlazorPath { get; init; }
+
         /// <summary>
         /// 前端對應 Component 組件路徑 (適用於 Vue/Blazor 動態載入)
         /// </summary>

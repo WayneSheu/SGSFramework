@@ -63,6 +63,9 @@ namespace SGSFramework.Identity.DTOs
         public string? GroupControllerIcon { get; set; }
         public int? GroupControllerOrder { get; set; }
 
+        /// <summary>顯示 Controller 是否被設為選單群組（FunctionGroupOverride.IsMenu）</summary>
+        public bool GroupControllerIsMenu { get; set; }
+
         /// <summary>功能本身是否改掛到其他 Controller</summary>
         public bool IsRelocated { get; set; }
 

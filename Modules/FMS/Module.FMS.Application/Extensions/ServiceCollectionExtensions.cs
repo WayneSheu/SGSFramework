@@ -47,6 +47,10 @@ public static class ServiceCollectionExtensions
         services.TryAddScoped<IFileAccessLogQueryService, FileAccessLogQueryService>();
         services.TryAddScoped<IFileMaintenanceService, FileMaintenanceService>();
 
+        services.TryAddScoped<IFileSettingsService, FileSettingsService>();
+        services.TryAddScoped<IFileFolderService, FileFolderService>();
+        services.TryAddScoped<IStorageConsistencyService, StorageConsistencyService>();
+
         services.AddScoped<FileManagementService>();
         services.AddScoped<IFileManagementService>(sp => sp.GetRequiredService<FileManagementService>());
 

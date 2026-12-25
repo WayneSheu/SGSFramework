@@ -24,6 +24,12 @@ public interface IPermissionChangeNotifier
     /// 不清除個別使用者的權限快取（有效權限未改變）。
     /// </summary>
     Task BroadcastAsync(string reason, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// 廣播並附帶異動類別（例如系統配置的 <c>workflow-governance</c>），讓前端只重新載入受影響的區段。
+    /// <paramref name="category"/> 為 null 時等同 <see cref="BroadcastAsync(string, CancellationToken)"/>。
+    /// </summary>
+    Task BroadcastAsync(string reason, string? category, CancellationToken cancellationToken = default);
 }
 
 /// <summary>權限快取標籤，供 UserRuntimeScopeService 建立快取時標記、異動時批次清除</summary>
@@ -80,16 +86,20 @@ public sealed class PermissionChangeNotifier(
         await NotifyUsersAsync(members.Select(m => m.Id.ToString()), reason, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task BroadcastAsync(string reason, CancellationToken cancellationToken = default)
+    public Task BroadcastAsync(string reason, CancellationToken cancellationToken = default) =>
+        BroadcastAsync(reason, null, cancellationToken);
+
+    public async Task BroadcastAsync(string reason, string? category, CancellationToken cancellationToken = default)
     {
         try
         {
+            // Category 為新增欄位；既有 Blazor 用戶端的 PermissionsChangedMessage 會忽略未知欄位，向下相容
             await hubContext.Clients.All.SendAsync(
                 PermissionsChangedEvent,
-                new { Reason = reason, ChangedAt = DateTimeOffset.UtcNow },
+                new { Reason = reason, Category = category, ChangedAt = DateTimeOffset.UtcNow },
                 cancellationToken).ConfigureAwait(false);
 
-            logger.LogInformation("[PermissionChange] 已廣播異動通知給所有連線使用者。原因: {Reason}", reason);
+            logger.LogInformation("[PermissionChange] 已廣播異動通知給所有連線使用者。原因: {Reason}，類別: {Category}", reason, category);
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

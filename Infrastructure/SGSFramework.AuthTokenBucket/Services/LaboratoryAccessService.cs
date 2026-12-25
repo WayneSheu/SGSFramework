@@ -25,9 +25,6 @@ namespace SGSFramework.AuthTokenBucket.Services
 
         public async Task<bool> ValidateUserLaboratoryAccessAsync(Guid userId, Guid tenantLabId, CancellationToken cancellationToken = default)
         {
-            ArgumentNullException.ThrowIfNull(userId);
-            ArgumentNullException.ThrowIfNull(tenantLabId);
-
             try
             {
                 // 使用共用介面取得使用者可訪問的實驗室清單 (對應 UserLabMapping)
@@ -45,8 +42,6 @@ namespace SGSFramework.AuthTokenBucket.Services
 
         public async Task<bool> ValidateLaboratoryCategoryAsync(Guid tenantLabId, string[] allowedCategories, CancellationToken cancellationToken = default)
         {
-            ArgumentNullException.ThrowIfNull(tenantLabId);
-
             if (allowedCategories == null || allowedCategories.Length == 0)
             {
                 return true;

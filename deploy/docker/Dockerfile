@@ -22,4 +22,10 @@ ENV ASPNETCORE_URLS=http://+:8080 \
     DataProtection__Certificate__PfxPath=C:/secrets/dataprotection.pfx
 
 EXPOSE 8080
+
+# 健康檢查：/health/ready 回 503 (核心資料庫 / 金鑰目錄異常) 時標記 unhealthy。
+# start-period 容納啟動時的 Migration 與外掛載入；Windows 容器無 curl，改用 PowerShell。
+HEALTHCHECK --interval=30s --timeout=10s --start-period=120s --retries=3 \
+    CMD powershell -NoProfile -Command "try { $r = Invoke-WebRequest -UseBasicParsing -TimeoutSec 5 http://localhost:8080/health/ready; if ($r.StatusCode -eq 200) { exit 0 } else { exit 1 } } catch { exit 1 }"
+
 ENTRYPOINT ["dotnet", "PhysLIMS.API.dll"]

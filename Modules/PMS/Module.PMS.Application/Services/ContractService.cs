@@ -4,6 +4,7 @@ using SGS.Modules.PMS.Application.Rules;
 using SGS.Modules.PMS.Infrastructure.Dbcontexts;
 using SGS.Modules.PMS.Infrastructure.Entities;
 using SGSFramework.Core.Paginations;
+using SGSFramework.Core.Workflows;
 
 namespace SGS.Modules.PMS.Application.Services;
 
@@ -11,7 +12,9 @@ namespace SGS.Modules.PMS.Application.Services;
 /// 專案合約管理（乙方標準版）第一期：合約主檔與條款、審約檢核表（自動比對乙方底線）、PM→法務→高階主管核決（職責分離、送審快照鎖定）、
 /// 簽約登錄、附件一／二、與 PMS 專案綁定。僅合約成員可見，非成員一律 404；客戶 Stakeholder 不在合約成員之列，看不到任何合約。
 /// </summary>
-public sealed class ContractService(PMSDbContext db, HolidayService holidays, TimeProvider clock, SGSFramework.Core.Abstractions.Governance.IWorkflowGovernanceSettings governance)
+public sealed partial class ContractService(
+    PMSDbContext db, HolidayService holidays, TimeProvider clock, SGSFramework.Core.Abstractions.Governance.IWorkflowGovernanceSettings governance,
+    IServiceProvider? services = null)
 {
     private const int MaxPageSize = 200;
     private const int MaxEvents = 200;
@@ -296,6 +299,7 @@ public sealed class ContractService(PMSDbContext db, HolidayService holidays, Ti
         var problems = ContractRules.ValidateSubmit(c, c.ReviewItems.ToList(), Members(c), compliance);
         if (problems.Count > 0) return PmsError.Validation("尚不能送審：" + string.Join("；", problems));
 
+        var previousStatus = c.Status;
         var now = clock.GetUtcNow();
         c.Status = ContractStatus.PendingApproval;
         c.ApprovalCycle++;
@@ -309,7 +313,20 @@ public sealed class ContractService(PMSDbContext db, HolidayService holidays, Ti
         db.ContractEvents.Add(NewEvent(c.Id, ContractEventType.Submitted,
             $"送審（第 {c.ApprovalCycle} 次）；核決流程：{string.Join(" → ", steps.Select(ContractRules.StepName))}", userId, actor, now));
 
-        return await SaveAsync(userId, id, ct).ConfigureAwait(false);
+        var workflow = await WorkflowLauncherAsync(ct).ConfigureAwait(false);
+        var startRequest = workflow is null ? null : await BuildStartRequestAsync(c, steps, userId, actor, ct).ConfigureAwait(false);
+        var saved = await SaveAsync(userId, id, ct).ConfigureAwait(false);
+        if (workflow is null || startRequest is null || !saved.IsSuccess) return saved;
+
+        // 送審先落庫（含快照雜湊），再起單；起單失敗則復原送審，避免出現無人可簽的核決中合約
+        var started = await workflow.StartAsync(startRequest, ct).ConfigureAwait(false);
+        if (!started.Started)
+        {
+            await RevertSubmitAsync(id, previousStatus, userId, actor, $"無法啟動簽核流程：{started.Error}", ct).ConfigureAwait(false);
+            return PmsError.Validation($"無法啟動簽核流程：{started.Error}");
+        }
+
+        return await GetAsync(userId, id, ct).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -328,6 +345,9 @@ public sealed class ContractService(PMSDbContext db, HolidayService holidays, Ti
         if (c.Status != ContractStatus.PendingApproval) return PmsError.Conflict("PMS.INVALID_TRANSITION", "僅待核決的合約可撤回送審。");
         if (string.IsNullOrWhiteSpace(request.Comment)) return PmsError.Validation("撤回送審請填寫原因。");
         if (request.Comment.Length > 1000) return PmsError.Validation("原因不得超過 1000 字。");
+
+        if (InstalledLauncher() is { } launcher)
+            await launcher.WithdrawAsync(WorkflowModule, WorkflowKey(c.Id, c.ApprovalCycle), userId.ToString(), "送審者撤回合約送審", ct).ConfigureAwait(false);
 
         var now = clock.GetUtcNow();
         c.Status = ContractStatus.Negotiating;
@@ -368,6 +388,8 @@ public sealed class ContractService(PMSDbContext db, HolidayService holidays, Ti
         var c = loaded.Value!;
 
         if (c.Status != ContractStatus.PendingApproval) return PmsError.Conflict("PMS.INVALID_TRANSITION", "合約目前不在核決中。");
+        if (await InWorkflowAsync(c, ct).ConfigureAwait(false))
+            return PmsError.Conflict("PMS.IN_WORKFLOW", "此合約由工作流程簽核中，請簽核人至「我的待辦」處理。");
 
         var required = ContractRules.RequiredSteps(c.ReviewItems, ContractRules.AutoFlags(c));
         var cycle = c.Approvals.Where(a => a.Cycle == c.ApprovalCycle).ToList();
@@ -907,6 +929,12 @@ public sealed class ContractService(PMSDbContext db, HolidayService holidays, Ti
         var members = Members(c);
         var flags = ContractRules.AutoFlags(c);
         var (next, canDecide, required, blockedReason) = Decision(c, userId, await governance.IsContractSeparationRequiredAsync(ct).ConfigureAwait(false));
+        var inWorkflow = c.Status == ContractStatus.PendingApproval && await InWorkflowAsync(c, ct).ConfigureAwait(false);
+        if (inWorkflow)
+        {
+            canDecide = false;
+            blockedReason = null;
+        }
         var manage = ContractRules.CanManage(userId, members);
         var editable = ContractRules.CanEditTerms(c.Status);
         var allowed = ManualStatusTargets.Where(t => ContractRules.CanTransition(c.Status, t)).ToList();
@@ -959,7 +987,7 @@ public sealed class ContractService(PMSDbContext db, HolidayService holidays, Ti
             c.Projects.Where(p => p.Project is not null).OrderBy(p => p.Project!.Code)
                 .Select(p => new ContractProjectDto(p.ProjectId, p.Project!.Code, p.Project.Name, p.Project.Status, p.CreatedBy, p.CreatedAtUtc)).ToList(),
             attachments.Select(ContractAttachmentService.ToDto).ToList(),
-            events, actions, c.CreatedBy, c.CreatedAtUtc, Convert.ToBase64String(c.RowVersion), complianceDtos);
+            events, actions, c.CreatedBy, c.CreatedAtUtc, Convert.ToBase64String(c.RowVersion), complianceDtos, inWorkflow);
     }
 
     // ---------- 產業合規清單 ----------

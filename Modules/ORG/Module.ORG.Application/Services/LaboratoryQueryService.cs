@@ -1,43 +1,37 @@
-﻿using Microsoft.EntityFrameworkCore;
-using SGS.Modules.ORG.Application.Reports.Dtos;
-using SGS.Modules.ORG.Infrastructure.Dbcontexts;
+﻿using SGS.Modules.ORG.Application.Reports.Dtos;
+using SGS.Modules.ORG.Application.Reports.Samples;
 using System;
 using System.Collections.Generic;
 using System.Text;
 
 namespace SGS.Modules.ORG.Application.Services
 {
+    /// <summary>
+    /// ME 實驗室報表查詢服務。<b>目前資料來源為 <see cref="MELaboratorySampleData"/> 範例資料</b>
+    /// （原本查 ORG 組織表，但類別與負責人欄位不存在，PDF 會是空白欄位）；日後改為真實資料時替換這裡即可。
+    /// </summary>
     public class LaboratoryQueryService : ILaboratoryQueryService
     {
-        private readonly ORGDbContext _context;
-
-        public LaboratoryQueryService(ORGDbContext context)
+        public Task<LaboratoryListReportDto> GetReportDataAsync(string operatorName, string targetLabId, LaboratoryQueryRequest request)
         {
-            _context = context;
-        }
+            var items = MELaboratorySampleData.FilterLaboratories(request);
 
-        public async Task<LaboratoryListReportDto> GetReportDataAsync(string operatorName,string targetLabId, LaboratoryQueryRequest request)
-        {
-            // 透過 ORGDbContext 進行資料庫查詢
-            var items = await _context.Organizations
-                .AsNoTracking()
-                .Select(l => new LaboratoryItemDto
-                {
-                    LabCode = l.Code,
-                    LabName = l.Name,
-                    //Category = l.Category,
-                    Location = l.Location,
-                    //Manager = l.Manager,
-                    Status = l.IsActive? "Active": "Inactive"
-                })
-                .ToListAsync();
-
-            return new LaboratoryListReportDto
+            return Task.FromResult(new LaboratoryListReportDto
             {
                 OperatorName = operatorName,
                 QueryDate = DateTime.Now.ToString("yyyy-MM-dd HH:mm"),
+                QueryContext = "ME 實驗室範例資料（依查詢條件篩選）",
                 Details = items
-            };
+            });
         }
+
+        public Task<IReadOnlyList<LaboratoryItemDto>> SearchLaboratoriesAsync(LaboratoryQueryRequest request, CancellationToken cancellationToken = default) =>
+            Task.FromResult(MELaboratorySampleData.FilterLaboratories(request));
+
+        public Task<IReadOnlyList<MeReportItemDto>> GetReportsByCategoryAsync(string categoryCode, CancellationToken cancellationToken = default) =>
+            Task.FromResult(MELaboratorySampleData.ReportsByCategory(categoryCode));
+
+        public Task<MeReportItemDto?> GetReportAsync(string reportNo, CancellationToken cancellationToken = default) =>
+            Task.FromResult(MELaboratorySampleData.FindReport(reportNo));
     }
 }

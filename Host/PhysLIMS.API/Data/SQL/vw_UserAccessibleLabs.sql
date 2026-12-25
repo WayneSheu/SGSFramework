@@ -8,7 +8,7 @@ GO
 SET QUOTED_IDENTIFIER OFF
 GO
 
-CREATE   VIEW [org].[vw_UserAccessibleLabs] AS
+CREATE OR ALTER VIEW [org].[vw_UserAccessibleLabs] AS
     WITH Level1Orgs AS (
         SELECT 
             Id,
@@ -31,13 +31,18 @@ CREATE   VIEW [org].[vw_UserAccessibleLabs] AS
         ISNULL(p.Id, lab.Id) AS ParentLabId,
         ISNULL(p.TenantLabId, lab.TenantLabId) AS ParentTenantLabId,
         ISNULL(p.Code, lab.Code) AS ParentLabCode,
-        ISNULL(p.Name, lab.Name) AS ParentLabName
+        ISNULL(p.Name, lab.Name) AS ParentLabName,
+        ul.AssignmentType,
+        ul.EffectiveDate,
+        ul.ExpiryDate
     FROM [core].[UserLabMappings] ul WITH (NOLOCK)
     INNER JOIN [org].[Organization] lab WITH (NOLOCK) 
         ON ul.TenantLabId = lab.TenantLabId
     LEFT JOIN Level1Orgs p 
         ON CAST(lab.NodePath AS hierarchyid).IsDescendantOf(CAST(p.NodePath AS hierarchyid)) = 1
-    WHERE ul.IsActive = 1 AND lab.IsActive = 1 AND lab.IsDeleted = 0;
+    WHERE ul.IsActive = 1 AND lab.IsActive = 1 AND lab.IsDeleted = 0
+      AND ul.EffectiveDate <= SYSDATETIMEOFFSET()
+      AND (ul.ExpiryDate IS NULL OR ul.ExpiryDate >= SYSDATETIMEOFFSET());
 GO
 
 

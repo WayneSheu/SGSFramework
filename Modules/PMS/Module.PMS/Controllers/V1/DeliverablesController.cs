@@ -28,7 +28,6 @@ namespace SGS.Modules.PMS.Controllers.V1;
 [ControllerTitle("交付物管理", Icon = "fa-solid fa-folder-tree", Order = 33, Description = "專案文件上傳、浮水印檢視、下載與命名檢查")]
 [Produces(MediaTypeNames.Application.Json)]
 public sealed class DeliverablesController(
-    ProjectService projects,
     DeliverableFileService deliverables,
     TimeProvider timeProvider) : PmsControllerBase
 {

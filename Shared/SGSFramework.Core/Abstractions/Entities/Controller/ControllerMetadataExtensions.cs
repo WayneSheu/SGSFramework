@@ -1,4 +1,4 @@
-﻿// ==========================================
+// ==========================================
 // 檔案路徑: src/SGSFramework/Core/Abstractions/Entities/Controller/ControllerMetadataExtensions.cs
 // 架構層級: Core Abstractions Layer (無須參考 AuthTokenBucket)
 // ==========================================
@@ -10,6 +10,9 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Reflection;
 using System.Text.Json;
+
+// 刻意保留對已廢棄 [Menu] 屬性的相容讀取（舊模組尚未遷移至 [ControllerTitle]/[Function]），故於本檔抑制 CS0618。
+#pragma warning disable CS0618
 
 namespace SGSFramework.Core.Abstractions.Entities.Controller
 {
@@ -70,11 +73,21 @@ namespace SGSFramework.Core.Abstractions.Entities.Controller
                 if (attrName == "RequireLaboratoryAttribute")
                 {
                     labCategories = ExtractCategoriesFromAttributeData(attrData);
+                    var ruleKeyArg = attrData.NamedArguments.FirstOrDefault(n => n.MemberName == "RuleKey");
+                    if (ruleKeyArg.TypedValue.Value is string ruleKey && !string.IsNullOrWhiteSpace(ruleKey))
+                    {
+                        customAttrsInfo["RequireLaboratoryRuleKey"] = ruleKey;
+                    }
                 }
                 // 抓取 RequireReportCategoryAttribute
                 else if (attrName == "RequireReportCategoryAttribute")
                 {
                     reportCategories = ExtractCategoriesFromAttributeData(attrData);
+                    var reportRuleKeyArg = attrData.NamedArguments.FirstOrDefault(n => n.MemberName == "RuleKey");
+                    if (reportRuleKeyArg.TypedValue.Value is string reportRuleKey && !string.IsNullOrWhiteSpace(reportRuleKey))
+                    {
+                        customAttrsInfo["RequireReportCategoryRuleKey"] = reportRuleKey;
+                    }
                 }
             }
 

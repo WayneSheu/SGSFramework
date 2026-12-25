@@ -13,6 +13,17 @@ public static class FileMetadataMapping
         return new FileMetadataDto(
             e.Id, e.OriginalFileName, e.Extension, e.ContentType, e.FileSize, e.Sha256, e.Category, e.StorageTarget,
             e.ReferenceType, e.ReferenceId, e.ImageWidth, e.ImageHeight, e.IsDeleted, e.DeletedAtUtc, e.CreatedBy, e.CreatedAtUtc,
-            IsEncrypted: e.EncryptionVersion is not null);
+            IsEncrypted: e.EncryptionVersion is not null,
+            Folder: FolderOf(e.StoredKey),
+            FolderId: e.FolderId,
+            Classification: e.Classification,
+            Description: e.Description);
+    }
+
+    /// <summary>儲存鍵為「[資料夾/]yyyy/MM/檔名」，去除最後三段即為資料夾</summary>
+    public static string? FolderOf(string storedKey)
+    {
+        var segments = storedKey.Split('/');
+        return segments.Length > 3 ? string.Join('/', segments[..^3]) : null;
     }
 }

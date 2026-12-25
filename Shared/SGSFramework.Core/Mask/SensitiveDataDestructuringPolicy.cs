@@ -20,7 +20,7 @@ namespace SGSFramework.Core.Mask
             _maskService = maskService;
         }
 
-        public bool TryDestructure(object value, ILogEventPropertyValueFactory propertyFactory, out LogEventPropertyValue? result)
+        public bool TryDestructure(object value, ILogEventPropertyValueFactory propertyFactory, [System.Diagnostics.CodeAnalysis.NotNullWhen(true)] out LogEventPropertyValue? result)
         {
             var type = value.GetType();
 

@@ -7,6 +7,7 @@ using Microsoft.Extensions.Options;
 using Microsoft.Web.Administration;
 using PhysLIMS.API.Dbcontexts;
 using PhysLIMS.API.Extensions;
+using PhysLIMS.API.Health;
 using Scalar.AspNetCore;
 using Serilog;
 using SGSFramework.ApiInfrastructure.Bootstrappers;
@@ -24,7 +25,6 @@ using SGSFramework.Core.Security.FieldEncryption;
 using SGSFramework.ModulePlugin.Extensions;
 using SGSFramework.ModulePlugin.Systems.Controller.Providers;
 using SGSFramework.Persistent.Repositories.Generally;
-using SGSFramework.SPAModulePlugin.Application.Queries;
 using SGSFramework.SystemLog.Extensions;
 using SGSFramework.SystemLog.Middlewares;
 
@@ -73,6 +73,9 @@ try
     Log.Information("Data Protection 金鑰保護：{Mode} ({Reason})，金鑰路徑：{KeysPath}",
         dataProtectionSetup.Mode, dataProtectionSetup.Reason, dataProtectionSetup.KeysPath);
 
+    // 健康檢查：匿名 live / ready / startup 端點 + 內建探針（外掛探針以 DI 註冊 IHealthProbe 即被聚合）
+    builder.Services.AddPhysLimsHealth(config, dataProtectionSetup);
+
     // 2. 註冊多版本 API 控制與 OpenAPI/Scalar 文件 (v1, v2)
     builder.Services.AddEnterpriseApiVersioningAndDocs();
 
@@ -84,7 +87,12 @@ try
 
     // 5. 跨域政策、例外處理與 Token Bucket 身分驗證
     builder.Services.AddEnterpriseCorsPolicy(config);
-    builder.Services.AddProblemDetails();
+    builder.Services.AddProblemDetails(options =>
+    {
+        // 非 MVC 路徑（例外處理器、狀態碼頁面）同樣附帶 traceId，與 MVC 全域篩選器輸出一致
+        options.CustomizeProblemDetails = context =>
+            SGSFramework.Core.Controllers.Filters.ProblemDetailsTraceIdFilter.ApplyTraceId(context.ProblemDetails, context.HttpContext);
+    });
     builder.Services.AddExceptionHandler<GlobalExceptionHandler>();
 
     // 排程管理 (Hangfire) 已改為外掛模組 SGS.Modules.SCH，由 AddModulePlugin 載入（早於 AddTokenBucketSecurity，權限掃描可見其控制器）
@@ -101,8 +109,7 @@ try
     builder.Services.AddMediatR(cfg =>
     {
         cfg.RegisterServicesFromAssemblies(
-         typeof(GetFullMenuTreeQueryHandler).Assembly,
-         typeof(GetAuthorizedSPAModulesQueryHandler).Assembly //掃描 SPAModulePlugin 的 Handlers
+         typeof(GetFullMenuTreeQueryHandler).Assembly
      );
     });
 
@@ -124,8 +131,11 @@ try
 
     // 強制移除 SGSFramework 核心注入的 Negotiate 啟動防呆檢查
     var negotiateFilters = builder.Services
+        // AddNegotiate() 以「實例」註冊此 StartupFilter（ImplementationType 為 null），
+        // 故須同時比對 ImplementationInstance / ImplementationType，否則 IIS 啟用 Windows 驗證時會啟動失敗。
         .Where(s => s.ServiceType.Name == "IStartupFilter" &&
-                    s.ImplementationType?.Name == "NegotiateOptionsValidationStartupFilter")
+                    (s.ImplementationType?.Name == "NegotiateOptionsValidationStartupFilter" ||
+                     s.ImplementationInstance?.GetType().Name == "NegotiateOptionsValidationStartupFilter"))
         .ToList();
 
     foreach (var filter in negotiateFilters)
@@ -197,6 +207,14 @@ try
     app.UseCors(CorsSettingsOptions.PolicyName);
     app.UseMiddleware<CorsLoggingMiddleware>();
 
+    // RFC 9457：認證挑戰 (401)、授權拒絕 (403)、限流 (429)、找不到路由 (404) 等由中介軟體直接設定狀態碼、
+    // 沒有回應內容的情況，統一補上 application/problem+json（含 traceId，見 AddProblemDetails 的 CustomizeProblemDetails）。
+    // 僅作用於 API 與健康檢查路徑，且只在回應尚無內容時補寫，不會變動 WWW-Authenticate 等既有標頭（前端依賴 invalid_token 判斷）。
+    app.UseWhen(
+        context => context.Request.Path.StartsWithSegments("/api", StringComparison.OrdinalIgnoreCase) ||
+                   context.Request.Path.StartsWithSegments("/health", StringComparison.OrdinalIgnoreCase),
+        branch => branch.UseStatusCodePages());
+
     // ====================================================
     // 【企業級架構分流】依據 EnableSpaHosting 決定執行模式
     // ====================================================
@@ -232,6 +250,7 @@ try
         // 顯式啟用路由中間件
         app.UseRouting();
         app.UseRouteContextAnalysis(); // 將模組 / 操作名稱注入日誌上下文（需在 UseRouting 之後）
+        app.UsePhysLimsHealthPipeline();
         app.UseAuthentication();
         app.UseAuthorization();
 
@@ -251,6 +270,7 @@ try
         app.MapOpenApi();
         app.MapCustomScalarApiReference();
         app.MapControllers();
+        app.MapPhysLimsHealth();
         app.MapTokenBucketHubs(); // 工作階段即時通知 (SignalR)
 
         var changeProvider = app.Services.GetRequiredService<IDynamicActionDescriptorChangeProvider>();
@@ -266,12 +286,14 @@ try
 
         app.UseRouting();
         app.UseRouteContextAnalysis(); // 將模組 / 操作名稱注入日誌上下文（需在 UseRouting 之後）
+        app.UsePhysLimsHealthPipeline();
         app.UseAuthentication();
         app.UseAuthorization();
 
         app.MapOpenApi();
         app.MapCustomScalarApiReference();
         app.MapControllers();
+        app.MapPhysLimsHealth();
         app.MapTokenBucketHubs(); // 工作階段即時通知 (SignalR)
 
         //當使用者造訪根目錄 (/) 時，自動重新導向至 Scalar API 文件頁面
@@ -296,4 +318,6 @@ catch (Exception ex)
 finally
 {
     Log.CloseAndFlush();
+    // 部署模組後的自動重新啟動（僅 ModularSettings:SelfRelaunch = true 的本機開發環境；此時連接埠已釋放）
+    SGSFramework.ModulePlugin.Systems.Module.Loaders.ApplicationSelfRelaunch.StartIfRequested();
 }

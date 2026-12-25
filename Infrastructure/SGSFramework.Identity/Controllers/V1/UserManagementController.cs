@@ -1,4 +1,6 @@
-﻿// ==========================================
+using SGSFramework.Core.Abstractions.Identities;
+using SGSFramework.AuthTokenBucket.Filters;
+// ==========================================
 // 檔案路徑: src/Presentation/SGSFramework.Identity/Controllers/v1/UserManagementController.cs
 // 架構層級: Presentation / API Controller Layer (Thin Controller with ResetPassword delegated to Service)
 // ==========================================
@@ -58,9 +60,9 @@ public sealed class UserManagementController(
     /// </summary>
     [HttpGet]
     [Obsolete("此說明會顯示在編譯警告中：本介面已過時，請改呼叫分頁版的 GetPagedUsers()。")]
-    [Function("GetUsers", "查詢使用者列表", Icon = "fa-solid fa-users", Order = 9, Description = "取得系統所有有效使用者清單，包含帳號、Email、驗證狀態與所屬角色等資訊", IsMenu = true)]
+    [Function("GetUsers", "使用者管理", Icon = "fa-solid fa-users", Order = 9, Description = "取得系統所有有效使用者清單，包含帳號、Email、驗證狀態與所屬角色等資訊", IsMenu = true)]
     [RequiresPermission("SYSTEM.USERMANAGEMENT.READ")]
-    [EndpointSummary("查詢使用者列表")]
+    [EndpointSummary("使用者管理")]
     [EndpointDescription("取得系統所有有效使用者清單，包含帳號、Email、驗證狀態與所屬角色等資訊")]
     [ProducesResponseType(typeof(Result<List<UserDto>>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
@@ -125,7 +127,7 @@ public sealed class UserManagementController(
     /// 分頁條件查詢使用者列表 (採用 POST 請求與 Request Body 傳遞複雜查詢與排序參數)
     /// </summary>
     [HttpPost("search")]
-    [Function("GetPagedUsers", "分頁查詢使用者", Icon = "fa-solid fa-users", Order = 1, Description = "分頁取得系統使用者清單，支援關鍵字搜尋、條件過濾與進階排序", IsMenu = true)]
+    [Function("GetPagedUsers", "分頁查詢使用者", Icon = "fa-solid fa-users", Order = 1, Description = "分頁取得系統使用者清單，支援關鍵字搜尋、條件過濾與進階排序")]
     [RequiresPermission("SYSTEM.USERMANAGEMENT.READ")]
     [EndpointSummary("分頁查詢使用者")]
     [EndpointDescription("分頁取得系統使用者清單，支援關鍵字搜尋、條件過濾與進階排序。")]
@@ -318,6 +320,7 @@ public sealed class UserManagementController(
     /// 更新使用者基本資料與角色配置
     /// </summary>
     [HttpPut("{id:guid}")]
+    [RequiresMemberScope]
     [Function("UpdateUser", "更新使用者", Icon = "fa-solid fa-user-pen", Order = 4, Description = "更新指定使用者的基本屬性及角色授權配置")]
     [RequiresPermission("SYSTEM.USERMANAGEMENT.UPDATE", "編輯使用者")]
     [EndpointSummary("更新使用者")]
@@ -366,6 +369,7 @@ public sealed class UserManagementController(
     /// 管理者強制重設使用者密碼
     /// </summary>
     [HttpPost("{id:guid}/reset-password")]
+    [RequiresMemberScope]
     [Function("ResetPassword", "重設密碼", Icon = "fa-solid fa-key", Order = 5, Description = "管理員主動重設指定使用者的密碼並重置憑證")]
     [RequiresPermission("SYSTEM.USERMANAGEMENT.RESETPASSWORD", "重設密碼")]
     [EndpointSummary("重設密碼")]
@@ -414,6 +418,7 @@ public sealed class UserManagementController(
     /// 刪除指定使用者
     /// </summary>
     [HttpDelete("{id:guid}")]
+    [RequiresMemberScope]
     [Function("DeleteUser", "刪除使用者", Icon = "fa-solid fa-user-slash", Order = 7, Description = "刪除指定使用者帳號並清理相關關聯與權限")]
     [RequiresPermission("SYSTEM.USERMANAGEMENT.DELETE", "刪除使用者")]
     [EndpointSummary("刪除使用者")]
@@ -458,6 +463,7 @@ public sealed class UserManagementController(
     /// 取得指定使用者的完整角色指派狀態 (包含未繫結角色)
     /// </summary>
     [HttpGet("{userId:guid}/roles")]
+    [RequiresMemberScope]
     [Function("GetUserRoleAssignment", "查詢使用者角色設定", Icon = "fa-solid fa-user-tag", Order = 10, Description = "取得特定使用者包含已指派與未指派的全系統角色")]
     [RequiresPermission("SYSTEM.USERMANAGEMENT.READ")]
     [EndpointSummary("查詢使用者角色設定")]
@@ -525,12 +531,19 @@ public sealed class UserManagementController(
 
         try
         {
+            // 前端未帶來源時，以瀏覽器 CORS Origin 標頭為準（服務層仍會以白名單驗證）
+            if (string.IsNullOrWhiteSpace(request.ClientOrigin))
+            {
+                request.ClientOrigin = Request.Headers.Origin.FirstOrDefault();
+            }
+
             var result = await _userService.ForgotPasswordAsync(request, clientIp, cancellationToken).ConfigureAwait(false);
             return HandleResult(result);
         }
         catch (Exception ex)
         {
-            _logger.LogError(ex, "忘記密碼端點發生未預期異常。Email: {Email}", request.Email);
+            // 不記錄使用者輸入的帳號 / Email（個資）
+            _logger.LogError(ex, "忘記密碼端點發生未預期異常。");
             return StatusCode(StatusCodes.Status500InternalServerError, new ProblemDetails
             {
                 Status = StatusCodes.Status500InternalServerError,
@@ -542,9 +555,99 @@ public sealed class UserManagementController(
     }
 
     /// <summary>
+    /// 忘記密碼 - 以信件中的重設記號設定新密碼（匿名）
+    /// </summary>
+    [AllowAnonymous]
+    [HttpPost("reset-password")]
+    [Function("ResetPasswordByToken", "憑記號重設密碼", Icon = "fa-solid fa-unlock-keyhole", Order = 5, Description = "使用忘記密碼信件中的重設記號設定新密碼", IsMenu = false)]
+    [EndpointSummary("憑記號重設密碼")]
+    [EndpointDescription("使用忘記密碼信件中的重設記號設定新密碼，成功後作廢所有裝置工作階段。")]
+    [ProducesResponseType(typeof(Result<bool>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> ResetPasswordByToken(
+        [FromBody] ResetPasswordRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        string clientIp = HttpContext.Connection.RemoteIpAddress?.ToString() ?? "127.0.0.1";
+
+        try
+        {
+            var result = await _userService.ResetPasswordWithTokenAsync(request, clientIp, cancellationToken).ConfigureAwait(false);
+            return HandleResult(result);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "憑記號重設密碼端點發生未預期異常。");
+            return StatusCode(StatusCodes.Status500InternalServerError, new ProblemDetails
+            {
+                Status = StatusCodes.Status500InternalServerError,
+                Title = "伺服器內部錯誤",
+                Detail = "重設密碼時發生系統異常，請聯繫系統管理員。",
+                Instance = HttpContext.Request.Path
+            });
+        }
+    }
+
+    /// <summary>
+    /// 管理者解鎖使用者（解除登入失敗鎖定 / 已鎖定狀態）
+    /// </summary>
+    [HttpPost("{id:guid}/unlock")]
+    [RequiresMemberScope]
+    [Function("UnlockUser", "解鎖使用者", Icon = "fa-solid fa-lock-open", Order = 6, Description = "管理員解除指定使用者的登入失敗鎖定或已鎖定狀態", IsMenu = false)]
+    [RequiresPermission("SYSTEM.USERMANAGEMENT.UNLOCK", "解鎖使用者")]
+    [EndpointSummary("解鎖使用者")]
+    [EndpointDescription("管理員解除指定使用者的登入失敗鎖定或已鎖定狀態，並記錄於資安稽核。")]
+    [ProducesResponseType(typeof(Result<bool>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> UnlockUser(
+        [FromRoute] Guid id,
+        [FromBody] UnlockUserRequest? request,
+        CancellationToken cancellationToken = default)
+    {
+        if (id == Guid.Empty)
+        {
+            return BadRequest(new ProblemDetails
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Title = "無效的請求參數",
+                Detail = "必須提供有效的使用者識別碼。",
+                Instance = HttpContext.Request.Path
+            });
+        }
+
+        try
+        {
+            var result = await _userService.UnlockUserAsync(
+                id, CurrentUserId, request?.Reason, CurrentClientIp, cancellationToken).ConfigureAwait(false);
+            return HandleResult(result);
+        }
+        catch (OperationCanceledException)
+        {
+            return StatusCode(StatusCodes.Status499ClientClosedRequest);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "解鎖使用者時發生未預期異常。UserId: {UserId}", id);
+            return StatusCode(StatusCodes.Status500InternalServerError, new ProblemDetails
+            {
+                Status = StatusCodes.Status500InternalServerError,
+                Title = "伺服器內部錯誤",
+                Detail = "解鎖使用者作業時發生系統異常。",
+                Instance = HttpContext.Request.Path
+            });
+        }
+    }
+
+    /// <summary>
     /// 變更密碼 (登入狀態情境：驗證舊密碼並換新密碼，強制執行登出聯防)
     /// </summary>
     [Authorize]
+    [AuthenticatedOnly] // 任何已登入使用者皆可變更自己的密碼，不受控制器層級「使用者管理」權限限制
     [HttpPost("change-password")]
     [Function("ChangePassword", "變更密碼", Icon = "fa-solid fa-lock-rotate", Order = 7, Description = "使用者登入狀態下變更密碼，並觸發資安聯防註銷其他裝置 Session")]
     [EndpointSummary("變更密碼")]
@@ -602,6 +705,9 @@ public sealed class UserManagementController(
     /// 指派或更新指定使用者的角色清單
     /// </summary>
     [HttpPut("{userId:guid}/roles")]
+    [RequiresMemberScope]
+    [DenyRuleWrite("Roles")]
+    [EnforceGrantCeiling(GrantKind.Roles)]
     [Function("AssignUserRoles", "指派使用者角色", Icon = "fa-solid fa-user-tag", Order = 12, Description = "更新指定使用者的系統角色授權歸屬")]
     [RequiresPermission("SYSTEM.USERMANAGEMENT.UPDATE", "編輯使用者")]
     [EndpointSummary("指派使用者角色")]
@@ -657,6 +763,7 @@ public sealed class UserManagementController(
     /// 變更使用者帳號狀態 (支援企業級 UserStatus 列舉與稽核原因)
     /// </summary>
     [HttpPatch("{id:guid}/status")]
+    [RequiresMemberScope]
     [Function("ChangeUserStatus", "變更使用者狀態", Icon = "fa-solid fa-user-lock", Order = 6, Description = "精確變更指定使用者的系統存取狀態（如啟用、停用、鎖定等）")]
     [RequiresPermission("SYSTEM.USERMANAGEMENT.UPDATE", "編輯使用者")]
     [EndpointSummary("變更使用者狀態")]

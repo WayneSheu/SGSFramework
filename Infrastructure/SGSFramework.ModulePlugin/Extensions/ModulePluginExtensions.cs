@@ -213,7 +213,7 @@ public static class ModulePluginExtensions
                 logger.LogWarning(">>> [Warning] 當前宿主 (IHost) 未實作 IApplicationBuilder，跳過 Web 相關中間件註冊。");
             }
 
-            logger.LogInformation(">>> 模組 {Name} 初始化完成。", module.ModuleName);
+            logger.LogInformation(">>> 模組 {ModuleName} 初始化完成。", module.ModuleName);
         }
         catch (Exception ex)
         {
@@ -234,21 +234,21 @@ public static class ModulePluginExtensions
 
         if (pendingList.Count > 0)
         {
-            logger.LogInformation(">>> 發現模組 {Name} 有 {Count} 個待處理遷移...", moduleName, pendingList.Count);
+            logger.LogInformation(">>> 發現模組 {ModuleName} 有 {Count} 個待處理遷移...", moduleName, pendingList.Count);
             try
             {
                 await migrationService.MigrateAsync().ConfigureAwait(false);
-                logger.LogInformation(">>> 模組 {Name} 資料庫遷移成功。", moduleName);
+                logger.LogInformation(">>> 模組 {ModuleName} 資料庫遷移成功。", moduleName);
             }
             catch (MigrationException mex)
             {
-                logger.LogError(mex, ">>> 模組 {Name} 遷移失敗: {Message}", moduleName, mex.Message);
+                logger.LogError(mex, ">>> 模組 {ModuleName} 遷移失敗: {Message}", moduleName, mex.Message);
                 throw;
             }
         }
         else
         {
-            logger.LogInformation(">>> 模組 {Name} 遷移已是最新狀態。", moduleName);
+            logger.LogInformation(">>> 模組 {ModuleName} 遷移已是最新狀態。", moduleName);
         }
     }
 
@@ -294,7 +294,7 @@ public static class ModulePluginExtensions
 
     private static void LogModuleException(Exception ex, string moduleName)
     {
-        Log.Fatal(">>> [Critical] 模組 {Name} 初始化發生嚴重異常: {Msg}", moduleName, ex.Message);
+        Log.Fatal(">>> [Critical] 模組 {ModuleName} 初始化發生嚴重異常: {Msg}", moduleName, ex.Message);
 
         var inner = ex.InnerException;
         int level = 1;

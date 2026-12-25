@@ -28,11 +28,11 @@ public class PhysLIMSDbContext : BaseIdentityDbContext<ApplicationUser, Applicat
     }
 
     public DbSet<OutboxMessage> OutboxMessages { get; set; } = null!;
-    public DbSet<UserRefreshToken> UserRefreshTokens { get; set; } = null!;
-    public DbSet<RemediationTicket> RemediationTickets { get; set; } = null!;
+    public new DbSet<UserRefreshToken> UserRefreshTokens { get; set; } = null!;
+    public new DbSet<RemediationTicket> RemediationTickets { get; set; } = null!;
     public DbSet<ModuleMetadata> ModuleMetadatas { get; set; } = null!;
     public DbSet<ControllerMetadata> ControllerMetadata { get; set; } = null!;
-    public DbSet<MenuItem> MenuItems { get; set; } = null!;
+    public new DbSet<MenuItem> MenuItems { get; set; } = null!;
     public DbSet<PermissionGrant> PermissionGrants { get; set; } = null!;
     public DbSet<UserResourceGrant> UserResourceGrants { get; set; } = null!;
     public DbSet<PermissionMetadata> Permissions { get; set; } = null!;

@@ -1,0 +1,12 @@
+{
+  "說明": "加入 Host\\PhysLIMS.API\\appsettings.json 的 FileManagement:Categories（與 qtn-quotation 等並列）。分類代碼需與 UploadSampleAttachmentCommandHandler.FileCategory 一致。",
+  "example-sample": {
+    "Target": "LocalPrivate",
+    "Container": "example-samples",
+    "AllowedExtensions": [ ".pdf", ".docx", ".xlsx", ".png", ".jpg", ".jpeg" ],
+    "MaxFileSizeBytes": 20971520,
+    "AllowGenericApi": false,
+    "Encrypt": true,
+    "CacheMaxAgeSeconds": 0
+  }
+}

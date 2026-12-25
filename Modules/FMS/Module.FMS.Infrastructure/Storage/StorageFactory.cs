@@ -13,10 +13,32 @@ namespace SGS.Modules.FMS.Infrastructure.Storage;
 /// （例如 RPT）仍可正常建構，實際操作才回應 503。
 /// </para>
 /// </summary>
-public sealed class StorageFactory(IOptions<FileManagementOptions> options, ILoggerFactory loggerFactory) : IStorageFactory, IDisposable
+public sealed class StorageFactory : IStorageFactory, IDisposable
 {
-    private readonly Lazy<Dictionary<StorageTarget, (IStorageProvider Provider, string DefaultContainer)>> _providers =
-        new(() => Build(options.Value, loggerFactory), LazyThreadSafetyMode.ExecutionAndPublication);
+    private readonly IOptionsMonitor<FileManagementOptions> _options;
+    private readonly ILoggerFactory _loggerFactory;
+    private readonly IDisposable? _changeSubscription;
+    private readonly List<IStorageProvider> _retired = [];
+    private volatile Lazy<Dictionary<StorageTarget, (IStorageProvider Provider, string DefaultContainer)>> _providers;
+
+    public StorageFactory(IOptionsMonitor<FileManagementOptions> options, ILoggerFactory loggerFactory)
+    {
+        _options = options;
+        _loggerFactory = loggerFactory;
+        _providers = CreateLazy();
+
+        // 配置變更（管理者儲存自訂配置）：丟棄舊驅動，下次使用時依新配置重建。
+        // 舊驅動可能仍有傳輸中的串流，不立即 Dispose，改於工廠釋放時一併處理。
+        _changeSubscription = options.OnChange(_ =>
+        {
+            var old = Interlocked.Exchange(ref _providers, CreateLazy());
+            if (!old.IsValueCreated) return;
+            lock (_retired) _retired.AddRange(old.Value.Values.Select(v => v.Provider));
+        });
+    }
+
+    private Lazy<Dictionary<StorageTarget, (IStorageProvider Provider, string DefaultContainer)>> CreateLazy() =>
+        new(() => Build(_options.CurrentValue, _loggerFactory), LazyThreadSafetyMode.ExecutionAndPublication);
 
     public IStorageProvider GetProvider(StorageTarget target) =>
         _providers.Value.TryGetValue(target, out var entry)
@@ -30,8 +52,16 @@ public sealed class StorageFactory(IOptions<FileManagementOptions> options, ILog
 
     public void Dispose()
     {
-        if (!_providers.IsValueCreated) return;
-        foreach (var (provider, _) in _providers.Value.Values)
+        _changeSubscription?.Dispose();
+        var current = _providers;
+        lock (_retired)
+        {
+            foreach (var provider in _retired) (provider as IDisposable)?.Dispose();
+            _retired.Clear();
+        }
+
+        if (!current.IsValueCreated) return;
+        foreach (var (provider, _) in current.Value.Values)
         {
             (provider as IDisposable)?.Dispose();
         }
@@ -46,6 +76,10 @@ public sealed class StorageFactory(IOptions<FileManagementOptions> options, ILog
             t => t.Key,
             t => (Create(t.Key, t.Value, value.StreamBufferSize, loggerFactory), t.Value.DefaultContainer));
     }
+
+    /// <summary>依設定建立單一儲存驅動（亦供配置頁測試連線使用）</summary>
+    public static IStorageProvider CreateProvider(StorageTarget target, StorageTargetOptions options, int bufferSize, ILoggerFactory loggerFactory) =>
+        Create(target, options, bufferSize, loggerFactory);
 
     private static IStorageProvider Create(StorageTarget target, StorageTargetOptions options, int bufferSize, ILoggerFactory loggerFactory) =>
         options.Provider switch

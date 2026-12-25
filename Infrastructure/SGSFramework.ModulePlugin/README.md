@@ -55,9 +55,11 @@ JSON{
 在本機透過 Visual Studio 開發人員命令提示字元 (Developer Command Prompt) 自行產生測試用金鑰:
 
  Bash
- sn -k MyModuleKey.snk
+ sn -k SGSFramework.snk
 
- 並將產出的金鑰放置於專案對應的相對路徑下.
+ 並將產出的金鑰放置於方案根目錄（與 SGSFramework.slnx 同層）。檔名必須為 SGSFramework.snk，各模組 csproj 以此名稱偵測金鑰。
+ 金鑰檔已列入 .gitignore，不會進版控；缺少金鑰時組件不會有強名稱，啟動時會被 AssemblySecurityVerifier 判定驗證失敗，並整批移至 plugins\quarantine 隔離區，導致模組無法載入（登入等依賴外掛的功能將出現 500）。
+ 舊檔名 MyModuleKey.snk 已停用，既有開發環境請將其重新命名或複製為 SGSFramework.snk。
 
 🔒 核心防禦與安全機制防禦維度機制說明嚴格數位簽章驗證所有載入之主模組 DLL 必須通過 AssemblySecurityVerifier 憑證校驗，違規檔案將直接阻斷載入並移至 quarantine 隔離區。附屬檔案完整隔離當外掛驗證失敗時，系統會一併將同名的 .Application.dll、.Infrastructure.dll 及其對應的 .pdb 檔案移至隔離區，確保不殘留任何非法組件。
 🔒 動態控制器安全白名單DynamicControllerLoaderExtensions 僅允許透過 ModuleLoaderExtensions 正規載入且驗證成功的合法模組名稱寫入 ControllerMetadata，杜絕未授權的中繼資料汙染。

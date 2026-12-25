@@ -1,0 +1,28 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <NoWarn>$(NoWarn);1591</NoWarn>
+    <SgsRoot>$([MSBuild]::EnsureTrailingSlash('$([MSBuild]::GetDirectoryNameOfFileAbove($(MSBuildThisFileDirectory), SGSFramework.slnx))'))</SgsRoot>
+    <SignAssembly Condition="Exists('$(MSBuildThisFileDirectory)..\..\..\SGSFramework.snk')">True</SignAssembly>
+    <SignAssembly Condition="!Exists('$(MSBuildThisFileDirectory)..\..\..\SGSFramework.snk')">False</SignAssembly>
+    <AssemblyOriginatorKeyFile Condition="Exists('$(MSBuildThisFileDirectory)..\..\..\SGSFramework.snk')">$(MSBuildThisFileDirectory)..\..\..\SGSFramework.snk</AssemblyOriginatorKeyFile>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <FrameworkReference Include="Microsoft.AspNetCore.App" />
+  </ItemGroup>
+
+<ItemGroup>
+    <ProjectReference Include="..\Module.REQ.Infrastructure\SGS.Modules.REQ.Infrastructure.csproj" />
+    <!-- 共用 JSON Logic 引擎（由 Host 主程式目錄提供，不會複製至 plugins，避免 ALC 重複型別） -->
+    <ProjectReference Include="$(SgsRoot)Shared\SGSFramework.DynamicForms\SGSFramework.DynamicForms.csproj" />
+  </ItemGroup>
+
+  <Target Name="PostBuild" AfterTargets="PostBuildEvent">
+    <Exec Command="powershell -Command &quot;&amp; { Set-AuthenticodeSignature -FilePath '$(TargetPath)' -Certificate (Get-ChildItem -Path Cert:\CurrentUser\My\DB22B4CE33AE64287F9392F3025EBCB7880BE213) -TimestampServer 'http://timestamp.digicert.com' }&quot;" />
+  </Target>
+
+</Project>

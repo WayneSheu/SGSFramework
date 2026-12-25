@@ -18,7 +18,8 @@ public sealed class FileRejectedExceptionFilterAttribute : ExceptionFilterAttrib
             Status = ex.StatusCode,
             Title = "檔案請求被拒絕",
             Detail = ex.Message,
-            Instance = context.HttpContext.Request.Path
+            Instance = context.HttpContext.Request.Path,
+            Extensions = { ["traceId"] = context.HttpContext.TraceIdentifier }
         })
         { StatusCode = ex.StatusCode };
         context.ExceptionHandled = true;

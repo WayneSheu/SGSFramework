@@ -194,12 +194,17 @@ public static class GanttRules
     }
 
     /// <summary>
-    /// 連動順延：自 <paramref name="movedIds"/> 起，沿相依往後，把開始日早於「前置結束日 + 落後 + 1」的後繼任務整段往後推（保留期間長度）。
+    /// 連動順延：自 <paramref name="movedIds"/> 起，沿相依往後，把開始日早於「前置結束日 + 落後 + 1」的後繼任務整段往後推。
+    /// 順延後的開始日落在非工作日時移到下一個工作日，並保留原本的工作天數（跳過週末與假日，補班日算工作日）；落後天數仍以日曆天計。
+    /// 未違反相依的任務不動，即使使用者刻意排在週末。
     /// 只往後推、不往前拉，且只動被牽連的任務（不會順手修正其他既有衝突）。回傳被順延的任務。
     /// </summary>
     public static IReadOnlyList<GanttShift> CascadeShifts(
-        IReadOnlyDictionary<Guid, (DateOnly Start, DateOnly End)> leaves, IReadOnlyCollection<GanttDependency> dependencies, IReadOnlyCollection<Guid> movedIds)
+        IReadOnlyDictionary<Guid, (DateOnly Start, DateOnly End)> leaves, IReadOnlyCollection<GanttDependency> dependencies, IReadOnlyCollection<Guid> movedIds,
+        WorkCalendar calendar)
     {
+        ArgumentNullException.ThrowIfNull(calendar);
+
         var outgoing = dependencies.GroupBy(d => d.PredecessorId).ToDictionary(g => g.Key, g => g.ToList());
 
         // 被牽連的任務＝自 movedIds 沿相依可達的後繼
@@ -245,8 +250,8 @@ public static class GanttRules
 
                 if (self.Start < required)
                 {
-                    var shift = required.DayNumber - self.Start.DayNumber;
-                    current[id] = (self.Start.AddDays(shift), self.End.AddDays(shift));
+                    var start = calendar.IsWorkday(required) ? required : calendar.AddWorkdays(required, 1);
+                    current[id] = (start, calendar.AddWorkdays(start, WorkdaySpan(calendar, self.Start, self.End) - 1));
                 }
             }
 
@@ -262,6 +267,16 @@ public static class GanttRules
             .Select(id => new GanttShift(id, current[id].Start, current[id].End, current[id].Start.DayNumber - original[id].Start.DayNumber))
             .OrderBy(s => s.Start)
             .ToList();
+    }
+
+    /// <summary>期間內的工作天數（含起訖日，至少 1）；整段都落在非工作日時以日曆天數計，避免順延後縮短工期。</summary>
+    public static int WorkdaySpan(WorkCalendar calendar, DateOnly start, DateOnly end)
+    {
+        ArgumentNullException.ThrowIfNull(calendar);
+
+        var total = Math.Max(end.DayNumber - start.DayNumber + 1, 1);
+        var workdays = Enumerable.Range(0, total).Count(i => calendar.IsWorkday(start.AddDays(i)));
+        return workdays > 0 ? workdays : total;
     }
 
     // ---------- 基準線偏差與逾期 ----------

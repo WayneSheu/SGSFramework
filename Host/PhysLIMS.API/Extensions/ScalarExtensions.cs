@@ -14,7 +14,6 @@ public static class ScalarExtensions
             options
                 .WithTitle("PhysLIMS 2.0 API Documentation")
                 .WithTheme(ScalarTheme.Solarized)
-                .WithLayout(ScalarLayout.Modern)
                 .WithDefaultHttpClient(ScalarTarget.CSharp, ScalarClient.HttpClient);
 
             // 正確對應多版本 OpenAPI 文件端點，避免誤用 AddServer 造成路徑 404
@@ -24,7 +23,7 @@ public static class ScalarExtensions
             // 整合 JWT 身分驗證配置
             options.Authentication = new ScalarAuthenticationOptions
             {
-                PreferredSecurityScheme = JwtBearerDefaults.AuthenticationScheme
+                PreferredSecuritySchemes = [JwtBearerDefaults.AuthenticationScheme]
             };
         });
     }

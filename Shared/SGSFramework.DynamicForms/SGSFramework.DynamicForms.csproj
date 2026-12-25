@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!--
+    動態表單引擎共用庫（DFM）：Schema 模型、設計器編譯器、JSON Logic 評估器、公式 / 規則 / 驗證引擎。
+    前後端同源：後端 SGS.Modules.DFM 與前端 Blazor WASM RCL 都參考本專案，確保連動與驗證結果一致。
+    刻意不依賴 ASP.NET Core、EF Core 或任何第三方套件（WASM 可直接執行）。
+  -->
+  <PropertyGroup>
+    <TargetFramework>net10.0</TargetFramework>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <Nullable>enable</Nullable>
+    <NoWarn>$(NoWarn);1591</NoWarn>
+    <RootNamespace>SGSFramework.DynamicForms</RootNamespace>
+    <Description>動態表單引擎共用庫（前後端同源）</Description>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <InternalsVisibleTo Include="SGSFramework.DynamicForms.Tests" />
+  </ItemGroup>
+
+</Project>

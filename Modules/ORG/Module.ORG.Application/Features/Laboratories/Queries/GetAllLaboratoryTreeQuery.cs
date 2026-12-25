@@ -55,7 +55,7 @@ namespace SGS.Modules.ORG.Application.Features.Laboratories.Queries
                     ParentId = e.ParentId,
                     Code = e.Code,
                     Name = e.Name,
-                    Location = e.Location,
+                    Location = e.Location ?? string.Empty,
                     Description = e.Description,
                     NodePath = e.NodePath,
                     Level = e.Level,

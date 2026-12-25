@@ -1,0 +1,12 @@
+{
+  "$schema": "http://json.schemastore.org/ide.host",
+  "order": 100,
+  "symbolInfo": [
+    { "id": "ModuleName", "name": { "text": "模組顯示名稱" }, "isVisible": true },
+    { "id": "ModuleDescription", "name": { "text": "模組說明" }, "isVisible": true },
+    { "id": "ModuleIcon", "name": { "text": "圖示 (Font Awesome)" }, "isVisible": true },
+    { "id": "ModuleOrder", "name": { "text": "選單排序" }, "isVisible": true },
+    { "id": "Domain", "name": { "text": "所屬領域" }, "isVisible": true },
+    { "id": "SigningCertThumbprint", "name": { "text": "簽章憑證指紋" }, "isVisible": true }
+  ]
+}

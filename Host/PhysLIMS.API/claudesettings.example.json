@@ -30,6 +30,15 @@
   "JwtSettings": {
     "SecretKey": ""
   },
+  "Notification": {
+    "WebPush": {
+      // 瀏覽器桌面推播 VAPID 金鑰（base64url）；可由 POST api/v1/notifications/admin/push/vapid-keys 產生
+      "PublicKey": "",
+      "PrivateKey": "",
+      // mailto:管理者信箱 或 https://網址
+      "Subject": ""
+    }
+  },
   "HmsSettings": {
     "SharedSecret": ""
   },

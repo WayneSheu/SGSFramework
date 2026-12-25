@@ -48,7 +48,7 @@ namespace SGSFramework.SystemLog.Services
                 // 3. 註冊排序策略上下文
                 var sortContext = new SortStrategyContext<Core.Abstractions.Logings.SystemLog>()
                     .Register("Timestamp", new ExpressionSortStrategy<Core.Abstractions.Logings.SystemLog>(x => x.TimeStamp))
-                    .Register("Level", new ExpressionSortStrategy<Core.Abstractions.Logings.SystemLog>(x => x.Level))
+                    .Register("Level", new ExpressionSortStrategy<Core.Abstractions.Logings.SystemLog>(x => x.Level ?? string.Empty))
                     .Register("UserName", new ExpressionSortStrategy<Core.Abstractions.Logings.SystemLog>(x => x.UserName!))
                     .Register("TenantName", new ExpressionSortStrategy<Core.Abstractions.Logings.SystemLog>(x => x.TenantName!))
                     .Register("ControllerName", new ExpressionSortStrategy<Core.Abstractions.Logings.SystemLog>(x => x.ControllerName!))
@@ -125,7 +125,7 @@ namespace SGSFramework.SystemLog.Services
                 // 3. 註冊排序策略上下文
                 var sortContext = new SortStrategyContext<Core.Abstractions.Logings.SecurityLog>()
                     .Register("Timestamp", new ExpressionSortStrategy<Core.Abstractions.Logings.SecurityLog>(x => x.Timestamp))
-                    .Register("EventCategory", new ExpressionSortStrategy<Core.Abstractions.Logings.SecurityLog>(x => x.EventCategory))
+                    .Register("EventCategory", new ExpressionSortStrategy<Core.Abstractions.Logings.SecurityLog>(x => x.EventCategory ?? string.Empty))
                     .Register("Id", new ExpressionSortStrategy<Core.Abstractions.Logings.SecurityLog>(x => x.Id));
 
                 var sorts = request.Sorts?.Count > 0

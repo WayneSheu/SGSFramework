@@ -46,7 +46,8 @@ public sealed record CrDetailDto(
     CrDecision? Decision, string? DecisionRationale, DateOnly? NewReleaseDate, string? SwappedOutItems, decimal? QuoteAmount,
     Guid? DecidedBy, DateTimeOffset? DecidedAt, string? ContentHash,
     IReadOnlyList<CrSignRole> RequiredSignRoles, IReadOnlyList<CrSignRole> PendingSignRoles,
-    IReadOnlyList<CrSignoffDto> Signoffs, IReadOnlyList<CrEventDto> Events, CrActionsDto Actions, string RowVersion);
+    IReadOnlyList<CrSignoffDto> Signoffs, IReadOnlyList<CrEventDto> Events, CrActionsDto Actions, string RowVersion,
+    bool InWorkflow = false);
 
 // ===== 動作請求 =====
 

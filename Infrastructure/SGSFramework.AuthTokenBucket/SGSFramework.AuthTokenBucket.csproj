@@ -36,9 +36,13 @@
 	
   <ItemGroup>
 	  <!-- 引入 JwtBearer 核心套件 -->
-	 <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.12" />
-    <PackageReference Include="Microsoft.IdentityModel.Tokens" Version="8.22.0" />
-    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.22.0" />
+	 <PackageReference Include="Microsoft.AspNetCore.Authentication.JwtBearer" Version="10.0.16" />
+	 <!-- 明確升級 JwtBearer 的傳遞相依，避開 OpenIdConnect 8.19.2 的已知弱點 -->
+	 <PackageReference Include="Microsoft.IdentityModel.Protocols.OpenIdConnect" Version="8.25.0" />
+    <PackageReference Include="Microsoft.IdentityModel.Tokens" Version="8.25.0" />
+    <PackageReference Include="System.IdentityModel.Tokens.Jwt" Version="8.25.0" />
+    <!-- 明確升級傳遞相依，避開 Microsoft.Bcl.Cryptography 10.0.2 的已知弱點 (GHSA-jhxf-6qff-p2jg) -->
+    <PackageReference Include="Microsoft.Bcl.Cryptography" Version="10.0.16" />
   </ItemGroup>
 
   <ItemGroup>

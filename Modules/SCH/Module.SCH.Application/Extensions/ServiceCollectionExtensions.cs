@@ -87,6 +87,11 @@ public static class ServiceCollectionExtensions
             services.AddRecurringJob<PmsContractWatchJob>(PmsContractWatchJob.JobId, "PMS 合約履約每日監看", "0 9 * * 1-5");
             // 每天 18:00（台灣時間）執行；是否為月底最後工作日／月初補產日由 PMS 端依國定假日判斷，故不必在假日調整 cron
             services.AddRecurringJob<PmsMonthlyReportJob>(PmsMonthlyReportJob.JobId, "PMS 月度維運報告自動產生", "0 18 * * *");
+            // 協力逾期自動升級（自動起 WFL 流程，須使用者同意才開）：平日 09:30，另需 ProjectManagement:CoopEscalationEnabled 為 true
+            if (configuration.GetValue<bool>("ProjectManagement:CoopEscalationEnabled"))
+            {
+                services.AddRecurringJob<PmsCoopEscalationJob>(PmsCoopEscalationJob.JobId, "PMS 協力逾期自動升級", "30 9 * * 1-5");
+            }
         }
 
         // CAL 排程作業（端點由 SGS.Modules.CAL 外掛提供）：僅於 Calendar:Enabled 時註冊，避免未部署行事曆模組時持續失敗告警。
@@ -104,6 +109,48 @@ public static class ServiceCollectionExtensions
             services.AddRecurringJob<QtnQuoteExpiryJob>(QtnQuoteExpiryJob.JobId, "QTN 報價到期掃描", "30 7 * * *");
             services.AddRecurringJob<QtnCrOverdueJob>(QtnCrOverdueJob.JobId, "QTN CR 評估逾期提醒", "0 9 * * 1-5");
             services.AddRecurringJob<QtnVarianceDueJob>(QtnVarianceDueJob.JobId, "QTN 結案復盤逾期提醒", "30 9 * * 1-5");
+        }
+
+        // MTG 排程作業（端點由 SGS.Modules.MTG 外掛提供）：僅於設定錄音保存天數（Meeting:AudioRetentionDays > 0）時註冊，
+        // 沒設定就代表錄音不自動刪除，不該每天產生一筆什麼都沒做的作業。每日 04:30（FMS 已刪除檔案清除之後），
+        // 這裡刪除的是「超過保存期限的錄音」（FMS 虛擬刪除，實體檔案由 FMS 的保留期排程再清）
+        if (configuration.GetValue<int>("Meeting:AudioRetentionDays") > 0)
+        {
+            services.AddRecurringJob<MtgAudioRetentionJob>(MtgAudioRetentionJob.JobId, "MTG 過期錄音清除", "30 4 * * *");
+        }
+
+        // DFM 排程作業（端點由 SGS.Modules.DFM 外掛提供）：僅於設定未連結上傳保留時數（Dfm:OrphanUploadRetentionHours > 0）時註冊。
+        // 每日 03:50：清除上傳後超過保留時數仍未存入任何填寫紀錄的附件 / 簽名（FMS 虛擬刪除，實體檔由 FMS 保留期排程再清）
+        if (configuration.GetValue<int>("Dfm:OrphanUploadRetentionHours") > 0)
+        {
+            services.AddRecurringJob<DfmOrphanUploadPurgeJob>(DfmOrphanUploadPurgeJob.JobId, "DFM 未連結上傳清除", "50 3 * * *");
+        }
+
+        // WFL 簽核逾期巡檢（端點由 SGS.Modules.WFL 外掛提供）：僅於 Wfl:SlaPatrolEnabled 時註冊，每 15 分鐘（排程管理頁可調整）。
+        // 排程帳號須在系統帳號管理授與 scope：wfl.sla.patrol
+        if (configuration.GetValue<bool>("Wfl:SlaPatrolEnabled"))
+        {
+            services.AddRecurringJob<WflSlaPatrolJob>(WflSlaPatrolJob.JobId, "WFL 簽核逾期巡檢", "*/15 * * * *");
+        }
+
+        // HLT 健康探針定期執行（端點由 SGS.Modules.HLT 外掛提供）：僅於 HealthMonitor:Enabled 時註冊，每 5 分鐘（排程管理頁可調整，下限 5 分鐘）
+        if (configuration.GetValue<bool>("HealthMonitor:Enabled"))
+        {
+            services.AddRecurringJob<HealthProbeJob>(HealthProbeJob.JobId, "健康探針檢查", "*/5 * * * *");
+            services.AddRecurringJob<HealthPurgeJob>(HealthPurgeJob.JobId, "健康歷史清理", "30 3 * * *");
+        }
+
+        // AGW AI 用量清理（端點由 SGS.Modules.AGW 外掛提供）：僅於 AiGateway:Enabled 且 AiGateway:Governance:PurgeJobEnabled 時註冊。
+        // 排程帳號須在系統帳號管理授與 scope：agw.usage.purge
+        if (configuration.GetValue<bool>("AiGateway:Enabled") && configuration.GetValue<bool>("AiGateway:Governance:PurgeJobEnabled"))
+        {
+            services.AddRecurringJob<AiUsagePurgeJob>(AiUsagePurgeJob.JobId, "AI 用量清理", "55 3 * * *");
+        }
+
+        // NTF 過期通知清理（端點由 SGS.Modules.NTF 外掛提供）：僅於 Notification:Enabled 時註冊，避免未部署通知模組時每日失敗告警。每日 03:40
+        if (configuration.GetValue<bool>("Notification:Enabled"))
+        {
+            services.AddRecurringJob<NtfCleanupJob>(NtfCleanupJob.JobId, "過期通知清理", "40 3 * * *");
         }
 
         // Hangfire 只序列化 Core 的 IScheduledJobDispatcher（Default ALC），再由此實作依作業 ID 執行外掛內的作業類別
@@ -174,6 +221,9 @@ public static class ServiceCollectionExtensions
                 if (options.Server.WorkerCount > 0) server.WorkerCount = options.Server.WorkerCount;
             });
         }
+
+        // Hangfire 健康探針（IHealthProbe 契約位於 Core，HLT 執行器與 Host 聚合器以 DI 解析）
+        services.AddSingleton<SGSFramework.Core.Health.IHealthProbe, HangfireHealthProbe>();
 
         services.AddScoped<IScheduledJobManager, ScheduledJobManager>();
         services.AddHostedService<RecurringJobRegistrar>();
@@ -256,10 +306,60 @@ public static class ServiceCollectionExtensions
             connection.Open();
             SqlServerObjectsInstaller.Install(connection, schemaName, enableHeavyMigrations: false);
             logger.LogInformation("[Scheduler] Hangfire 資料表結構已就緒（Schema：{Schema}）。", schemaName);
+            GrantRuntimeAccess(connection, connections, schemaName, logger);
         }
         catch (Exception ex)
         {
             logger.LogError(ex, "[Scheduler] 建立 Hangfire 資料表失敗（Schema：{Schema}），請確認部署帳號具 db_ddladmin 或由 DBA 執行 Scheduler 授權腳本。", schemaName);
+        }
+    }
+
+    /// <summary>
+    /// 以部署帳號（Hangfire Schema 擁有者）授予執行期帳號該 Schema 的 DML。
+    /// Schema 層級授權會隨 Schema 刪除而消失：資料庫重建後若只靠人工腳本，執行期帳號會缺 SELECT/INSERT/UPDATE 而讓 Hangfire 持續失敗。
+    /// 與 SchMigrationService 對 [sch] 的作法一致；冪等，重複 GRANT 無副作用。
+    /// </summary>
+    private static void GrantRuntimeAccess(SqlConnection connection, PersistentConnectionOptions connections, string schemaName, ILogger logger)
+    {
+        if (RuntimeGrantee(connections) is not { } runtimeUser) return;
+        try
+        {
+            using var command = connection.CreateCommand();
+            // Schema 與帳號名稱皆以參數傳入，於 T-SQL 內以 QUOTENAME 組合，避免注入
+            command.CommandText = """
+                IF SCHEMA_ID(@schema) IS NOT NULL AND DATABASE_PRINCIPAL_ID(@user) IS NOT NULL
+                BEGIN
+                    DECLARE @sql nvarchar(600) = N'GRANT SELECT, INSERT, UPDATE, DELETE ON SCHEMA::' + QUOTENAME(@schema) + N' TO ' + QUOTENAME(@user) + N';';
+                    EXEC (@sql);
+                END
+                """;
+            command.Parameters.Add(new SqlParameter("@schema", System.Data.SqlDbType.NVarChar, 128) { Value = schemaName });
+            command.Parameters.Add(new SqlParameter("@user", System.Data.SqlDbType.NVarChar, 128) { Value = runtimeUser });
+            command.ExecuteNonQuery();
+            logger.LogInformation("[Scheduler] 已確認執行期帳號具 Hangfire Schema 的 DML 權限（Schema：{Schema}）。", schemaName);
+        }
+        catch (SqlException ex)
+        {
+            logger.LogWarning(ex, "[Scheduler] 無法授予執行期帳號 Hangfire Schema 權限（Schema：{Schema}），請由 DBA 執行 docs/sql/20261028_grant_scheduler_hangfire_backup.sql。", schemaName);
+        }
+    }
+
+    /// <summary>
+    /// 需要授權的執行期帳號：DefaultConnection 的 SQL 登入名稱，且與部署帳號不同時才需授權
+    /// （未設定 MigrationConnection 時以 DefaultConnection 建表，已是擁有者；Windows 整合驗證無 UserID 時略過）。純函式，公開供單元測試（組件為強式名稱，無法用 InternalsVisibleTo）。
+    /// </summary>
+    public static string? RuntimeGrantee(PersistentConnectionOptions connections)
+    {
+        if (string.IsNullOrWhiteSpace(connections.MigrationConnection) || string.IsNullOrWhiteSpace(connections.DefaultConnection)) return null;
+        try
+        {
+            var runtime = new SqlConnectionStringBuilder(connections.DefaultConnection).UserID;
+            var deploy = new SqlConnectionStringBuilder(connections.MigrationConnection).UserID;
+            return string.IsNullOrWhiteSpace(runtime) || string.Equals(runtime, deploy, StringComparison.OrdinalIgnoreCase) ? null : runtime;
+        }
+        catch (ArgumentException)
+        {
+            return null;
         }
     }
 }

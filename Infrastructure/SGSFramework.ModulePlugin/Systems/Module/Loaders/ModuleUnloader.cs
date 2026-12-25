@@ -11,7 +11,6 @@ namespace SGSFramework.ModulePlugin.Systems.Module.Loaders
     {
         private readonly IModuleRepository _moduleRepo;
         private readonly ILogger<ModuleUnloader> _logger;
-        private readonly IEnumerable<AssemblyLoadContext> _loadContexts; 
 
         public ModuleUnloader(IModuleRepository moduleRepo, ILogger<ModuleUnloader> logger)
         {

@@ -16,7 +16,7 @@ namespace SGSFramework.Identity.Abstractions
     /// </summary>
     /// <typeparam name="TRole">角色實體型別，必須繼承自 IdentityRole&lt;TKey&gt;</typeparam>
     /// <typeparam name="TKey">主鍵型別，必須實作 IEquatable&lt;TKey&gt;</typeparam>
-    public interface IRoleManagementService<TRole, TKey>
+    public interface IRoleManagementService<TRole, TKey> : SGSFramework.AuthTokenBucket.Services.IRoleLabScopeService
         where TRole : IdentityRole<TKey>, new() // 必須加上與實作類別相同的條件約束
         where TKey : IEquatable<TKey>
     {
@@ -65,14 +65,6 @@ namespace SGSFramework.Identity.Abstractions
           BatchAssignUsersRequest request,
           CancellationToken cancellationToken = default);
 
-        /// <summary>
-        /// 將區域實驗室加入或移出實驗室專屬角色的適用範圍（由實驗室管理端指派）。
-        /// 僅限實驗室專屬角色；已鎖定或系統內建角色不可調整；至少須保留一個實驗室。
-        /// </summary>
-        Task<(bool Succeeded, string Message)> SetRoleLabScopeAsync(
-          string roleId,
-          Guid tenantLabId,
-          bool assign,
-          CancellationToken cancellationToken = default);
+        // SetRoleLabScopeAsync（實驗室專屬角色的適用實驗室維護）繼承自 IRoleLabScopeService
     }
 }

@@ -46,21 +46,20 @@ namespace SGSFramework.Core.Extensions
             builder.Services.AddScoped<ITenantService, NullTenantService>();
 
             #region IO
-            // 設定 Kestrel 伺服器限制 (針對檔案大小)
+            // 設定 Kestrel 伺服器預設請求上限（安全基線 10MB；合法大檔端點須各自以 [RequestSizeLimit] 或 IHttpMaxRequestBodySizeFeature 明確放寬）
             builder.Services.Configure<KestrelServerOptions>(options =>
             {
-                options.Limits.MaxRequestBodySize = 2147483648; // 2GB
+                options.Limits.MaxRequestBodySize = 10 * 1024 * 1024;
             });
 
-            // 2. 設定 Form 傳輸限制 (如果你是用 Form 上傳)
-            //解除 HTTP Form / Multipart 檔案上傳限制 (處理大檔案匯入)
+            // 設定 HTTP Form / Multipart 預設傳輸限制（防範 CWE-400 記憶體與執行緒耗盡）
             builder.Services.Configure<FormOptions>(x =>
             {
-                x.ValueLengthLimit = int.MaxValue;
-                x.MultipartBodyLengthLimit = int.MaxValue; // 支援大檔案上傳
-                x.MultipartBoundaryLengthLimit = int.MaxValue;
-                x.MultipartHeadersCountLimit = int.MaxValue;
-                x.MultipartHeadersLengthLimit = int.MaxValue;
+                x.ValueLengthLimit = 4 * 1024 * 1024;
+                x.MultipartBodyLengthLimit = 10 * 1024 * 1024;
+                x.MultipartBoundaryLengthLimit = 128;
+                x.MultipartHeadersCountLimit = 16;
+                x.MultipartHeadersLengthLimit = 16 * 1024;
             });
             // 註冊檔案儲存服務 (LocalFileStorageHelper)
             builder.Services.AddScoped(typeof(IFileStorageHelper<>), typeof(LocalFileStorageHelper<>));
@@ -78,10 +77,28 @@ namespace SGSFramework.Core.Extensions
 
             // 報價 → 專案合約：SGS.Modules.PMS 外掛載入時以 AddScoped 覆蓋；未安裝時報價模組無法自動建立合約（503）
             builder.Services.TryAddScoped<SGSFramework.Core.ProjectContracts.IQuoteContractIntegration, SGSFramework.Core.ProjectContracts.NullQuoteContractIntegration>();
+            builder.Services.TryAddScoped<SGSFramework.Core.ProjectContracts.IMeetingProjectLookup, SGSFramework.Core.ProjectContracts.NullMeetingProjectLookup>();
+            builder.Services.TryAddScoped<SGSFramework.Core.ProjectContracts.IMeetingTaskWriteback, SGSFramework.Core.ProjectContracts.NullMeetingTaskWriteback>();
 
             // 日誌儲存：SGS.Modules.LOG 外掛載入時以 AddSingleton 覆蓋；未安裝時落檔緩衝（Log_Buffer），恢復後回補
             builder.Services.TryAddSingleton<SGSFramework.Core.Logging.ISystemLogStore, SGSFramework.Core.Logging.NullSystemLogStore>();
             builder.Services.TryAddSingleton<SGSFramework.Core.Logging.ISecurityLogStore, SGSFramework.Core.Logging.NullSecurityLogStore>();
+
+            // 使用者通知：SGS.Modules.NTF 外掛載入時以 AddScoped 覆蓋；未安裝時不發送（業務流程照常）
+            builder.Services.TryAddScoped<SGSFramework.Core.UserNotifications.IUserNotificationPublisher, SGSFramework.Core.UserNotifications.NullUserNotificationPublisher>();
+
+            // 工作流程起單：SGS.Modules.WFL 外掛載入時以 AddScoped 覆蓋；未安裝時 IsAvailable=false，業務模組維持原本審批
+            builder.Services.TryAddScoped<SGSFramework.Core.Workflows.IWorkflowLauncher, SGSFramework.Core.Workflows.NullWorkflowLauncher>();
+
+            // 共用 AI 管線（AiGateway 組態，預設關閉）、GPU 算力排程（跨外掛共用單一槽）與需求文件文字萃取
+            SGSFramework.Core.Ai.AiServiceCollectionExtensions.AddSGSFrameworkAi(builder.Services);
+
+            // AI 需求分析（SGS.Modules.REQ）跨模組契約：各自由 MTG／PMS／QTN 外掛以 AddScoped 覆蓋；未安裝時回報 503
+            builder.Services.TryAddScoped<SGSFramework.Core.ProjectContracts.IMeetingTranscriptSource, SGSFramework.Core.ProjectContracts.NullMeetingTranscriptSource>();
+            builder.Services.TryAddScoped<SGSFramework.Core.ProjectContracts.IRequirementTaskWriteback, SGSFramework.Core.ProjectContracts.NullRequirementTaskWriteback>();
+            builder.Services.TryAddScoped<SGSFramework.Core.ProjectContracts.IRequirementQuoteDraft, SGSFramework.Core.ProjectContracts.NullRequirementQuoteDraft>();
+            builder.Services.TryAddScoped<SGSFramework.Core.ProjectContracts.IRequirementOpportunityLookup, SGSFramework.Core.ProjectContracts.NullRequirementOpportunityLookup>();
+            builder.Services.TryAddScoped<SGSFramework.Core.ProjectContracts.IChangeRequestIntake, SGSFramework.Core.ProjectContracts.NullChangeRequestIntake>();
 
 
         }

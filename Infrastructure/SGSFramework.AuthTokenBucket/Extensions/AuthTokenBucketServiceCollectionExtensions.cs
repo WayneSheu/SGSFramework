@@ -22,6 +22,7 @@ using SGSFramework.AuthTokenBucket.RuleEngine.Rules.Laboratory;
 using SGSFramework.AuthTokenBucket.Services;
 using SGSFramework.AuthTokenBucket.Services.Factories;
 using SGSFramework.AuthTokenBucket.Services.Strategies;
+using SGSFramework.Core.Abstractions.Adapters;
 using SGSFramework.Core.Abstractions.DbContexts;
 using SGSFramework.Core.Abstractions.Entities.Identities;
 using SGSFramework.Core.Abstractions.Identities;
@@ -216,6 +217,8 @@ public static class AuthTokenBucketServiceCollectionExtensions
         // 工作階段即時通知 (SignalR)：需於 Host 端呼叫 app.MapTokenBucketHubs()
         services.AddSignalR();
         services.AddSingleton<ISessionNotifier, SessionNotifier>();
+        // 使用者即時推播（通知中心等外掛經 Core 契約使用，沿用 SessionHub 的 user:{id} 群組）
+        services.AddSingleton<SGSFramework.Core.UserNotifications.IUserRealtimeSender, UserRealtimeSender>();
         
         // 註冊帶有 TDbContext 泛型型態的 PermissionManagementService
         services.AddScoped<IPermissionManagementService, PermissionManagementService<TDbContext>>();
@@ -224,6 +227,11 @@ public static class AuthTokenBucketServiceCollectionExtensions
         // 6. 動態權限掃描與註冊
         // 註冊實驗室存取與權限驗證服務 
         services.AddScoped<ILaboratoryAccessService, LaboratoryAccessService>();
+
+        // 實驗室元數據提供者後援註冊：正式實作由 ORG 外掛模組於 AddModulePlugin 階段先行註冊（TryAdd 不覆蓋）；
+        // 當 plugins 目錄缺少 ORG 模組時，改以 fail-closed 後援實作滿足 DI 容器驗證，避免啟動時拋出
+        // Unable to resolve service for type 'ILaboratoryMetadataProvider' 而無法激活 LaboratoryAccessService。
+        services.TryAddScoped<ILaboratoryMetadataProvider, UnconfiguredLaboratoryMetadataProvider>();
         var entryAssembly = Assembly.GetEntryAssembly();
         var fullAssembliesToScan = AppDomain.CurrentDomain.GetAssemblies()
             .Where(a => a.FullName != null &&
@@ -265,6 +273,11 @@ public static class AuthTokenBucketServiceCollectionExtensions
         services.AddScoped<ILabPermissionStrategy, AdjunctLabPermissionStrategy>();
 
 
+        // 選單種子開關與群組層級設定 (SeedMenu)
+        services.AddOptions<SeedMenuOptions>()
+            .BindConfiguration(SeedMenuOptions.SectionName)
+            .ValidateDataAnnotations()
+            .ValidateOnStart();
         // 註冊獨立的動態選單種子服務
         services.AddScoped<IMenuSeedService, MenuSeedService<TDbContext>>();
         // 於所有 HostedService 寫入 ControllerMetadata 之後 (StartedAsync) 才同步選單

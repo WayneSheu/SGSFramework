@@ -51,7 +51,10 @@ namespace SGSFramework.Core.Abstractions.Permissions.Identities
        
         [DisplayName("建立者")]
         [Comment("建立者")]    
+        // CreatedBy 欄位允許 NULL（舊資料無建立者）；IAuditable 宣告為非 Null，為避免變動 EF 欄位而局部抑制 CS8766
+#pragma warning disable CS8766
         public string? CreatedBy { get; set; }
+#pragma warning restore CS8766
 
         [DisplayName("最後修改時間 (UTC)")]
         [Comment("最後修改時間 (UTC)")]   

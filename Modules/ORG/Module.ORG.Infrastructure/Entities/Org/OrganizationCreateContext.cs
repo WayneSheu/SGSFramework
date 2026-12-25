@@ -14,7 +14,7 @@ namespace SGS.Modules.ORG.Infrastructure.Entities.Org
         public required string Name { get; init; }
         public required string Code { get; init; }
         public int? ParentId { get; init; }
-        public required string ParentNodePath { get; init; }
+        public required string? ParentNodePath { get; init; }
         public Guid? TenantLabId { get; init; }
         public string? Location { get; init; }
         public string? Description { get; init; }

@@ -35,7 +35,7 @@ public sealed class DynamicControllerDocumentFilter : IOpenApiDocumentTransforme
                 return Task.CompletedTask;
             }
 
-            var moduleGroups = new Dictionary<string, HashSet<string>>(StringComparer.OrdinalIgnoreCase);
+            var moduleGroups = new Dictionary<string, ModuleGroup>(StringComparer.OrdinalIgnoreCase);
 
             foreach (var pathItem in document.Paths.Values)
             {
@@ -70,12 +70,18 @@ public sealed class DynamicControllerDocumentFilter : IOpenApiDocumentTransforme
                         }
                     }
 
-                    if (!moduleGroups.TryGetValue(moduleTitle, out var tagSet))
+                    string domain = ReadString(operation, "x-module-domain") ?? DefaultDomain;
+                    int domainOrder = ReadInt(operation, "x-module-domain-order", 99);
+                    int moduleOrder = ReadInt(operation, "x-module-order", 0);
+
+                    // 以「領域類別 + 模組」為鍵，避免不同領域同名模組互相合併
+                    var key = $"{domain}{moduleTitle}";
+                    if (!moduleGroups.TryGetValue(key, out var group))
                     {
-                        tagSet = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-                        moduleGroups[moduleTitle] = tagSet;
+                        group = new ModuleGroup(domain, domainOrder, moduleTitle, moduleOrder);
+                        moduleGroups[key] = group;
                     }
-                    tagSet.Add(controllerTitle);
+                    group.Tags.Add(controllerTitle);
                 }
             }
 
@@ -89,27 +95,56 @@ public sealed class DynamicControllerDocumentFilter : IOpenApiDocumentTransforme
         return Task.CompletedTask;
     }
 
-    private static void BuildScalarTagGroups(OpenApiDocument document, Dictionary<string, HashSet<string>> moduleGroups)
+    private const string DefaultDomain = "其他領域類";
+
+    private sealed record ModuleGroup(string Domain, int DomainOrder, string Module, int ModuleOrder)
+    {
+        public HashSet<string> Tags { get; } = new(StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static string? ReadString(Microsoft.OpenApi.OpenApiOperation operation, string name)
+    {
+        if (operation.Extensions != null &&
+            operation.Extensions.TryGetValue(name, out var ext) &&
+            ext is OpenApiJsonNodeExtension json)
+        {
+            var v = json.Node?.ToString()?.Trim('"');
+            return string.IsNullOrWhiteSpace(v) ? null : v;
+        }
+        return null;
+    }
+
+    private static int ReadInt(Microsoft.OpenApi.OpenApiOperation operation, string name, int fallback)
+        => int.TryParse(ReadString(operation, name), out var n) ? n : fallback;
+
+    /// <summary>
+    /// Scalar 的 x-tagGroups 僅支援「群組 → 標籤」單層，無法原生表達三層。
+    /// 因此將「領域類別 › 模組」合併為群組名稱（依 DomainOrder、模組 Order 排序，
+    /// 同領域的模組在側欄相鄰且有相同前綴），群組底下為 Controller 標籤，其下為 API 端點。
+    /// </summary>
+    private static void BuildScalarTagGroups(OpenApiDocument document, Dictionary<string, ModuleGroup> moduleGroups)
     {
         if (moduleGroups.Count == 0) return;
 
         var tagGroupsArray = new JsonArray();
 
-        foreach (var (moduleName, tags) in moduleGroups)
+        foreach (var g in moduleGroups.Values
+                     .OrderBy(x => x.DomainOrder)
+                     .ThenBy(x => x.Domain, StringComparer.Ordinal)
+                     .ThenBy(x => x.ModuleOrder)
+                     .ThenBy(x => x.Module, StringComparer.Ordinal))
         {
             var tagList = new JsonArray();
-            foreach (var tag in tags)
+            foreach (var tag in g.Tags)
             {
                 tagList.Add(JsonValue.Create(tag));
             }
 
-            var groupObject = new JsonObject
+            tagGroupsArray.Add(new JsonObject
             {
-                ["name"] = moduleName,
+                ["name"] = $"{g.Domain} › {g.Module}",
                 ["tags"] = tagList
-            };
-
-            tagGroupsArray.Add(groupObject);
+            });
         }
 
         document.Extensions ??= new Dictionary<string, IOpenApiExtension>();

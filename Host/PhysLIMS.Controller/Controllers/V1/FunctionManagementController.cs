@@ -25,17 +25,108 @@ namespace SGSFramework.ApiInfrastructure.Controllers.V1;
 public sealed class FunctionManagementController : ApiControllerBase
 {
     private readonly IControllerMetadataService _controllerMetadataService;
+    private readonly IOrphanFunctionService _orphanFunctionService;
     private readonly ILogger<FunctionManagementController> _logger;
 
     public FunctionManagementController(
         IControllerMetadataService controllerMetadataService,
+        IOrphanFunctionService orphanFunctionService,
         ILogger<FunctionManagementController> logger)
     {
         ArgumentNullException.ThrowIfNull(controllerMetadataService);
+        ArgumentNullException.ThrowIfNull(orphanFunctionService);
         ArgumentNullException.ThrowIfNull(logger);
 
         _controllerMetadataService = controllerMetadataService;
+        _orphanFunctionService = orphanFunctionService;
         _logger = logger;
+    }
+
+    /// <summary>
+    /// 預覽孤兒功能 (程式碼已移除、資料庫仍殘留的功能中繼資料)，唯讀不異動資料
+    /// </summary>
+    [HttpGet("orphans")]
+    [Function("GetOrphanFunctions", "預覽孤兒功能", Icon = "fa-solid fa-ghost", Order = 10, Description = "列出程式碼已移除但資料庫仍殘留的功能中繼資料 (唯讀預覽)。")]
+    [RequiresPermission("SYSTEM.FUNCTIONMANAGEMENT.PURGEORPHANS", "清除孤兒功能")]
+    [EndpointSummary("預覽孤兒功能")]
+    [ProducesResponseType(typeof(IReadOnlyList<OrphanFunctionDto>), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> GetOrphanFunctions(CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            return Ok(await _orphanFunctionService.GetOrphansAsync(cancellationToken));
+        }
+        catch (OperationCanceledException)
+        {
+            return StatusCode(StatusCodes.Status499ClientClosedRequest);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "預覽孤兒功能時發生非預期錯誤。");
+            return StatusCode(StatusCodes.Status500InternalServerError, new ProblemDetails
+            {
+                Status = StatusCodes.Status500InternalServerError,
+                Title = "伺服器內部錯誤",
+                Detail = "預覽孤兒功能時發生系統異常，請聯繫系統管理員。",
+                Instance = HttpContext.Request.Path
+            });
+        }
+    }
+
+    /// <summary>
+    /// 清除指定的孤兒功能 (含其選單頁面節點，以及已卸載模組因此清空的區塊 / 群組 / 領域標題)；不刪除權限定義、角色授權與權限位元
+    /// </summary>
+    [HttpPost("orphans/purge")]
+    [Function("PurgeOrphanFunctions", "清除孤兒功能", Icon = "fa-solid fa-broom", Order = 11, Description = "刪除管理者確認的孤兒功能中繼資料與其選單頁面節點，並寫入稽核紀錄。")]
+    [RequiresPermission("SYSTEM.FUNCTIONMANAGEMENT.PURGEORPHANS", "清除孤兒功能")]
+    [EndpointSummary("清除孤兒功能")]
+    [ProducesResponseType(typeof(OrphanPurgeResultDto), StatusCodes.Status200OK)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
+    public async Task<IActionResult> PurgeOrphanFunctions(
+        [FromBody] PurgeOrphanFunctionsRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        try
+        {
+            var result = await _orphanFunctionService.PurgeAsync(
+                request.Ids,
+                HttpContext.Connection.RemoteIpAddress?.ToString(),
+                cancellationToken);
+            return Ok(result);
+        }
+        catch (ArgumentException ex)
+        {
+            _logger.LogWarning(ex, "清除孤兒功能之請求內容無效。");
+            return BadRequest(new ProblemDetails
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Title = "無效的請求參數",
+                Detail = ex.Message,
+                Instance = HttpContext.Request.Path
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            return StatusCode(StatusCodes.Status499ClientClosedRequest);
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "清除孤兒功能時發生非預期錯誤。");
+            return StatusCode(StatusCodes.Status500InternalServerError, new ProblemDetails
+            {
+                Status = StatusCodes.Status500InternalServerError,
+                Title = "伺服器內部錯誤",
+                Detail = "清除孤兒功能時發生系統異常，請聯繫系統管理員。",
+                Instance = HttpContext.Request.Path
+            });
+        }
     }
 
     /// <summary>
@@ -44,9 +135,9 @@ public sealed class FunctionManagementController : ApiControllerBase
     /// <param name="cancellationToken">非同步取消權牌</param>
     /// <returns>控制器與功能中繼資料清單集合</returns>
     [HttpGet]
-    [Function("GetAllFunctionMetadatas", "系統功能列表", Icon = "fa-solid fa-list", Order = 1, Description = "取得系統所有 Controller 與 Function 中繼資料清單", IsMenu = true, Path = "/sgsframework.system/functionmanagement")]
+    [Function("GetAllFunctionMetadatas", "系統功能管理", Icon = "fa-solid fa-list", Order = 1, Description = "取得系統所有 Controller 與 Function 中繼資料清單", IsMenu = true, Path = "/sgsframework.system/functionmanagement")]
     [RequiresPermission("SYSTEM.FUNCTIONMANAGEMENT.READ")]
-    [EndpointSummary("系統功能列表")]
+    [EndpointSummary("系統功能管理")]
     [EndpointDescription("取得系統內所有已加載的功能相關資料。")]
     [ProducesResponseType(typeof(IEnumerable<ControllerMetadataDto>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status401Unauthorized)]
@@ -328,7 +419,34 @@ public sealed class FunctionManagementController : ApiControllerBase
             _controllerMetadataService.UpdateControllerGroupAsync(
                 moduleName,
                 controllerName,
-                new ControllerGroupChange(request.Title, request.Icon, request.DisplayOrder, request.TargetModuleName, HttpContext.Connection.RemoteIpAddress?.ToString()),
+                new ControllerGroupChange(request.Title, request.Icon, request.DisplayOrder, request.TargetModuleName, request.IsMenu, HttpContext.Connection.RemoteIpAddress?.ToString()),
+                cancellationToken));
+    }
+
+    /// <summary>
+    /// 批次變更 Controller 下所有功能的停用/啟用狀態
+    /// </summary>
+    [HttpPatch("modules/{moduleName}/controllers/{controllerName}/status")]
+    [Function("UpdateControllerStatus", "更新 Controller 狀態", Icon = "fa-solid fa-toggle-on", Order = 9, Description = "批次停用或啟用 Controller 下所有功能。")]
+    [RequiresPermission("SYSTEM.FUNCTIONMANAGEMENT.UPDATESTATUS", "更新功能狀態")]
+    [EndpointSummary("更新 Controller 狀態")]
+    [ProducesResponseType(StatusCodes.Status204NoContent)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status400BadRequest)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status403Forbidden)]
+    [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status404NotFound)]
+    public Task<IActionResult> UpdateControllerStatus(
+        [FromRoute] string moduleName,
+        [FromRoute] string controllerName,
+        [FromBody] UpdateFunctionStatusRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        return ExecuteGroupChangeAsync("更新 Controller 狀態", $"{moduleName}/{controllerName}", () =>
+            _controllerMetadataService.UpdateControllerStatusAsync(
+                moduleName,
+                controllerName,
+                new FunctionStatusChange(request.IsActive, request.Reason, request.Notice, request.ExpectedRestoreAt, HttpContext.Connection.RemoteIpAddress?.ToString()),
                 cancellationToken));
     }
 
@@ -374,6 +492,17 @@ public sealed class FunctionManagementController : ApiControllerBase
             {
                 Status = StatusCodes.Status400BadRequest,
                 Title = "無效的請求參數",
+                Detail = ex.Message,
+                Instance = HttpContext.Request.Path
+            });
+        }
+        catch (InvalidOperationException ex)
+        {
+            _logger.LogWarning(ex, "{Operation}被拒絕（不允許的操作）。目標: {Target}", operation, target);
+            return BadRequest(new ProblemDetails
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Title = "不允許的操作",
                 Detail = ex.Message,
                 Instance = HttpContext.Request.Path
             });

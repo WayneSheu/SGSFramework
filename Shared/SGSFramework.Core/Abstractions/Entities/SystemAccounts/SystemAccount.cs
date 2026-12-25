@@ -3,21 +3,29 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using System;
 using System.Collections.Generic;
 using System.ComponentModel;
+using SGSFramework.Core.Abstractions.Statuses;
 
 namespace SGSFramework.Core.Abstractions.Entities.SystemAccounts
 {
     /// <summary>
     /// 系統帳號狀態
     /// </summary>
+    [StatusEnum("core.systemAccount", "系統帳號狀態")]
     public enum SystemAccountStatus
     {
         /// <summary>停用：不可換發權杖，已簽發權杖立即失效</summary>
+        [System.ComponentModel.DataAnnotations.Display(Name = "已停用", Description = "停用：不可換發權杖，已簽發權杖立即失效")]
+        [StatusTone(StatusTones.Neutral)]
         Disabled = 0,
 
         /// <summary>啟用</summary>
+        [System.ComponentModel.DataAnnotations.Display(Name = "啟用中", Description = "啟用")]
+        [StatusTone(StatusTones.Success)]
         Active = 1,
 
         /// <summary>凍結：疑似金鑰外洩等資安事件時使用，效果同停用，但僅能以「解除凍結」恢復</summary>
+        [System.ComponentModel.DataAnnotations.Display(Name = "已凍結", Description = "凍結：疑似金鑰外洩等資安事件時使用，效果同停用，但僅能以「解除凍結」恢復")]
+        [StatusTone(StatusTones.Danger)]
         Frozen = 2
     }
 

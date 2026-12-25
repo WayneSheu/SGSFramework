@@ -35,24 +35,12 @@ public class ModuleManagementController(
     private readonly ILogger<ModuleManagementController> _logger = logger ?? throw new ArgumentNullException(nameof(logger));
 
     /// <summary>
-    /// SPA 模組管理（選單入口）：置於「模組管理」群組下；SPA 模組的實際作業由 spa-modules API 處理。
-    /// 此端點僅提供選單節點的歸屬，不回傳業務資料；頁面路徑沿用既有選單節點。
-    /// </summary>
-    [HttpGet("spa-entry")]
-    [Function("SpaModuleEntry", "SPA模組管理", Icon = "fa-solid fa-cubes", Order = 20,
-        Description = "前端 SPA 模組維護與動態載入卸載管理", IsMenu = true)]
-    [RequiresPermission("SYSTEM.SPAMODULE.READ", "SPA模組管理")]
-    [EndpointSummary("SPA模組管理")]
-    [EndpointDescription("選單入口，實際作業請使用 api/v1/spa-modules。")]
-    public IActionResult SpaModuleEntry() => Ok();
-
-    /// <summary>
     /// 查詢資料庫中所有已註冊的商務模組完整資訊 (含已停用模組)
     /// </summary>
     /// <param name="cancellationToken">異步取消權牌</param>
     /// <returns>模組詳細資訊列表</returns>
     [HttpGet(Name = "GetActiveModulesDetails")]
-    [Function("GetActiveModulesDetails", "查詢模組清單", Icon = "fa-solid fa-list-check", Order = 1, Description = "查詢所有已註冊的商務模組完整資訊 (含已停用模組)",IsMenu =true)]
+    [Function("GetActiveModulesDetails", "模組管理", Icon = "fa-solid fa-list-check", Order = 1, Description = "查詢所有已註冊的商務模組完整資訊 (含已停用模組)",IsMenu =true)]
     [RequiresPermission("SYSTEM.MODULEMANAGEMENT.READ")]
     [ProducesResponseType(typeof(IEnumerable<ModuleDetailResponse>), StatusCodes.Status200OK)]
     [ProducesResponseType(typeof(ProblemDetails), StatusCodes.Status500InternalServerError)]
@@ -165,6 +153,8 @@ public class ModuleManagementController(
     /// <returns>模組上傳結果資訊</returns>
     [HttpPost]
     [Consumes("multipart/form-data")]
+    [RequestSizeLimit(100 * 1024 * 1024)]
+    [RequestFormLimits(MultipartBodyLengthLimit = 100 * 1024 * 1024)]
     [Function("UploadModule", "上傳模組", Icon = "fa-solid fa-cloud-arrow-up", Order = 3, Description = "上傳並儲存新的模組 DLL 檔案並動態掛載")]
     [RequiresPermission("SYSTEM.MODULEMANAGEMENT.UPLOADMODULE", "上傳模組")]
     [ProducesResponseType(typeof(ModuleUploadResponseDto), StatusCodes.Status201Created)]
@@ -226,7 +216,7 @@ public class ModuleManagementController(
     }
 
     /// <summary>
-    /// 線上動態卸載並同步清除指定模組與其對應的控制器元資料
+    /// 線上動態卸載指定模組：移除模組資料列、自 plugins 目錄移除模組檔案，並立即停用其 API 與選單
     /// </summary>
     /// <param name="moduleName">欲卸載的模組名稱</param>
     /// <param name="cancellationToken">異步取消權牌</param>
@@ -253,6 +243,17 @@ public class ModuleManagementController(
         {
             await _moduleAppService.RemoveModuleAsync(moduleName, cancellationToken);
             return NoContent();
+        }
+        catch (NotSupportedException ex)
+        {
+            _logger.LogWarning(ex, "拒絕卸載受保護的核心模組 [{ModuleName}]。", moduleName);
+            return BadRequest(new ProblemDetails
+            {
+                Status = StatusCodes.Status400BadRequest,
+                Title = "不允許的操作",
+                Detail = ex.Message,
+                Instance = HttpContext.Request.Path
+            });
         }
         catch (Exception ex)
         {

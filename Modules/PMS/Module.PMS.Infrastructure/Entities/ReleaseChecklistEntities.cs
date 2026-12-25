@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Text.Json.Serialization;
 using Microsoft.EntityFrameworkCore;
 using SGSFramework.Core.Abstractions.Entities.AuditLogs;
+using SGSFramework.Core.Abstractions.Statuses;
 
 namespace SGS.Modules.PMS.Infrastructure.Entities;
 
@@ -32,15 +33,22 @@ public enum ReleaseSignRole
 }
 
 [JsonConverter(typeof(JsonStringEnumConverter))]
+[StatusEnum("pms.releaseChecklist", "上線檢核表狀態")]
 public enum ReleaseChecklistStatus
 {
     /// <summary>檢核中（可更新檢核項）。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "檢核中", Description = "檢核中（可更新檢核項）。")]
+    [StatusTone(StatusTones.Neutral)]
     Draft = 0,
 
     /// <summary>Tech Lead 已放行（Release Gate 已通過），內容鎖定，待 PM 確認。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "已放行", Description = "Tech Lead 已放行（Release Gate 已通過），內容鎖定，待 PM 確認。")]
+    [StatusTone(StatusTones.Warning)]
     Released = 1,
 
     /// <summary>PM 已確認，全部簽核完成。</summary>
+    [System.ComponentModel.DataAnnotations.Display(Name = "已確認", Description = "PM 已確認，全部簽核完成。")]
+    [StatusTone(StatusTones.Success)]
     Confirmed = 2
 }
 

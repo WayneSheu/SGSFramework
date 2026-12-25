@@ -3,6 +3,7 @@ using Microsoft.EntityFrameworkCore.Metadata.Builders;
 using SGSFramework.Core.Abstractions.Entities.Identities;
 using System;
 using System.ComponentModel;
+using SGSFramework.Core.Abstractions.Statuses;
 
 namespace SGSFramework.Core.Abstractions.Permissions.Entities
 {
@@ -92,23 +93,32 @@ namespace SGSFramework.Core.Abstractions.Permissions.Entities
         public RoleStatus? PreviousRoleStatus { get; set; }
     }
 
+    [StatusEnum("core.roleChangeRequest", "角色異動申請狀態")]
     public enum RoleChangeRequestStatus
     {
         /// <summary>
         /// 待審核
         /// </summary>
+        [System.ComponentModel.DataAnnotations.Display(Name = "待審核", Description = "待審核")]
+        [StatusTone(StatusTones.Warning)]
         Pending = 0,
         /// <summary>
         /// 核准
         /// </summary>
+        [System.ComponentModel.DataAnnotations.Display(Name = "已核准", Description = "核准")]
+        [StatusTone(StatusTones.Success)]
         Approved = 1,
         /// <summary>
         /// 駁回
         /// </summary>
+        [System.ComponentModel.DataAnnotations.Display(Name = "已駁回", Description = "駁回")]
+        [StatusTone(StatusTones.Danger)]
         Rejected = 2,
         /// <summary>
         /// 撤消
         /// </summary>
+        [System.ComponentModel.DataAnnotations.Display(Name = "已撤消", Description = "撤消")]
+        [StatusTone(StatusTones.Neutral)]
         Cancelled = 3
     }
 

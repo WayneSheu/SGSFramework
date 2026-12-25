@@ -1,4 +1,4 @@
-﻿using SGSFramework.AuthTokenBucket.RuleEngine.Abstractions;
+using SGSFramework.AuthTokenBucket.RuleEngine.Abstractions;
 using SGSFramework.Core.Abstractions.Permissions.Contract;
 using System;
 using System.Collections.Generic;
@@ -20,6 +20,9 @@ namespace SGSFramework.AuthTokenBucket.RuleEngine.Rules.Laboratory
         public async Task<(bool IsPassed, string ErrorMessage)> EvaluateAsync(LabAuthContext context, CancellationToken cancellationToken = default)
         {
             ArgumentNullException.ThrowIfNull(context);
+
+            // 指定 RuleKey 時，實驗室類別條件改由 EndpointAccessRule（動態規則）決定，這裡不再比對舊的類別參數
+            if (!string.IsNullOrWhiteSpace(context.RuleKey)) return (true, string.Empty);
 
             if (context.Kind != LabAuthRuleKind.LaboratoryCategory ||
                 context.AllowedCategories is null || context.AllowedCategories.Length == 0)

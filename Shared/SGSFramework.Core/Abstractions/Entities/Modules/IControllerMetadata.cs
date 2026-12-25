@@ -16,7 +16,7 @@ namespace SGSFramework.Core.Abstractions.Entities.Modules
         string ModuleName { get; set; }//模組名稱屬性，用於標識實體所屬的模組
         string ControllerName { get; set; }
         string ControllerTypeName { get; set; }//控制器類型名稱屬性，用於標識實體所對應的控制器類型名稱
-        string Description { get; set; }
+        string? Description { get; set; }
         string ActionName { get; set; }  
         string DisplayName { get; set; } 
         string RouteTemplate { get; set; }

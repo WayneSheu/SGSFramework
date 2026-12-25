@@ -1,4 +1,4 @@
-﻿// ==========================================
+// ==========================================
 // 檔案路徑: src/Infrastructure/SGSFramework.Identity/Services/UserManagementService.cs
 // 架構層級: Infrastructure / Service Implementation Layer
 // ==========================================
@@ -9,9 +9,11 @@ namespace SGSFramework.Identity.Services;
 
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using Microsoft.Extensions.Logging;
 using SGSFramework.AuthTokenBucket.Services;
 using SGSFramework.Core.Abstractions.Adapters;
+using SGSFramework.Core.Abstractions.Notifications;
 using SGSFramework.Core.Abstractions.Entities.Base;
 using SGSFramework.Core.Abstractions.Entities.Identities;
 using SGSFramework.Core.Abstractions.Logings;
@@ -23,6 +25,7 @@ using SGSFramework.Core.Results;
 using SGSFramework.Identity.Abstractions;
 using SGSFramework.Identity.DTOs;
 using SGSFramework.Identity.DTOs.Users;
+using SGSFramework.Core.Abstractions.Identities;
 using System;
 using System.Collections.Generic;
 using System.Linq;
@@ -46,6 +49,9 @@ public class UserManagementService<TUser, TRole, TKey> : IUserManagementService<
     private readonly IUnitOfWork _unitOfWork;
     private readonly IRoleAuditService _roleAuditService;
     private readonly IPermissionChangeNotifier _permissionChangeNotifier;
+    private readonly IUserMemberScope _memberScope;
+    private readonly IMailSender? _mailSender;
+    private readonly IConfiguration? _configuration;
 
     public UserManagementService(
         UserManager<TUser> userManager,
@@ -56,8 +62,14 @@ public class UserManagementService<TUser, TRole, TKey> : IUserManagementService<
         ISecurityLogger securityLogger,
         IUnitOfWork unitOfWork,
         IRoleAuditService roleAuditService,
-        IPermissionChangeNotifier permissionChangeNotifier)
+        IPermissionChangeNotifier permissionChangeNotifier,
+        IUserMemberScope memberScope,
+        IMailSender? mailSender = null,
+        IConfiguration? configuration = null)
     {
+        _mailSender = mailSender;
+        _configuration = configuration;
+        _memberScope = memberScope ?? throw new ArgumentNullException(nameof(memberScope));
         _userManager = userManager ?? throw new ArgumentNullException(nameof(userManager));
         _roleManager = roleManager ?? throw new ArgumentNullException(nameof(roleManager));
         _orgIntegrationService = orgIntegrationService ?? throw new ArgumentNullException(nameof(orgIntegrationService));
@@ -144,7 +156,7 @@ public class UserManagementService<TUser, TRole, TKey> : IUserManagementService<
                     PrimaryLabId = primaryOrg?.TenantLabId,
                     PrimaryLabCode = primaryOrg?.Code,
                     PrimaryLabName = primaryOrg?.Name,
-                    Status = user.Status.ToString(),
+                    Status = user.Status,
 
                     IsLockedOut = isLockedOut,
                     LastLoginAt = user.LastLoginAt,
@@ -177,6 +189,9 @@ public class UserManagementService<TUser, TRole, TKey> : IUserManagementService<
         {
             var query = _userManager.Users.Where(u => !u.IsDeleted).AsNoTracking();
 
+            // 0. 動態規則（RUL）限縮：例如「全區實驗室管理員」只能看到自己的成員
+            query = await _memberScope.ApplyAsync(query, cancellationToken).ConfigureAwait(false);
+
             // 1. 全域關鍵字搜尋
             if (!string.IsNullOrWhiteSpace(queryParameters.SearchTerm))
             {
@@ -197,6 +212,13 @@ public class UserManagementService<TUser, TRole, TKey> : IUserManagementService<
                 {
                     string empNo = criteria.EmployeeNo.Trim();
                     query = query.Where(u => u.EmployeeNo != null && u.EmployeeNo.Contains(empNo));
+                }
+
+                // 帳號 (對應 UserName)
+                if (!string.IsNullOrWhiteSpace(criteria.Username))
+                {
+                    string userName = criteria.Username.Trim();
+                    query = query.Where(u => u.UserName != null && u.UserName.Contains(userName));
                 }
 
                 // 2. 姓名 (對應 Fullname)
@@ -254,7 +276,7 @@ public class UserManagementService<TUser, TRole, TKey> : IUserManagementService<
                     PrimaryLabId = primaryOrg?.TenantLabId,
                     PrimaryLabCode = primaryOrg?.Code,
                     PrimaryLabName = primaryOrg?.Name,
-                    Status = u.Status.ToString(),
+                    Status = u.Status,
                     IsLockedOut = isLockedOut,
                     LastLoginAt = u.LastLoginAt,
                     Roles = roles.ToList()
@@ -280,8 +302,9 @@ public class UserManagementService<TUser, TRole, TKey> : IUserManagementService<
         {
             string userIdStr = userId?.ToString() ?? string.Empty;
             var user = await _userManager.FindByIdAsync(userIdStr).ConfigureAwait(false);
-            if (user == null || user.IsDeleted)
+            if (user == null || user.IsDeleted || !await _memberScope.CanAccessUserAsync(user.Id is Guid scopedId ? scopedId : Guid.Empty, cancellationToken).ConfigureAwait(false))
             {
+                // 不在可維護範圍一律視為不存在，避免洩漏資源是否存在
                 return Result.Failure<UserResponse>(Error.NotFound("User.NotFound", $"找不到識別碼為 {userId} 的使用者。"));
             }
 
@@ -606,32 +629,98 @@ public class UserManagementService<TUser, TRole, TKey> : IUserManagementService<
         {
             cancellationToken.ThrowIfCancellationRequested();
 
-            var user = await _userManager.FindByEmailAsync(request.Email).ConfigureAwait(false);
-            if (user == null || user.IsDeleted || !await _userManager.IsEmailConfirmedAsync(user).ConfigureAwait(false))
+            // 不論帳號是否存在 / 可用，一律回覆相同訊息，避免帳號列舉
+            var genericResponse = Result.Success(new ForgotPasswordResponse
             {
-                return Result.Success(new ForgotPasswordResponse
-                {
-                    Message = "若帳號存在且已完成啟用，重設密碼信件已發送至您的信箱。",
-                    DebugResetToken = null
-                });
+                Message = "若帳號存在且已完成啟用，重設密碼信件已發送至您的信箱。",
+                DebugResetToken = null
+            });
+
+            string identifier = (request.Email ?? string.Empty).Trim();
+            if (identifier.Length == 0)
+            {
+                return genericResponse;
+            }
+
+            // 帳號或 Email 皆可
+            var user = await _userManager.FindByEmailAsync(identifier).ConfigureAwait(false)
+                       ?? await _userManager.FindByNameAsync(identifier).ConfigureAwait(false);
+
+            // 一律回覆相同訊息以防帳號列舉，但略過原因必須留在日誌供管理者排查（日誌不寫入 Email / 輸入內容）
+            string? skipReason = null;
+            if (user == null)
+            {
+                skipReason = "找不到對應帳號";
+            }
+            else if (user.IsDeleted)
+            {
+                skipReason = "帳號已刪除";
+            }
+            else if (user.Status is UserStatus.Disabled or UserStatus.Pending)
+            {
+                skipReason = $"帳號狀態為 {user.Status}";
+            }
+            else if (string.IsNullOrWhiteSpace(user.Email))
+            {
+                skipReason = "帳號未設定 Email";
+            }
+
+            if (skipReason is not null)
+            {
+                _logger.LogInformation("[ForgotPassword] 未寄送重設密碼信件：{Reason}。UserId: {UserId}", skipReason, user?.Id.ToString() ?? "-");
+                return genericResponse;
+            }
+
+            // Email 尚未驗證不再擋信：能收到並點擊重設連結即證明信箱屬於本人，重設成功後會一併標記為已驗證
+            // （管理者建立的帳號預設為未驗證，且目前沒有其他驗證信流程）
+            if (!user!.EmailConfirmed)
+            {
+                _logger.LogInformation("[ForgotPassword] 帳號 Email 尚未驗證，仍寄送重設信件（重設成功後將標記為已驗證）。UserId: {UserId}", user.Id);
             }
 
             string resetToken = await _userManager.GeneratePasswordResetTokenAsync(user).ConfigureAwait(false);
+            string resetLink = BuildPasswordResetLink(request.ClientOrigin, user.Email!, resetToken);
 
             _securityLogger.LogSecurity(
                 eventCode: "SEC-200-FORGOT-PASSWORD-REQUEST",
                 eventCategory: "UserManagement.ForgotPassword",
                 userId: user.Id.ToString() ?? string.Empty,
                 clientIp: clientIp,
-                messageTemplate: "使用者申請密碼重設憑證。Email: {Email}",
-                request.Email
+                messageTemplate: "使用者申請密碼重設憑證。帳號: {UserName}",
+                user.UserName ?? string.Empty
             );
 
-            return Result.Success(new ForgotPasswordResponse
+            if (_mailSender is null || string.IsNullOrEmpty(resetLink))
             {
-                Message = "重設密碼信件已發送。",
-                DebugResetToken = resetToken
-            });
+                _logger.LogWarning("[ForgotPassword] 無法寄送重設密碼信件（郵件服務未註冊或未設定前端來源），使用者 {UserId} 需由管理者重設密碼。", user.Id);
+                return genericResponse;
+            }
+
+            try
+            {
+                string displayName = System.Net.WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(user.FullName) ? user.UserName ?? string.Empty : user.FullName);
+                string safeLink = System.Net.WebUtility.HtmlEncode(resetLink);
+                string body =
+                    $"<p>{displayName} 您好：</p>" +
+                    "<p>我們收到您的密碼重設申請，請點擊下方連結設定新密碼（連結 24 小時內有效，且只能使用一次）：</p>" +
+                    $"<p><a href=\"{safeLink}\">重設密碼</a></p>" +
+                    "<p>若您並未提出此申請，請忽略本信件，您的密碼不會被變更。</p>";
+
+                await _mailSender.SendAsync(
+                    new MailRequest([user.Email!], [], "PhysLIMS 密碼重設通知", body),
+                    cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
+            catch (Exception ex)
+            {
+                // 寄送失敗不可洩漏給匿名呼叫端（避免帳號列舉），僅記錄供管理者排查
+                _logger.LogError(ex, "[ForgotPassword] 重設密碼信件寄送失敗。UserId: {UserId}", user.Id);
+            }
+
+            return genericResponse;
         }
         catch (OperationCanceledException)
         {
@@ -930,6 +1019,16 @@ public class UserManagementService<TUser, TRole, TKey> : IUserManagementService<
                 return Result.Failure<bool>(Error.NotFound("User.NotFound", $"找不到識別碼為 {userId} 的使用者。"));
             }
 
+            if (string.IsNullOrEmpty(request.CurrentPassword) || string.IsNullOrEmpty(request.NewPassword))
+            {
+                return Result.Failure<bool>(Error.Validation("User.ChangePassword.InvalidRequest", "目前密碼與新密碼皆為必填。"));
+            }
+
+            if (string.Equals(request.CurrentPassword, request.NewPassword, StringComparison.Ordinal))
+            {
+                return Result.Failure<bool>(Error.Validation("User.ChangePassword.SameAsCurrent", "新密碼不可與目前密碼相同。"));
+            }
+
             var result = await _userManager.ChangePasswordAsync(user, request.CurrentPassword, request.NewPassword).ConfigureAwait(false);
             if (!result.Succeeded)
             {
@@ -972,6 +1071,204 @@ public class UserManagementService<TUser, TRole, TKey> : IUserManagementService<
         {
             _logger.LogError(ex, "變更密碼時發生例外。UserId: {UserId}", userId);
             return Result.Failure<bool>(Error.Unexpected("User.ChangePassword.Exception", "變更密碼時發生內部系統錯誤。"));
+        }
+    }
+
+    /// <summary>
+    /// 組成信件中的重設密碼連結；來源僅接受 CorsSettings:AllowedOrigins 白名單，其餘改用第一個白名單來源。
+    /// </summary>
+    private string BuildPasswordResetLink(string? clientOrigin, string email, string token)
+    {
+        var allowed = (_configuration?.GetSection("CorsSettings:AllowedOrigins").Get<string[]>() ?? [])
+            .Where(o => !string.IsNullOrWhiteSpace(o))
+            .Select(o => o.Trim().TrimEnd('/'))
+            .ToList();
+
+        string? origin = null;
+        if (!string.IsNullOrWhiteSpace(clientOrigin))
+        {
+            string candidate = clientOrigin.Trim().TrimEnd('/');
+            origin = allowed.FirstOrDefault(a => string.Equals(a, candidate, StringComparison.OrdinalIgnoreCase));
+        }
+
+        origin ??= allowed.FirstOrDefault(a => a.StartsWith("https://", StringComparison.OrdinalIgnoreCase)) ?? allowed.FirstOrDefault();
+        if (origin is null)
+        {
+            return string.Empty;
+        }
+
+        return $"{origin}/reset-password?email={Uri.EscapeDataString(email)}&token={Uri.EscapeDataString(token)}";
+    }
+
+    /// <inheritdoc />
+    public async Task<Result<bool>> ResetPasswordWithTokenAsync(
+        ResetPasswordRequest request,
+        string clientIp = "127.0.0.1",
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+
+        const string InvalidLinkMessage = "重設連結無效或已過期，請重新申請忘記密碼。";
+
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Token) || string.IsNullOrWhiteSpace(request.NewPassword))
+            {
+                return Result.Failure<bool>(Error.Validation("User.ResetPassword.InvalidRequest", "Email、重設記號與新密碼皆為必填。"));
+            }
+
+            var user = await _userManager.FindByEmailAsync(request.Email.Trim()).ConfigureAwait(false);
+            if (user == null || user.IsDeleted || user.Status == UserStatus.Disabled)
+            {
+                return Result.Failure<bool>(Error.Validation("User.ResetPassword.InvalidToken", InvalidLinkMessage));
+            }
+
+            var result = await _userManager.ResetPasswordAsync(user, request.Token, request.NewPassword).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                bool tokenInvalid = result.Errors.Any(e => e.Code == nameof(IdentityErrorDescriber.InvalidToken));
+                string errors = string.Join("; ", result.Errors.Select(e => e.Description));
+
+                _securityLogger.LogSecurity(
+                    eventCode: "SEC-400-PASSWORD-RESET-FAILED",
+                    eventCategory: "UserManagement.ResetPasswordByToken",
+                    userId: user.Id.ToString() ?? string.Empty,
+                    clientIp: clientIp,
+                    messageTemplate: "使用者以重設記號重設密碼失敗。帳號: {UserName}, 記號無效: {TokenInvalid}",
+                    user.UserName ?? string.Empty,
+                    tokenInvalid
+                );
+
+                return tokenInvalid
+                    ? Result.Failure<bool>(Error.Validation("User.ResetPassword.InvalidToken", InvalidLinkMessage))
+                    : Result.Failure<bool>(Error.Validation("User.ResetPassword.Failed", $"重設密碼失敗: {errors}"));
+            }
+
+            // 密碼重設成功：歸零失敗次數；僅在非管理者鎖定（Status=Locked）時解除登入失敗鎖定
+            await _userManager.ResetAccessFailedCountAsync(user).ConfigureAwait(false);
+            if (user.Status != UserStatus.Locked)
+            {
+                await _userManager.SetLockoutEndDateAsync(user, null).ConfigureAwait(false);
+            }
+
+            // 使用者已用寄到該信箱的連結完成重設，等同證明信箱屬於本人：補標 Email 已驗證
+            if (!user.EmailConfirmed)
+            {
+                user.EmailConfirmed = true;
+                var confirmResult = await _userManager.UpdateAsync(user).ConfigureAwait(false);
+                if (confirmResult.Succeeded)
+                {
+                    _logger.LogInformation("[ResetPassword] 已因重設連結驗證成功而標記 Email 為已驗證。UserId: {UserId}", user.Id);
+                }
+                else
+                {
+                    // 不影響密碼重設結果，僅記錄
+                    _logger.LogWarning("[ResetPassword] 標記 Email 已驗證失敗：{Errors}。UserId: {UserId}",
+                        string.Join("; ", confirmResult.Errors.Select(e => e.Code)), user.Id);
+                }
+            }
+
+            string userIdStr = user.Id.ToString() ?? string.Empty;
+            await _tokenEngine.EmergencyFreezeAsync(userIdStr, "使用者透過忘記密碼重設密碼，強制登出全網所有裝置工作階段。").ConfigureAwait(false);
+            await _tokenEngine.CompleteRemediationAsync(userIdStr).ConfigureAwait(false);
+
+            _securityLogger.LogSecurity(
+                eventCode: "SEC-200-PASSWORD-RESET-BY-TOKEN",
+                eventCategory: "UserManagement.ResetPasswordByToken",
+                userId: userIdStr,
+                clientIp: clientIp,
+                messageTemplate: "使用者透過忘記密碼流程重設密碼成功，並已肅清全網 Session。帳號: {UserName}",
+                user.UserName ?? string.Empty
+            );
+
+            return Result.Success(true);
+        }
+        catch (OperationCanceledException)
+        {
+            return Result.Failure<bool>(Error.Validation("User.ResetPassword.Cancelled", "重設密碼作業已取消。"));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "以記號重設密碼時發生例外。");
+            return Result.Failure<bool>(Error.Unexpected("User.ResetPassword.Exception", "重設密碼時發生內部系統錯誤。"));
+        }
+    }
+
+    /// <inheritdoc />
+    public async Task<Result<bool>> UnlockUserAsync(
+        TKey userId,
+        string? actorId = null,
+        string? reason = null,
+        string? clientIp = null,
+        CancellationToken cancellationToken = default)
+    {
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var user = await _userManager.FindByIdAsync(userId.ToString()!).ConfigureAwait(false);
+            if (user == null || user.IsDeleted)
+            {
+                return Result.Failure<bool>(Error.NotFound("User.NotFound", $"找不到識別碼為 {userId} 的使用者。"));
+            }
+
+            if (user.Status is UserStatus.Disabled or UserStatus.Pending)
+            {
+                return Result.Failure<bool>(Error.Validation("User.Unlock.NotApplicable",
+                    $"帳號目前為「{user.Status.GetDisplayName()}」，無法解鎖；請使用「變更帳號狀態」啟用。"));
+            }
+
+            bool lockedOut = await _userManager.IsLockedOutAsync(user).ConfigureAwait(false);
+            if (!lockedOut && user.Status != UserStatus.Locked)
+            {
+                return Result.Failure<bool>(Error.Validation("User.Unlock.NotLocked", "此帳號目前未被鎖定。"));
+            }
+
+            var oldStatus = user.Status;
+            if (user.Status == UserStatus.Locked)
+            {
+                user.Status = UserStatus.Active;
+            }
+
+            await _userManager.SetLockoutEndDateAsync(user, null).ConfigureAwait(false);
+            await _userManager.ResetAccessFailedCountAsync(user).ConfigureAwait(false);
+
+            var updateResult = await _userManager.UpdateAsync(user).ConfigureAwait(false);
+            if (!updateResult.Succeeded)
+            {
+                string errors = string.Join("; ", updateResult.Errors.Select(e => e.Description));
+                _logger.LogWarning("解鎖使用者失敗 {UserId}: {Errors}", userId, errors);
+                return Result.Failure<bool>(Error.Validation("User.Unlock.Failed", $"解鎖使用者失敗: {errors}"));
+            }
+
+            string userIdStr = user.Id.ToString() ?? string.Empty;
+
+            _securityLogger.LogSecurity(
+                eventCode: "SEC-200-USER-UNLOCKED",
+                eventCategory: "UserManagement.Unlock",
+                userId: actorId ?? string.Empty,
+                clientIp: clientIp ?? string.Empty,
+                messageTemplate: "管理員 [{AdminId}] 解鎖使用者。目標: {TargetUserName} ({TargetUserId}), 原狀態: {OldStatus}, 登入失敗鎖定: {LockedOut}, 原因: {Reason}",
+                actorId ?? string.Empty,
+                user.UserName ?? string.Empty,
+                userIdStr,
+                oldStatus.GetDisplayName(),
+                lockedOut,
+                string.IsNullOrWhiteSpace(reason) ? "（未填寫）" : reason.Trim()
+            );
+
+            return Result.Success(true);
+        }
+        catch (OperationCanceledException)
+        {
+            return Result.Failure<bool>(Error.Validation("User.Unlock.Cancelled", "解鎖作業已取消。"));
+        }
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "解鎖使用者時發生例外。UserId: {UserId}", userId);
+            return Result.Failure<bool>(Error.Unexpected("User.Unlock.Exception", "解鎖使用者時發生內部系統錯誤。"));
         }
     }
 
@@ -1086,8 +1383,11 @@ public sealed class UserManagementService : UserManagementService<ApplicationUse
         ISecurityLogger securityLogger,
         IUnitOfWork unitOfWork,
         IRoleAuditService roleAuditService,
-        IPermissionChangeNotifier permissionChangeNotifier)
-        : base(userManager, roleManager, orgIntegrationService, logger, tokenEngine, securityLogger, unitOfWork, roleAuditService, permissionChangeNotifier)
+        IPermissionChangeNotifier permissionChangeNotifier,
+        IUserMemberScope memberScope,
+        IMailSender? mailSender = null,
+        IConfiguration? configuration = null)
+        : base(userManager, roleManager, orgIntegrationService, logger, tokenEngine, securityLogger, unitOfWork, roleAuditService, permissionChangeNotifier, memberScope, mailSender, configuration)
     {
     }
 }

@@ -10,7 +10,7 @@ namespace SGSFramework.SystemLog.Options
         public int Port { get; set; } = 25;
         public bool EnableSsl { get; set; } = true;
         public string FromAddress { get; set; } = string.Empty;
-        public string ToAddresSGSFramework { get; set; } = string.Empty;
+        public string ToAddresses { get; set; } = string.Empty;
 
         // 🔐 新增認證欄位 (若為空則自動退回匿名 Relay 模式)
         public string? Username { get; set; }

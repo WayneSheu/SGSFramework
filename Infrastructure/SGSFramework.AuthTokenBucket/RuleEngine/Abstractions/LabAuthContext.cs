@@ -1,4 +1,4 @@
-﻿using SGSFramework.Core.Abstractions.Entities.ReportCategories;
+using SGSFramework.Core.Abstractions.Entities.ReportCategories;
 using System;
 using System.Collections.Generic;
 using System.Security.Claims;
@@ -35,6 +35,11 @@ namespace SGSFramework.AuthTokenBucket.RuleEngine.Abstractions
         /// 允許的實驗室類別。如果未指定，則表示允許所有類別。
         /// </summary>
         public string[] AllowedCategories { get; init; } = Array.Empty<string>();
+
+        /// <summary>
+        /// 端點存取規則鍵（對應 RUL「端點存取」規則的 FieldName）。有值時，實驗室類別條件改由動態規則決定（fail-closed）。
+        /// </summary>
+        public string? RuleKey { get; init; }
 
         /// <summary>
         /// 檢核種類（實驗室類別 / 報告類別）。

@@ -14,7 +14,9 @@ namespace SGS.Modules.PMS.Application.Services;
 /// 決策時固化內容雜湊，簽核者須對該雜湊簽核，簽核後內容鎖定。客戶簽核目前由 PM 代錄（附原因）；
 /// 外部 Stakeholder 自行簽核待外部帳號機制完成後啟用。專案資料列授權：非成員一律 404。
 /// </summary>
-public sealed class ChangeRequestService(PMSDbContext db, HolidayService holidays, TimeProvider clock, SGSFramework.Core.Abstractions.Governance.IWorkflowGovernanceSettings governance)
+public sealed partial class ChangeRequestService(
+    PMSDbContext db, HolidayService holidays, TimeProvider clock, SGSFramework.Core.Abstractions.Governance.IWorkflowGovernanceSettings governance,
+    IServiceProvider? services = null)
 {
     private const int MaxPageSize = 200;
     private const int NumberRetries = 5;
@@ -197,7 +199,8 @@ public sealed class ChangeRequestService(PMSDbContext db, HolidayService holiday
         if (c.Cr.SourceTicketId is { } tid)
             sourceNo = await db.Tickets.AsNoTracking().Where(t => t.Id == tid).Select(t => t.TicketNo).FirstOrDefaultAsync(ct).ConfigureAwait(false);
 
-        return PmsResult<CrDetailDto>.Success(ToDetail(c, sourceNo, clock.GetUtcNow(), await governance.IsCrDualSignoffRequiredAsync(ct).ConfigureAwait(false)));
+        var inWorkflow = c.Cr.Status == CrStatus.PendingSign && await InWorkflowAsync(c.Cr, ct).ConfigureAwait(false);
+        return PmsResult<CrDetailDto>.Success(ToDetail(c, sourceNo, clock.GetUtcNow(), await governance.IsCrDualSignoffRequiredAsync(ct).ConfigureAwait(false), inWorkflow));
     }
 
     // ---------- 影響評估（Tech Lead） ----------
@@ -312,7 +315,20 @@ public sealed class ChangeRequestService(PMSDbContext db, HolidayService holiday
         db.CrEvents.Add(NewEvent(cr.Id, CrEventType.Decided,
             Join(label, cr.QuoteAmount is { } q ? $"報價 {q:N0}" : null, cr.DecisionRationale), userId, actor, now));
 
-        return await SaveAsync(userId, cr.Id, ct).ConfigureAwait(false);
+        // 進入簽核階段且啟用工作流程：決策先落庫（含內容雜湊）再起單；起單失敗則退回待決策
+        var workflow = next == CrStatus.PendingSign ? await WorkflowLauncherAsync(ct).ConfigureAwait(false) : null;
+        var startRequest = workflow is null ? null : await BuildStartRequestAsync(c, userId, actor, ct).ConfigureAwait(false);
+        var saved = await SaveAsync(userId, cr.Id, ct).ConfigureAwait(false);
+        if (workflow is null || startRequest is null || !saved.IsSuccess) return saved;
+
+        var started = await workflow.StartAsync(startRequest, ct).ConfigureAwait(false);
+        if (!started.Started)
+        {
+            await RevertDecisionAsync(cr.Id, userId, actor, $"無法啟動簽核流程：{started.Error}", ct).ConfigureAwait(false);
+            return PmsError.Validation($"無法啟動簽核流程：{started.Error}");
+        }
+
+        return await GetAsync(userId, cr.Id, ct).ConfigureAwait(false);
     }
 
     // ---------- 簽核 ----------
@@ -329,6 +345,8 @@ public sealed class ChangeRequestService(PMSDbContext db, HolidayService holiday
 
         var role = CrSignoffRules.RoleOf(userId, c.Members);
         if (role is null) return PmsError.Forbidden("僅專案 PM 或 Tech Lead 可簽核。");
+        if (await InWorkflowAsync(cr, ct).ConfigureAwait(false))
+            return PmsError.Conflict("PMS.IN_WORKFLOW", "此 CR 的內部簽核由工作流程進行中，請簽核人至「我的待辦」處理。");
 
         var stateVerdict = CrWorkflow.Next(cr.Status, CrAction.Sign, null, false, out _);
         if (!stateVerdict.IsOk) return ToError(stateVerdict);
@@ -548,7 +566,7 @@ public sealed class ChangeRequestService(PMSDbContext db, HolidayService holiday
         return null;
     }
 
-    private CrDetailDto ToDetail(CrContext c, string? sourceTicketNo, DateTimeOffset now, bool dualSignoff)
+    private CrDetailDto ToDetail(CrContext c, string? sourceTicketNo, DateTimeOffset now, bool dualSignoff, bool inWorkflow = false)
     {
         var cr = c.Cr;
         var internalView = c.Access == ProjectAccessLevel.Internal;
@@ -565,7 +583,7 @@ public sealed class ChangeRequestService(PMSDbContext db, HolidayService holiday
             : new CrActionsDto(
                 CanEvaluate: isTl && cr.Status is CrStatus.Received or CrStatus.PendingDecision,
                 CanDecide: isPm && cr.Status == CrStatus.PendingDecision,
-                CanSign: pendingSign && myRole is { } r && CrSignoffRules.ValidateSign(cr.Kind, r, signedRoles, dualSignoff).IsOk,
+                CanSign: pendingSign && !inWorkflow && myRole is { } r && CrSignoffRules.ValidateSign(cr.Kind, r, signedRoles, dualSignoff).IsOk,
                 CanProxyCustomerSign: pendingSign && CrSignoffRules.ValidateCustomerProxy(cr.Kind, c.UserId, c.Members, signedRoles, "x", dualSignoff).IsOk,
                 CanCancel: isPm && cr.Status is CrStatus.Received or CrStatus.PendingDecision,
                 CanReopen: isPm && cr.Status == CrStatus.Deferred);
@@ -594,7 +612,7 @@ public sealed class ChangeRequestService(PMSDbContext db, HolidayService holiday
             CrSignoffRules.Required(cr.Kind), CrSignoffRules.Pending(cr.Kind, signedRoles, dualSignoff),
             cr.Signoffs.OrderBy(s => s.SignedAt).Select(s => new CrSignoffDto(s.Role, s.SignerName, s.SignedAt, s.IsProxy, s.Comment, s.ContentHash)).ToList(),
             internalView ? cr.Events.OrderBy(e => e.At).Select(e => new CrEventDto(e.Id, e.EventType, e.Detail, e.ActorName, e.At)).ToList() : [],
-            actions, Convert.ToBase64String(cr.RowVersion));
+            actions, Convert.ToBase64String(cr.RowVersion), inWorkflow);
     }
 
     private static CrContent ToContent(ChangeRequest cr, CrImpactAssessment a) => new(

@@ -13,12 +13,20 @@ public static class ServiceCollectionExtensions
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(configuration);
 
+        // 宣告本模組擁有的檔案分類（FMS 併入組態，不在「檔案管理配置」頁維護）
+        services.AddSingleton<SGSFramework.Core.FileManagement.IFileCategoryContributor, QTNFileCategories>();
+
         services.TryAddSingleton(TimeProvider.System);
         services.AddScoped<QtnAccess>();
         services.AddScoped<QtnMailNotifier>();
         services.AddScoped<MasterDataService>();
         services.AddScoped<OpportunityService>();
         services.AddScoped<QuoteService>();
+        services.AddScoped<SGSFramework.Core.Workflows.IWorkflowCompletionHandler, QuoteWorkflowCompletionHandler>();
+        services.AddScoped<SGSFramework.Core.Workflows.IWorkflowRuleEvaluator, QuoteMarginRuleEvaluator>();
+        // Core 契約：REQ 凍結基準 → 報價草稿（覆寫 Core 以 TryAddScoped 註冊的 NullRequirementQuoteDraft）
+        services.AddScoped<SGSFramework.Core.ProjectContracts.IRequirementQuoteDraft, RequirementQuoteDraftService>();
+        services.AddScoped<SGSFramework.Core.ProjectContracts.IRequirementOpportunityLookup, RequirementOpportunityLookup>();
         services.AddScoped<QuoteAttachmentService>();
         services.AddScoped<QuoteExportService>();
         services.AddScoped<ChangeAssessmentService>();

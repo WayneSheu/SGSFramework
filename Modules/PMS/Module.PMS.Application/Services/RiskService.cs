@@ -3,15 +3,18 @@ using SGS.Modules.PMS.Application.Contracts;
 using SGS.Modules.PMS.Application.Rules;
 using SGS.Modules.PMS.Infrastructure.Dbcontexts;
 using SGS.Modules.PMS.Infrastructure.Entities;
+using SGSFramework.Core.Abstractions.Identities;
 using SGSFramework.Core.Paginations;
+using SGSFramework.Core.Rules;
 
 namespace SGS.Modules.PMS.Application.Services;
 
 /// <summary>
 /// 專案風險管理表（SOP 3.1）：PM／Tech Lead 建立、編輯、作廢；風險負責人（BE／FE）更新自己負責風險的狀態與因應措施。
 /// 僅專案內部成員可見，客戶 Stakeholder 與非成員一律 404／不列出。作廢為軟刪除，保留稽核。
+/// 另套用 RUL 動態規則引擎的列級過濾（如「風險檢視者僅能查看自己負責的風險」）。
 /// </summary>
-public sealed class RiskService(PMSDbContext db, TimeProvider clock)
+public sealed class RiskService(PMSDbContext db, TimeProvider clock, IRuleEngine rules, ICurrentUserService currentUser)
 {
     private const int MaxPageSize = 200;
 
@@ -42,6 +45,8 @@ public sealed class RiskService(PMSDbContext db, TimeProvider clock)
             var term = request.SearchTerm.Trim();
             query = query.Where(r => r.Title.Contains(term) || (r.Mitigation != null && r.Mitigation.Contains(term)) || r.Project!.Code.Contains(term));
         }
+
+        query = ApplyRowSecurity(query);
 
         var total = await query.CountAsync(ct).ConfigureAwait(false);
         var rows = await query
@@ -176,6 +181,23 @@ public sealed class RiskService(PMSDbContext db, TimeProvider clock)
 
     // ---------- 內部輔助 ----------
 
+    /// <summary>
+    /// 套用 RUL 動態規則引擎的列級過濾（例：「風險檢視者僅能查看自己負責的風險」）。
+    /// 系統管理員與未驗證使用者不套用；使用者角色無任何命中之 Row 規則時亦不套用（維持原查詢）。
+    /// </summary>
+    private IQueryable<RiskItem> ApplyRowSecurity(IQueryable<RiskItem> query)
+    {
+        if (currentUser.IsAdmin || !currentUser.IsAuthenticated) return query;
+
+        var user = new RuleUserContext
+        {
+            UserId = currentUser.UserId ?? string.Empty,
+            Roles = currentUser.Roles,
+            IsAdmin = currentUser.IsAdmin
+        };
+        return rules.HasRowRules<RiskItem>(user) ? rules.ApplyRowSecurity(query, user) : query;
+    }
+
     private sealed record Context(RiskItem Risk, Project Project, IReadOnlyList<(Guid UserId, RaciRole Role)> Members, Guid UserId);
 
     public async Task<PmsResult<RiskDto>> GetAsync(Guid userId, Guid id, CancellationToken ct)
@@ -187,6 +209,7 @@ public sealed class RiskService(PMSDbContext db, TimeProvider clock)
     private async Task<PmsResult<Context>> LoadAsync(Guid userId, Guid id, bool track, CancellationToken ct)
     {
         var query = track ? db.RiskItems.AsQueryable() : db.RiskItems.AsNoTracking();
+        query = ApplyRowSecurity(query);
         var risk = await query.FirstOrDefaultAsync(r => r.Id == id && !r.IsVoided, ct).ConfigureAwait(false);
         if (risk is null) return PmsError.NotFound("風險不存在。");
 
